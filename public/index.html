@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SolScope — Solana Token Risk, Token-2022 &amp; Slippage Inspector</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="bg-glow"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-mark" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+          <defs>
+            <linearGradient id="solGrad" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#9945FF" />
+              <stop offset="55%" stop-color="#00D1FF" />
+              <stop offset="100%" stop-color="#14F195" />
+            </linearGradient>
+          </defs>
+          <rect x="1.5" y="1.5" width="25" height="25" rx="7" stroke="url(#solGrad)" stroke-width="2" />
+          <circle cx="14" cy="14" r="5.5" stroke="url(#solGrad)" stroke-width="2" />
+          <circle cx="14" cy="14" r="2" fill="#14F195" />
+          <path d="M14 4V7M14 21V24M4 14H7M21 14H24" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">SolScope <span class="version-pill">v0.1 · Build Station</span></div>
+        <div class="brand-sub">Live Solana Mainnet Risk, Token-2022 TLV &amp; Multi-Size Slippage Inspector</div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="status-pill" id="networkStatus">
+        <span class="pulse-dot"></span>
+        <span>Mainnet-Beta · Zero API Key</span>
+      </div>
+      <button class="btn-ghost" id="exportJsonBtn" disabled title="Download raw JSON inspection report">Export JSON</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="search-panel card">
+      <form id="inspectForm" class="search-form" autocomplete="off">
+        <div class="input-wrap">
+          <span class="input-icon">⌕</span>
+          <input
+            id="mintInput"
+            type="text"
+            placeholder="Paste any Solana SPL / Token-2022 mint address or preset symbol (e.g. RAY, PYUSD, BERN)..."
+            spellcheck="false"
+            aria-label="Solana token mint address or symbol"
+          />
+        </div>
+        <button type="submit" class="btn-primary" id="inspectBtn">Inspect Mainnet</button>
+      </form>
+
+      <div class="presets-row">
+        <span class="presets-label">1-Click Presets:</span>
+        <div id="presetButtons" class="preset-pills"></div>
+      </div>
+    </section>
+
+    <section id="loadingBanner" class="loading-banner card hidden" aria-live="polite">
+      <div class="spinner"></div>
+      <div class="loading-text">
+        <div class="loading-title" id="loadingTitle">Querying Solana Mainnet...</div>
+        <div class="loading-steps" id="loadingSub">
+          Decoding raw mint &amp; Token-2022 TLV bytes → Aggregating DEX pools → Quoting live Jupiter $100 / $1K / $10K round trips
+        </div>
+      </div>
+    </section>
+
+    <section id="errorBanner" class="error-banner card hidden" role="alert"></section>
+
+    <div id="dashboard" class="dashboard hidden">
+      <!-- Top Hero Row: Token Identity + Execution Risk Score -->
+      <section class="hero-grid">
+        <article class="card identity-card">
+          <div class="identity-head">
+            <div class="token-avatar" id="tokenAvatar">?</div>
+            <div class="token-title-block">
+              <div class="token-name-row">
+                <h1 id="tokenSymbol">—</h1>
+                <span class="token-fullname" id="tokenName">—</span>
+                <span class="badge" id="standardBadge">SPL Token</span>
+                <span class="badge hidden" id="verifiedBadge">✓ Jupiter Verified</span>
+              </div>
+              <div class="mint-row">
+                <code id="mintAddress">—</code>
+                <button class="btn-tiny" id="copyMintBtn" type="button">Copy</button>
+                <a class="link-tiny" id="solscanLink" target="_blank" rel="noopener">Solscan ↗</a>
+                <a class="link-tiny" id="explorerLink" target="_blank" rel="noopener">Explorer ↗</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-strip">
+            <div class="kpi">
+              <div class="kpi-label">Live Price</div>
+              <div class="kpi-val" id="kpiPrice">—</div>
+              <div class="kpi-sub" id="kpiChange">—</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Total DEX Liquidity</div>
+              <div class="kpi-val" id="kpiLiquidity">—</div>
+              <div class="kpi-sub" id="kpiPoolCount">—</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">24h DEX Volume</div>
+              <div class="kpi-val" id="kpiVolume">—</div>
+              <div class="kpi-sub" id="kpiMcap">—</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Exact Supply (BigInt)</div>
+              <div class="kpi-val kpi-val-sm" id="kpiSupply">—</div>
+              <div class="kpi-sub" id="kpiDecimals">—</div>
+            </div>
+          </div>
+
+          <div class="authorities-bar">
+            <div class="auth-item">
+              <span class="auth-label">Mint Authority</span>
+              <span class="auth-val" id="mintAuthVal">—</span>
+            </div>
+            <div class="auth-item">
+              <span class="auth-label">Freeze Authority</span>
+              <span class="auth-val" id="freezeAuthVal">—</span>
+            </div>
+            <div class="auth-item">
+              <span class="auth-label">Account Size</span>
+              <span class="auth-val mono" id="accountBytesVal">—</span>
+            </div>
+          </div>
+
+          <div id="t22Section" class="t22-section hidden">
+            <div class="t22-header">
+              <span class="t22-title">Token-2022 TLV Extensions (Decoded from Raw Bytes)</span>
+              <span class="t22-count" id="t22Count">0</span>
+            </div>
+            <div id="t22Pills" class="t22-pills"></div>
+          </div>
+        </article>
+
+        <article class="card risk-card">
+          <div class="card-head">
+            <h2>Execution Risk Score</h2>
+            <span class="tier-badge" id="riskTierBadge">—</span>
+          </div>
+
+          <div class="gauge-wrap">
+            <svg class="gauge-svg" viewBox="0 0 140 140" width="140" height="140">
+              <circle class="gauge-track" cx="70" cy="70" r="56" />
+              <circle class="gauge-fill" id="gaugeFill" cx="70" cy="70" r="56" stroke-dasharray="351.86" stroke-dashoffset="351.86" />
+            </svg>
+            <div class="gauge-center">
+              <div class="gauge-score" id="riskScoreNum">0</div>
+              <div class="gauge-denom">/ 100</div>
+            </div>
+          </div>
+
+          <div class="risk-summary-note" id="riskSummaryNote">Transparent rule-based audit</div>
+          <ul class="risk-flags" id="riskFlagsList"></ul>
+        </article>
+      </section>
+
+      <!-- Multi-Size Slippage Comparison -->
+      <section class="card slippage-card">
+        <div class="card-head">
+          <div>
+            <h2>Multi-Size Slippage &amp; Round-Trip Cost Estimator</h2>
+            <p class="card-subtitle" id="slippageSubtitle">
+              Comparing analytical Constant-Product AMM (x·y=k) vs live executable Jupiter Mainnet round trips
+            </p>
+          </div>
+          <div class="legend-pills">
+            <span class="legend-pill model">x·y=k Pool Model</span>
+            <span class="legend-pill live">Live Jupiter Quote</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Trade Size</th>
+                <th>CP 1-Way Impact</th>
+                <th>CP Round-Trip Cost</th>
+                <th>Jupiter Live Round-Trip</th>
+                <th>Live vs Model Delta</th>
+                <th>Executable Mainnet Route</th>
+              </tr>
+            </thead>
+            <tbody id="slippageBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Bottom Split: Holder Concentration + Active Solana DEX Pools -->
+      <section class="split-grid">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Top-10 Holder Concentration</h2>
+              <p class="card-subtitle" id="holderProvenance">—</p>
+            </div>
+            <div class="big-stat" id="top10BigStat">—</div>
+          </div>
+
+          <div id="holderRpcNote" class="info-callout hidden"></div>
+          <div id="holderBars" class="holder-bars"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Active Solana DEX Pools</h2>
+              <p class="card-subtitle">DexScreener live depth enriched with Raydium v3 LP fee tiers</p>
+            </div>
+            <span class="badge" id="poolsCountBadge">0 pools</span>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th>DEX / Type</th>
+                  <th>Pair</th>
+                  <th>Liquidity</th>
+                  <th>24h Vol</th>
+                  <th>Fee</th>
+                </tr>
+              </thead>
+              <tbody id="poolsBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <footer class="telemetry-bar" id="telemetryBar"></footer>
+    </div>
+  </main>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

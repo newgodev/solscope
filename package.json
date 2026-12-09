@@ -1,0 +1,29 @@
+{
+  "name": "solscope",
+  "version": "0.1.0",
+  "description": "Zero-API-key Solana Token Risk, Token-2022 TLV, Pool Liquidity & Multi-Size Slippage Inspector (CLI + Dark-Mode Web UI)",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "solscope": "./bin/solscope.js"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "cli": "node bin/solscope.js",
+    "test": "node --test test/unit.test.js",
+    "test:smoke": "node test/mainnet-smoke.test.js"
+  },
+  "keywords": [
+    "solana",
+    "spl-token",
+    "token-2022",
+    "defi",
+    "slippage",
+    "jupiter",
+    "dexscreener",
+    "superteam-vietnam"
+  ]
+}
