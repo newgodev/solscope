@@ -1,9 +1,34 @@
 #!/usr/bin/env node
 // SolScope CLI — Zero-API-key Solana Token Risk, Token-2022 TLV & Multi-Size Slippage Inspector
+//
+// Exit codes: 0 = success / policy pass, 2 = policy or regression gate failed, 1 = usage or runtime error.
 
+import { readFile } from "node:fs/promises";
 import { formatUsd } from "../src/bigint-math.js";
+import { CliUsageError, parseCliArgs } from "../src/cli-args.js";
+import {
+  compareReports,
+  formatBatchMarkdown,
+  formatBatchPretty,
+  formatCompareMarkdown,
+  formatComparePretty,
+  runBatch
+} from "../src/compare-engine.js";
+import { diffReports, formatDiffMarkdown, formatDiffPretty } from "../src/diff-engine.js";
 import { inspectToken } from "../src/inspector.js";
+import {
+  evaluatePolicy,
+  formatMarkdownReport,
+  formatSarifReport,
+  hasPolicyRules,
+  listRejectedPolicyKeys,
+  parsePolicyObject
+} from "../src/policy-engine.js";
 import { PRESETS } from "../src/presets.js";
+import { inspectProgram } from "../src/program-inspector.js";
+import { getMintAddress } from "../src/report-utils.js";
+import { RISK_FACTOR_IDS } from "../src/risk-engine.js";
+import { VERSION } from "../src/version.js";
 
 const C = {
   reset: "\x1b[0m",
@@ -17,25 +42,60 @@ const C = {
   white: "\x1b[37m"
 };
 
+function factorIdLines() {
+  const lines = [];
+  for (let i = 0; i < RISK_FACTOR_IDS.length; i += 3) {
+    lines.push(`  ${RISK_FACTOR_IDS.slice(i, i + 3).map((id) => id.padEnd(31)).join("").trimEnd()}`);
+  }
+  return lines.join("\n");
+}
+
 function printUsage() {
   console.log(`
-${C.bold}${C.cyan}SolScope${C.reset} — Zero-API-key Solana Token Risk, Token-2022 & Slippage Inspector
+${C.bold}${C.cyan}SolScope${C.reset} v${VERSION} — Zero-API-key Solana Token Risk, Token-2022 & Slippage Inspector
 
 ${C.bold}Usage:${C.reset}
-  solscope <mint-address | preset-symbol> [options]
+  solscope <mint-address | preset-symbol> [options]     Inspect one token (default command)
+  solscope compare <MINT_A> <MINT_B> [options]          Side-by-side comparison of two tokens
+  solscope batch <M1,M2,...> [options]                  Inspect up to 10 tokens (3 at a time)
+  solscope program <PROGRAM_ID> [options]               Loader + upgrade authority of any program
+  solscope diff <before.json> <after.json | --live>     Regression diff of two JSON snapshots
   solscope --presets
 
-${C.bold}Options:${C.reset}
-  --json         Print full structured JSON report
+${C.bold}Output:${C.reset}
+  --json         Full structured JSON (all commands)
+  --md           GitHub-ready Markdown (inspect, compare, batch, diff)
+  --sarif        SARIF 2.1.0 for GitHub Code Scanning (inspect)
+
+${C.bold}Policy gate (inspect, batch):${C.reset}
+  --max-risk <N>       Fail when the risk score exceeds N (0-100)
+  --fail-on <F1,F2>    Fail when any listed risk factor is present (inspect only; IDs below,
+                       case-insensitive, "_" or "-"; "t22-*" style wildcards match active factors)
+  --policy <file>      Evaluate a JSON policy file (see solscope.policy.json)
+
+${C.bold}Diff:${C.reset}
+  --live                 Compare the snapshot against a fresh live inspection
+  --fail-on-regression   Exit 2 when a critical regression is found
+
+${C.bold}General:${C.reset}
   --rpc <url>    Use custom Solana RPC URL (enables direct getTokenLargestAccounts)
   --no-quotes    Skip live Jupiter round-trip quotes (faster, analytical model only)
   --presets      List built-in verified Solana mainnet presets
   -h, --help     Show this help message
 
+${C.bold}Exit codes:${C.reset} 0 pass · 2 policy/regression gate failed · 1 usage or runtime error
+
+${C.bold}Risk factor IDs for --fail-on:${C.reset}
+${factorIdLines()}
+
 ${C.bold}Examples:${C.reset}
   solscope RAY
-  solscope PYUSD
-  solscope BERN
+  solscope PYUSD --max-risk 40 --fail-on t22-permanent-delegate
+  solscope BERN --policy solscope.policy.json --sarif > solscope.sarif
+  solscope compare USDC PYUSD --md
+  solscope batch RAY,JUP,BONK --policy solscope.policy.json
+  solscope program TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
+  solscope RAY --json > before.json && solscope diff before.json --live --fail-on-regression
   solscope EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v --json
 `);
 }
@@ -94,6 +154,22 @@ function renderPretty(r) {
     if (r.mint.extensionSummary.permanentDelegate) {
       console.log(`  ${C.yellow}⚠ Permanent Delegate: ${r.mint.extensionSummary.permanentDelegate}${C.reset}`);
     }
+    const scaled = r.mint.extensionSummary.scaledUiAmount;
+    if (scaled) {
+      console.log(
+        `  ${C.yellow}⚠ Scaled UI Amount: multiplier ${scaled.multiplier}× (authority ${scaled.authority || "none"})${C.reset}`
+      );
+    }
+    const hook = r.transferHookProgram;
+    if (hook) {
+      const state =
+        hook.immutable === true
+          ? `${C.green}IMMUTABLE${C.reset}`
+          : hook.immutable === false
+          ? `${C.red}UPGRADEABLE by ${hook.upgradeAuthority}${C.reset}`
+          : `${C.yellow}UNVERIFIED${hook.error ? ` (${hook.error})` : ""}${C.reset}`;
+      console.log(`  Transfer Hook: ${hook.programId} — ${state}`);
+    }
   }
 
   console.log(`\n${C.bold}  Execution Risk Breakdown (${r.risk.score}/100 · ${r.risk.tier})${C.reset}`);
@@ -137,56 +213,199 @@ function renderPretty(r) {
   );
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  if (args.length === 0 || args.includes("-h") || args.includes("--help")) {
-    printUsage();
-    process.exit(0);
+function renderPolicyPretty(result) {
+  const head = result.passed ? `${C.green}${C.bold}POLICY PASS${C.reset}` : `${C.red}${C.bold}POLICY FAIL${C.reset}`;
+  console.log(`  ${head}  ${C.dim}${result.summary}${C.reset}`);
+  for (const v of result.violations) {
+    console.log(`   ${C.red}✗${C.reset} ${C.bold}${v.rule}${C.reset} — ${v.message}`);
   }
-  if (args.includes("--presets")) {
+  for (const s of result.skipped) {
+    console.log(`   ${C.yellow}?${C.reset} ${C.bold}${s.rule}${C.reset} not checked — ${C.dim}${s.reason}${C.reset}`);
+  }
+  console.log("");
+}
+
+function renderProgramPretty(p) {
+  const state =
+    p.immutable === true
+      ? `${C.green}${C.bold}IMMUTABLE${C.reset}`
+      : p.immutable === false
+      ? `${C.red}${C.bold}UPGRADEABLE${C.reset}`
+      : `${C.yellow}${C.bold}UNKNOWN${C.reset}`;
+  console.log("");
+  console.log(`${C.bold}  SOLSCOPE PROGRAM${C.reset}  ${p.programId}  ${state}`);
+  console.log(`  Owner (loader):    ${p.owner} ${C.dim}(${p.loaderType})${C.reset}`);
+  console.log(`  Executable:        ${p.executable}`);
+  console.log(`  ProgramData:       ${p.programDataAddress ?? "—"}`);
+  console.log(`  Last deploy slot:  ${p.lastDeploySlot ?? "—"}`);
+  console.log(`  Upgrade authority: ${p.upgradeAuthority ?? (p.immutable === true ? "none (immutable)" : "—")}`);
+  if (p.note) console.log(`  ${C.dim}${p.note}${C.reset}`);
+  if (p.error) console.log(`  ${C.yellow}${p.error}${C.reset}`);
+  console.log("");
+}
+
+async function readJsonFile(path, label) {
+  let text;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (err) {
+    throw new CliUsageError(`Cannot read ${label} "${path}": ${err.code || err.message}`);
+  }
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch {
+    throw new CliUsageError(`${label} "${path}" is not valid JSON`);
+  }
+}
+
+async function readSnapshot(path) {
+  const data = await readJsonFile(path, "Snapshot");
+  if (!data || typeof data !== "object" || !data.mint || typeof data.mint !== "object" || !data.risk) {
+    throw new CliUsageError(`Snapshot "${path}" is not a SolScope JSON report (run: solscope <MINT> --json > ${path})`);
+  }
+  return data;
+}
+
+/** Combine --policy file with --max-risk / --fail-on overrides. Returns null when no rule is active. */
+async function loadPolicy(opts) {
+  const unknownCliFlags = opts.failOn.filter((id) => !id.includes("*") && !RISK_FACTOR_IDS.includes(id));
+  if (unknownCliFlags.length > 0) {
+    throw new CliUsageError(
+      `Unknown risk factor ID for --fail-on: ${unknownCliFlags.join(", ")}\nValid IDs: ${RISK_FACTOR_IDS.join(", ")}`
+    );
+  }
+
+  let filePolicy = parsePolicyObject(null);
+  if (opts.policyPath) {
+    const raw = await readJsonFile(opts.policyPath, "Policy file");
+    const rejected = listRejectedPolicyKeys(raw);
+    if (rejected.length > 0) {
+      console.error(`${C.yellow}Warning:${C.reset} ignoring unsupported policy keys: ${rejected.join(", ")}`);
+    }
+    filePolicy = parsePolicyObject(raw);
+    const unknownFileFlags = (filePolicy.failOnFlags || []).filter((id) => !id.includes("*") && !RISK_FACTOR_IDS.includes(id));
+    if (unknownFileFlags.length > 0) {
+      console.error(`${C.yellow}Warning:${C.reset} policy failOnFlags not known to SolScope ${VERSION}: ${unknownFileFlags.join(", ")}`);
+    }
+  }
+
+  const merged = { ...filePolicy };
+  if (opts.maxRisk !== null) merged.maxRiskScore = opts.maxRisk;
+  if (opts.failOn.length > 0) merged.failOnFlags = [...(filePolicy.failOnFlags || []), ...opts.failOn];
+  const policy = parsePolicyObject(merged);
+  if (opts.policyPath && !hasPolicyRules(policy)) {
+    console.error(`${C.yellow}Warning:${C.reset} policy file "${opts.policyPath}" contains no rules; nothing is enforced`);
+  }
+  return hasPolicyRules(policy) ? policy : null;
+}
+
+async function runInspect(opts) {
+  const policy = await loadPolicy(opts);
+  const report = await inspectToken(opts.targets[0], {
+    rpcUrl: opts.rpcUrl,
+    enableLiveQuotes: opts.enableLiveQuotes,
+    fresh: true
+  });
+  const result = policy ? evaluatePolicy(report, policy) : null;
+
+  if (opts.format === "json") {
+    console.log(JSON.stringify(result ? { ...report, policy: result } : report, null, 2));
+  } else if (opts.format === "md") {
+    console.log(formatMarkdownReport(report, result));
+  } else if (opts.format === "sarif") {
+    console.log(JSON.stringify(formatSarifReport(report, result), null, 2));
+  } else {
+    renderPretty(report);
+    if (result) renderPolicyPretty(result);
+  }
+  return result ? result.exitCode : 0;
+}
+
+async function runCompare(opts) {
+  const inspectOpts = { rpcUrl: opts.rpcUrl, enableLiveQuotes: opts.enableLiveQuotes, fresh: true };
+  const [a, b] = await Promise.all(opts.targets.map((t) => inspectToken(t, inspectOpts)));
+  const comparison = compareReports(a, b);
+  if (opts.format === "json") console.log(JSON.stringify({ comparison, a, b }, null, 2));
+  else if (opts.format === "md") console.log(formatCompareMarkdown(comparison));
+  else console.log(`\n${formatComparePretty(comparison)}\n`);
+  return 0;
+}
+
+async function runBatchCommand(opts) {
+  const policy = await loadPolicy(opts);
+  const batch = await runBatch(opts.targets, {
+    inspect: inspectToken,
+    policy,
+    rpcUrl: opts.rpcUrl,
+    enableLiveQuotes: opts.enableLiveQuotes,
+    fresh: true
+  });
+  if (opts.format === "json") console.log(JSON.stringify(batch, null, 2));
+  else if (opts.format === "md") console.log(formatBatchMarkdown(batch));
+  else console.log(`\n${formatBatchPretty(batch)}\n`);
+  return batch.exitCode;
+}
+
+async function runProgram(opts) {
+  const result = await inspectProgram(opts.targets[0], { rpcUrl: opts.rpcUrl });
+  if (opts.format === "json") console.log(JSON.stringify(result, null, 2));
+  else renderProgramPretty(result);
+  return 0;
+}
+
+async function runDiff(opts) {
+  const before = await readSnapshot(opts.targets[0]);
+  let after;
+  if (opts.live) {
+    const mint = getMintAddress(before);
+    if (!mint) throw new CliUsageError(`Snapshot "${opts.targets[0]}" has no mint address to re-inspect`);
+    after = await inspectToken(mint, { rpcUrl: opts.rpcUrl, enableLiveQuotes: opts.enableLiveQuotes, fresh: true });
+  } else {
+    after = await readSnapshot(opts.targets[1]);
+  }
+  const diff = diffReports(before, after);
+  if (opts.format === "json") console.log(JSON.stringify(diff, null, 2));
+  else if (opts.format === "md") console.log(formatDiffMarkdown(diff));
+  else console.log(`\n${formatDiffPretty(diff)}\n`);
+  return opts.failOnRegression && diff.hasCriticalRegression ? 2 : 0;
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  let opts;
+  try {
+    opts = parseCliArgs(argv);
+  } catch (err) {
+    if (err.showUsage) printUsage();
+    else console.error(`${C.red}Error:${C.reset} ${err.message}\nRun "solscope --help" for usage.`);
+    process.exitCode = 1;
+    return;
+  }
+
+  if (opts.command === "help") {
+    printUsage();
+    return;
+  }
+  if (opts.command === "presets") {
     console.log("\nBuilt-in Solana Mainnet Presets:\n");
     for (const p of PRESETS) {
       console.log(`  ${p.symbol.padEnd(6)} ${p.mint}  (${p.tag}) — ${p.note}`);
     }
     console.log("");
-    process.exit(0);
+    return;
   }
 
-  let target = null;
-  let asJson = false;
-  let rpcUrl = undefined;
-  let enableLiveQuotes = true;
-
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--json") asJson = true;
-    else if (a === "--no-quotes") enableLiveQuotes = false;
-    else if (a === "--rpc") {
-      rpcUrl = args[++i];
-    } else if (!a.startsWith("-") && !target) {
-      target = a;
-    }
-  }
-
-  if (!target) {
-    printUsage();
-    process.exit(1);
-  }
-
+  const handlers = { inspect: runInspect, compare: runCompare, batch: runBatchCommand, program: runProgram, diff: runDiff };
   try {
-    const report = await inspectToken(target, { rpcUrl, enableLiveQuotes, fresh: true });
-    if (asJson) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      renderPretty(report);
-    }
+    // process.exitCode (not process.exit) so large JSON written to a pipe is always flushed.
+    process.exitCode = await handlers[opts.command](opts);
   } catch (err) {
-    if (asJson) {
+    if (opts.format === "json") {
       console.error(JSON.stringify({ error: err.message }));
     } else {
       console.error(`${C.red}Error:${C.reset} ${err.message}`);
     }
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 

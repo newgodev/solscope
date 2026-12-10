@@ -9,9 +9,49 @@ const REGULATED_STABLECOIN_MINTS = new Set([
 ]);
 
 /**
- * Compute transparent 0-100 Execution Risk Score + itemized human-readable flags.
+ * Static catalog of every factor ID the engine can emit (used by `--fail-on` validation, `--help`,
+ * and as stable SARIF rule metadata). `severity` is the worst severity the factor can carry.
  */
-export function computeExecutionRisk({ mintInfo, holders, pools, slippage, jupiterMeta }) {
+export const RISK_FACTOR_CATALOG = Object.freeze({
+  "concentration-elevated": { severity: "medium", description: "Top-10 holders control 40-60% of supply" },
+  "concentration-extreme": { severity: "high", description: "Top-10 holders control 60%+ of supply" },
+  "concentration-healthy": { severity: "info", description: "Top-10 holder concentration below 25%" },
+  "concentration-moderate": { severity: "low", description: "Top-10 holders control 25-40% of supply" },
+  "freeze-authority-active": { severity: "high", description: "Freeze authority can freeze holder token accounts" },
+  "freeze-authority-regulated": { severity: "medium", description: "Freeze authority held by a regulated stablecoin issuer" },
+  "freeze-authority-revoked": { severity: "info", description: "Freeze authority is revoked" },
+  "liquidity-deep": { severity: "info", description: "Deepest pool holds $500K+ liquidity" },
+  "liquidity-mid": { severity: "low", description: "Deepest pool holds $100K-$500K liquidity" },
+  "liquidity-none": { severity: "critical", description: "No indexed Solana DEX liquidity" },
+  "liquidity-shallow": { severity: "medium", description: "Deepest pool holds $25K-$100K liquidity" },
+  "liquidity-thin": { severity: "high", description: "Deepest pool holds under $25K liquidity" },
+  "mint-authority-active": { severity: "high", description: "Mint authority can inflate supply" },
+  "mint-authority-regulated": { severity: "medium", description: "Mint authority held by a regulated stablecoin issuer" },
+  "mint-authority-revoked": { severity: "info", description: "Mint authority is revoked" },
+  "slippage-high": { severity: "medium", description: "$10K round-trip costs 200-500 bps" },
+  "slippage-moderate": { severity: "low", description: "$10K round-trip costs 75-200 bps" },
+  "slippage-severe": { severity: "high", description: "$10K round-trip costs 500+ bps" },
+  "slippage-tight": { severity: "info", description: "$10K round-trip costs under 75 bps" },
+  "t22-close-authority": { severity: "low", description: "Token-2022 MintCloseAuthority is set" },
+  "t22-default-frozen": { severity: "high", description: "Token-2022 accounts are frozen by default" },
+  "t22-non-transferable": { severity: "critical", description: "Token-2022 mint is non-transferable" },
+  "t22-paused": { severity: "critical", description: "Token-2022 mint is currently paused" },
+  "t22-permanent-delegate": { severity: "critical", description: "Token-2022 permanent delegate can move or burn any balance" },
+  "t22-scaled-ui-amount": { severity: "medium", description: "Token-2022 ScaledUiAmount multiplier rescales displayed balances" },
+  "t22-transfer-fee": { severity: "high", description: "Token-2022 transfer fee withheld on every transfer" },
+  "t22-transfer-hook": { severity: "medium", description: "Token-2022 transfer hook program runs on every transfer" },
+  "t22-transfer-hook-immutable": { severity: "info", description: "Transfer hook program is verified immutable" },
+  "t22-transfer-hook-upgradeable": { severity: "high", description: "Transfer hook program can still be upgraded" },
+  "unverified-token": { severity: "medium", description: "Token is not on the Jupiter verified list" }
+});
+
+export const RISK_FACTOR_IDS = Object.freeze(Object.keys(RISK_FACTOR_CATALOG).sort());
+
+/**
+ * Compute transparent 0-100 Execution Risk Score + itemized human-readable flags.
+ * `transferHookProgram` (v0.2.0, optional) is the result of `inspectProgram()` for the mint's TransferHook program.
+ */
+export function computeExecutionRisk({ mintInfo, holders, pools, slippage, jupiterMeta, transferHookProgram }) {
   const factors = [];
   let score = 0;
 
@@ -80,7 +120,8 @@ export function computeExecutionRisk({ mintInfo, holders, pools, slippage, jupit
   }
 
   // 3. Token-2022 Extensions Audit
-  const ext = mintInfo.extensionSummary;
+  const ext = mintInfo?.extensionSummary || {};
+  const extensions = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
   if (mintInfo.isToken2022) {
     if (ext.permanentDelegate) {
       const pts = isRegulatedStable ? 8 : 18;
@@ -111,6 +152,24 @@ export function computeExecutionRisk({ mintInfo, holders, pools, slippage, jupit
         "Token-2022 Transfer Hook Program",
         `Custom hook program ${ext.transferHookProgram.slice(0, 8)}... executes on every transfer; verify program audit before trading.`
       );
+      if (transferHookProgram?.isUpgradeable === true && transferHookProgram?.immutable === false) {
+        const auth = transferHookProgram.upgradeAuthority;
+        addFactor(
+          "t22-transfer-hook-upgradeable",
+          "high",
+          12,
+          "Transfer Hook Program Is Upgradeable",
+          `Upgrade authority ${auth ? `${String(auth).slice(0, 8)}...` : "(unknown)"} can replace the hook's bytecode at any time, changing transfer rules after you buy.`
+        );
+      } else if (transferHookProgram?.immutable === true) {
+        addFactor(
+          "t22-transfer-hook-immutable",
+          "info",
+          0,
+          "Transfer Hook Program Is Immutable",
+          "Hook program has no upgrade authority — its on-chain bytecode cannot change."
+        );
+      }
     }
     if (ext.defaultAccountState === "Frozen") {
       addFactor(
@@ -148,10 +207,32 @@ export function computeExecutionRisk({ mintInfo, holders, pools, slippage, jupit
         `Authority ${ext.mintCloseAuthority.slice(0, 8)}... may close the mint when supply reaches zero.`
       );
     }
+    const scaledExt = extensions.find((e) => e?.name === "ScaledUiAmount");
+    const scaled =
+      ext.scaledUiAmount || (scaledExt?.data && "multiplier" in scaledExt.data ? scaledExt.data : null);
+    if (scaled) {
+      if (scaled.authority != null) {
+        addFactor(
+          "t22-scaled-ui-amount",
+          "medium",
+          10,
+          `Token-2022 Scaled UI Amount (multiplier ${scaled.multiplier}×, live authority)`,
+          `Authority ${String(scaled.authority).slice(0, 8)}... can change the UI multiplier — displayed balances and per-token prices can be rescaled without any transfer (used for splits/dividends on tokenized equities).`
+        );
+      } else if (scaled.multiplier !== 1) {
+        addFactor(
+          "t22-scaled-ui-amount",
+          "low",
+          4,
+          `Token-2022 Scaled UI Amount (fixed multiplier ${scaled.multiplier}×)`,
+          "Displayed balances differ from raw amounts by a fixed multiplier; integrations that ignore it will misprice the token."
+        );
+      }
+    }
   }
 
   // 4. Top-10 Holder Concentration
-  if (!mintInfo.isNativeWrappedSol && typeof holders.top10Pct === "number") {
+  if (!mintInfo.isNativeWrappedSol && typeof holders?.top10Pct === "number") {
     const pct = holders.top10Pct;
     if (pct >= 60) {
       addFactor(

@@ -1,0 +1,21 @@
+{
+  "name": "SolScope default DeFi listing guardrails",
+  "description": "Starter policy for listing or integrating a Solana token. Tighten or relax per venue; unknown keys are ignored.",
+  "maxRiskScore": 60,
+  "failOnFlags": [
+    "t22-permanent-delegate",
+    "t22-non-transferable",
+    "t22-paused",
+    "t22-default-frozen",
+    "t22-transfer-hook-upgradeable",
+    "liquidity-none"
+  ],
+  "denyExtensions": ["NonTransferable"],
+  "maxTransferFeeBps": 100,
+  "maxSlippageBps1k": 300,
+  "minLiquidityUsd": 50000,
+  "maxTop10Pct": 80,
+  "requireRevokedMint": false,
+  "requireRevokedFreeze": false,
+  "requireImmutableTransferHook": true
+}

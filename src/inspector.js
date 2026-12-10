@@ -13,12 +13,38 @@ import {
 } from "./market-client.js";
 import { decodeMintAccount } from "./mint-decoder.js";
 import { resolveMintInput, WSOL_MINT } from "./presets.js";
+import { inspectProgram } from "./program-inspector.js";
+import { VERSION } from "./version.js";
 import { computeExecutionRisk } from "./risk-engine.js";
 import { fetchLargestAccountsRpc, fetchMintAccountRaw } from "./rpc-client.js";
 import { buildSlippageReport } from "./slippage.js";
 
 const CACHE_TTL_MS = 30_000;
+const CACHE_MAX_ENTRIES = 200;
 const reportCache = new Map();
+
+/**
+ * Best-effort upgradeability check of a Token-2022 TransferHook program. Never rejects:
+ * an RPC failure yields an "unverified" record (immutable: null) so the token inspection still completes.
+ */
+async function inspectHookProgramSafe(programId, opts) {
+  try {
+    return await inspectProgram(programId, { rpcUrl: opts.rpcUrl });
+  } catch (err) {
+    return {
+      programId,
+      owner: null,
+      executable: null,
+      loaderType: "unknown",
+      isUpgradeable: null,
+      programDataAddress: null,
+      lastDeploySlot: null,
+      upgradeAuthority: null,
+      immutable: null,
+      error: err.message
+    };
+  }
+}
 
 /**
  * Resolve top-10 holder concentration with exact BigInt percentage against on-chain mint.supply.
@@ -179,6 +205,11 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   // Decode raw base64 SPL / Token-2022 bytes
   const mintInfo = decodeMintAccount(mint, rawMint.base64, rawMint.owner);
 
+  // v0.2.0: whenever a Token-2022 mint has a live TransferHook, check whether the hook program is upgradeable
+  // (runs concurrently with the slippage stage; non-fatal on RPC failure).
+  const hookProgramId = mintInfo.isToken2022 ? mintInfo.extensionSummary.transferHookProgram : null;
+  const hookPromise = hookProgramId ? inspectHookProgramSafe(hookProgramId, opts) : Promise.resolve(null);
+
   // Merge DexScreener pools with Raydium v3 feeRate & poolType enrichment
   const enrichedPools = dexRes.pools.map((p) => {
     const ray = raydiumRes.byId.get(p.pairAddress);
@@ -268,8 +299,11 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     topPools
   };
 
+  const transferHookProgram = await hookPromise;
+
   // Stage 3: Deterministic 0-100 Execution Risk Score
   const risk = computeExecutionRisk({
+    transferHookProgram,
     mintInfo,
     holders,
     pools: poolsSummary,
@@ -279,11 +313,13 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
 
   const report = {
     schemaVersion: "1.0.0",
+    toolVersion: VERSION,
     inspectedAt: new Date().toISOString(),
     elapsedMs: Date.now() - t0,
     fromCache: false,
     identity,
     mint: mintInfo,
+    transferHookProgram,
     holders,
     pools: poolsSummary,
     slippage,
@@ -300,6 +336,10 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     }
   };
 
+  // Bounded cache: evict oldest entries so a long-running server cannot grow without limit.
+  while (reportCache.size >= CACHE_MAX_ENTRIES) {
+    reportCache.delete(reportCache.keys().next().value);
+  }
   reportCache.set(cacheKey, { ts: Date.now(), report });
   return report;
 }

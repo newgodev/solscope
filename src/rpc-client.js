@@ -153,6 +153,31 @@ export async function fetchMintAccountRaw(mint, opts = {}) {
 }
 
 /**
+ * Fetch any raw base64 account (used by the program inspector). Returns null when the account does not exist.
+ */
+export async function fetchAccountRaw(address, opts = {}) {
+  const res = await rpcCall("getAccountInfo", [address, { encoding: "base64" }], {
+    ...opts,
+    timeoutMs: 9000,
+    maxRetriesPerEndpoint: 1
+  });
+  if (!res.ok) {
+    throw new Error(`Solana RPC getAccountInfo failed: ${res.error}`);
+  }
+  const value = res.result?.value;
+  if (!value) return null;
+  return {
+    base64: Array.isArray(value.data) ? value.data[0] : value.data,
+    owner: value.owner,
+    executable: Boolean(value.executable),
+    lamports: value.lamports,
+    slot: res.result?.context?.slot ?? null,
+    endpoint: res.endpoint,
+    latencyMs: res.latencyMs
+  };
+}
+
+/**
  * Attempt direct Solana RPC getTokenLargestAccounts.
  * Succeeds immediately on private/custom RPCs (SOLANA_RPC_URL), and returns structured
  * diagnostics when public RPCs throttle/block the method so inspector can cleanly fall back.

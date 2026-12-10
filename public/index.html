@@ -27,7 +27,7 @@
         </svg>
       </div>
       <div>
-        <div class="brand-title">SolScope <span class="version-pill">v0.1 · Build Station</span></div>
+        <div class="brand-title">SolScope <span class="version-pill">v0.2 · Build Station</span></div>
         <div class="brand-sub">Live Solana Mainnet Risk, Token-2022 TLV &amp; Multi-Size Slippage Inspector</div>
       </div>
     </div>
@@ -42,7 +42,13 @@
   </header>
 
   <main class="container">
-    <section class="search-panel card">
+    <nav class="mode-tabs" role="tablist" aria-label="Inspector mode">
+      <button type="button" class="mode-tab active" id="tabSingle" role="tab" aria-selected="true" data-mode="single">Single Inspect</button>
+      <button type="button" class="mode-tab" id="tabCompare" role="tab" aria-selected="false" data-mode="compare">Compare 2 Tokens</button>
+      <button type="button" class="mode-tab" id="tabProgram" role="tab" aria-selected="false" data-mode="program">Program Inspector</button>
+    </nav>
+
+    <section class="search-panel card" id="singleSearchPanel">
       <form id="inspectForm" class="search-form" autocomplete="off">
         <div class="input-wrap">
           <span class="input-icon">⌕</span>
@@ -61,6 +67,24 @@
         <span class="presets-label">1-Click Presets:</span>
         <div id="presetButtons" class="preset-pills"></div>
       </div>
+    </section>
+
+    <section class="search-panel card hidden" id="compareSearchPanel">
+      <form id="compareForm" class="search-form" autocomplete="off">
+        <input id="compareInputA" class="text-input" type="text" placeholder="Token A — mint address or preset (e.g. USDC)" spellcheck="false" aria-label="First token mint address or symbol" />
+        <span class="vs-label" aria-hidden="true">vs</span>
+        <input id="compareInputB" class="text-input" type="text" placeholder="Token B — mint address or preset (e.g. PYUSD)" spellcheck="false" aria-label="Second token mint address or symbol" />
+        <button type="submit" class="btn-primary" id="compareBtn">Compare</button>
+      </form>
+      <div class="panel-hint">Both tokens are inspected live, then ranked metric by metric. The lower-risk side is highlighted.</div>
+    </section>
+
+    <section class="search-panel card hidden" id="programSearchPanel">
+      <form id="programForm" class="search-form" autocomplete="off">
+        <input id="programInput" class="text-input" type="text" placeholder="Paste any Solana program ID (e.g. a Token-2022 transfer hook program)..." spellcheck="false" aria-label="Solana program ID" />
+        <button type="submit" class="btn-primary" id="programBtn">Inspect Program</button>
+      </form>
+      <div class="panel-hint">Decodes the BPFLoaderUpgradeable Program and ProgramData accounts to show whether the bytecode can still be changed, and by whom.</div>
     </section>
 
     <section id="loadingBanner" class="loading-banner card hidden" aria-live="polite">
@@ -141,6 +165,12 @@
               <span class="t22-count" id="t22Count">0</span>
             </div>
             <div id="t22Pills" class="t22-pills"></div>
+            <div id="t22Details" class="t22-details"></div>
+          </div>
+
+          <div class="result-actions">
+            <button class="btn-ghost" id="copyMarkdownBtn" type="button" title="Copy a GitHub-ready Markdown summary">Copy Markdown</button>
+            <button class="btn-ghost" id="downloadJsonBtn" type="button" title="Download the full JSON inspection report">Download JSON</button>
           </div>
         </article>
 
@@ -241,6 +271,9 @@
 
       <footer class="telemetry-bar" id="telemetryBar"></footer>
     </div>
+
+    <div id="compareResult" class="dashboard hidden"></div>
+    <div id="programResult" class="dashboard hidden"></div>
   </main>
 
   <script src="/app.js" type="module"></script>

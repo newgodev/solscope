@@ -44,6 +44,18 @@ function readOptionalPubkey32(buf, offset) {
   return key === ZERO_PUBKEY ? null : key;
 }
 
+function hasNonZeroByte(buf, start, end) {
+  for (let i = start; i < end && i < buf.length; i++) {
+    if (buf[i] !== 0) return true;
+  }
+  return false;
+}
+
+// JSON.stringify turns NaN/Infinity into null silently; make that explicit and predictable.
+function finiteOrNull(n) {
+  return Number.isFinite(n) ? n : null;
+}
+
 function readCOptionPubkey(buf, offset) {
   const tag = buf.readUInt32LE(offset);
   if (tag === 0) return null;
@@ -129,8 +141,13 @@ function decodeTlvExtension(typeId, payload) {
       }
       case 10: { // InterestBearingConfig (52 bytes)
         if (payload.length >= 52) {
+          // rateAuthority(32) | initializationTimestamp i64 @32 | preUpdateAverageRate i16 @40 |
+          // lastUpdateTimestamp i64 @42 | currentRate i16 @50
           base.data = {
             rateAuthority: readOptionalPubkey32(payload, 0),
+            initializationTimestamp: payload.readBigInt64LE(32).toString(),
+            preUpdateAverageRateBps: payload.readInt16LE(40),
+            lastUpdateTimestamp: payload.readBigInt64LE(42).toString(),
             currentRateBps: payload.readInt16LE(50)
           };
         }
@@ -183,6 +200,80 @@ function decodeTlvExtension(typeId, payload) {
             symbol: s.value,
             uri: u.value
           };
+        }
+        break;
+      }
+      case 20: { // GroupPointer (64 bytes)
+        if (payload.length >= 64) {
+          base.data = {
+            authority: readOptionalPubkey32(payload, 0),
+            groupAddress: readOptionalPubkey32(payload, 32)
+          };
+        } else {
+          base.data = { rawByteLength: payload.length };
+        }
+        break;
+      }
+      case 21: { // TokenGroup (80 bytes)
+        if (payload.length >= 80) {
+          base.data = {
+            updateAuthority: readOptionalPubkey32(payload, 0),
+            mint: encodeBase58(payload.subarray(32, 64)),
+            size: payload.readBigUInt64LE(64).toString(),
+            maxSize: payload.readBigUInt64LE(72).toString()
+          };
+        } else {
+          base.data = { rawByteLength: payload.length };
+        }
+        break;
+      }
+      case 22: { // GroupMemberPointer (64 bytes)
+        if (payload.length >= 64) {
+          base.data = {
+            authority: readOptionalPubkey32(payload, 0),
+            memberAddress: readOptionalPubkey32(payload, 32)
+          };
+        } else {
+          base.data = { rawByteLength: payload.length };
+        }
+        break;
+      }
+      case 23: { // TokenGroupMember (72 bytes)
+        if (payload.length >= 72) {
+          base.data = {
+            mint: encodeBase58(payload.subarray(0, 32)),
+            group: encodeBase58(payload.subarray(32, 64)),
+            memberNumber: payload.readBigUInt64LE(64).toString()
+          };
+        } else {
+          base.data = { rawByteLength: payload.length };
+        }
+        break;
+      }
+      case 24: { // ConfidentialMintBurn (196 bytes)
+        // confidentialSupply ElGamal ciphertext(64) | decryptableSupply AES ciphertext(36) @64 |
+        // supplyElgamalPubkey(32) @100 | pendingBurn ElGamal ciphertext(64) @132
+        if (payload.length >= 196) {
+          base.data = {
+            supplyElgamalPubkey: readOptionalPubkey32(payload, 100),
+            hasNonZeroConfidentialSupply: hasNonZeroByte(payload, 0, 64),
+            hasNonZeroPendingBurn: hasNonZeroByte(payload, 132, 196)
+          };
+        } else {
+          base.data = { rawByteLength: payload.length };
+        }
+        break;
+      }
+      case 25: { // ScaledUiAmount (56 bytes: authority 32 | f64 | i64 | f64)
+        if (payload.length >= 56) {
+          base.data = {
+            authority: readOptionalPubkey32(payload, 0),
+            multiplier: finiteOrNull(payload.readDoubleLE(32)),
+            newMultiplierEffectiveTimestamp: payload.readBigInt64LE(40).toString(),
+            newMultiplier: finiteOrNull(payload.readDoubleLE(48))
+          };
+        } else {
+          base.data = { rawByteLength: payload.length };
         }
         break;
       }
@@ -273,9 +364,12 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram) {
   const mintCloseExt = extensions.find((e) => e.name === "MintCloseAuthority");
   const pausableExt = extensions.find((e) => e.name === "Pausable");
   const nonTransferableExt = extensions.find((e) => e.name === "NonTransferable");
+  const scaledUiExt = extensions.find((e) => e.name === "ScaledUiAmount");
+  const scaledUiData = scaledUiExt?.data && "multiplier" in scaledUiExt.data ? scaledUiExt.data : null;
 
   return {
     mint: mintAddress,
+    address: mintAddress, // v0.2.0 additive alias of `mint`
     programId: ownerProgram,
     tokenStandard: isToken2022 ? "Token-2022" : "SPL Token",
     isToken2022,
@@ -302,6 +396,14 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram) {
       isPausable: Boolean(pausableExt),
       isPaused: Boolean(pausableExt?.data?.paused),
       isNonTransferable: Boolean(nonTransferableExt),
+      scaledUiAmount: scaledUiData
+        ? {
+            authority: scaledUiData.authority,
+            multiplier: scaledUiData.multiplier,
+            newMultiplier: scaledUiData.newMultiplier,
+            newMultiplierEffectiveTimestamp: scaledUiData.newMultiplierEffectiveTimestamp
+          }
+        : null,
       inlineMetadata: metaExt?.data
         ? {
             name: metaExt.data.name,
