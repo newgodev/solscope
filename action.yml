@@ -1,0 +1,65 @@
+name: "SolScope Solana Token Risk Gate"
+description: "Zero-dependency, zero-API-key Solana SPL & Token-2022 risk, 1-hop PDA holder, and CI/CD policy gate with SARIF 2.1.0 and Annotations."
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  mints:
+    description: "Solana mint address(es) or preset symbol(s), comma- or newline-separated (1..10)."
+    required: true
+  policy-preset:
+    description: "Built-in policy preset (strict-listing | defi-collateral | regulated-stable). Ignored when policy-file is set."
+    required: false
+    default: "strict-listing"
+  policy-file:
+    description: "Path to a custom SolScope JSON policy file (takes precedence over policy-preset)."
+    required: false
+    default: ""
+  max-risk:
+    description: "Optional max risk score override (0-100)."
+    required: false
+    default: ""
+  rpc-url:
+    description: "Optional custom Solana RPC URL (masked in logs; defaults to public zero-API-key failover)."
+    required: false
+    default: ""
+  sarif-file:
+    description: "Optional output path for SARIF 2.1.0 report (single mint only)."
+    required: false
+    default: ""
+  node-version:
+    description: "Node.js version (>=20)."
+    required: false
+    default: "22"
+
+outputs:
+  exit-code:
+    description: "Gate exit code (0 = pass, 2 = policy fail, 1 = runtime/usage error)."
+    value: ${{ steps.gate.outputs.exit-code }}
+  passed:
+    description: "Whether the SolScope policy gate passed (true | false)."
+    value: ${{ steps.gate.outputs.passed }}
+  violation-count:
+    description: "Total count of policy violations or failed inspections."
+    value: ${{ steps.gate.outputs.violation-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js (zero npm install required)
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Run SolScope Policy Gate
+      id: gate
+      shell: bash
+      env:
+        INPUT_MINTS: ${{ inputs.mints }}
+        INPUT_POLICY_PRESET: ${{ inputs.policy-preset }}
+        INPUT_POLICY_FILE: ${{ inputs.policy-file }}
+        INPUT_MAX_RISK: ${{ inputs.max-risk }}
+        INPUT_RPC_URL: ${{ inputs.rpc-url }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+      run: node "${{ github.action_path }}/scripts/github-action.mjs"

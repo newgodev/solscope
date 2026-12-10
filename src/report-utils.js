@@ -39,6 +39,13 @@ export function getHookProgramId(report) {
   return typeof v === "string" && v ? v : null;
 }
 
+export function getHookAuthority(report) {
+  const v =
+    report?.mint?.extensionSummary?.transferHookAuthority ??
+    findExtension(report, "TransferHook")?.data?.authority;
+  return typeof v === "string" && v ? v : null;
+}
+
 export function getScaledUiAmount(report) {
   const fromSummary = report?.mint?.extensionSummary?.scaledUiAmount;
   if (fromSummary && typeof fromSummary === "object") return fromSummary;
@@ -104,6 +111,9 @@ export function summarizeReport(report) {
     totalLiquidityUsd: num(report?.pools?.totalLiquidityUsd),
     topPoolLiquidityUsd: num(report?.pools?.topPoolLiquidityUsd),
     top10Pct: num(report?.holders?.top10Pct),
+    effectiveTop10Pct: num(report?.holders?.effectiveTop10Pct),
+    verifiedProtocolVaultPct: num(report?.holders?.verifiedProtocolVaultPct),
+    verifiedProtocolVaultCount: num(report?.holders?.verifiedProtocolVaultCount),
     roundTrip1kBps: rt1k?.bps ?? null,
     roundTrip1kSource: rt1k?.source ?? null,
     roundTrip10kBps: rt10k?.bps ?? null

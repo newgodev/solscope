@@ -36,8 +36,85 @@ const EXTENSION_NAMES = {
   24: "ConfidentialMintBurn",
   25: "ScaledUiAmount",
   26: "Pausable",
-  27: "PausableAccount"
+  27: "PausableAccount",
+  28: "PermissionedBurn"
 };
+
+/**
+ * Compute exact SPL Token-2022 transfer fee in raw base units (ceiling division capped at maxFee).
+ * @param {bigint} amountBigInt
+ * @param {number} bps
+ * @param {bigint} maxFeeBigInt
+ * @returns {bigint}
+ */
+export function calculateTransferFeeRaw(amountBigInt, bps, maxFeeBigInt) {
+  if (typeof amountBigInt !== "bigint" || amountBigInt < 0n) {
+    throw new TypeError("amountBigInt must be a non-negative BigInt");
+  }
+  if (!Number.isInteger(bps) || bps < 0 || bps > 10000) {
+    throw new TypeError("bps must be an integer between 0 and 10000");
+  }
+  if (typeof maxFeeBigInt !== "bigint" || maxFeeBigInt < 0n) {
+    throw new TypeError("maxFeeBigInt must be a non-negative BigInt");
+  }
+  if (amountBigInt === 0n || bps === 0) return 0n;
+  const fee = (amountBigInt * BigInt(bps) + 9999n) / 10000n;
+  return fee > maxFeeBigInt ? maxFeeBigInt : fee;
+}
+
+/**
+ * Evaluate a decoded Token-2022 TransferFeeConfig against an optional live Solana epoch.
+ * Resolves the true epoch-active fee (fixing fee-reduction over-reporting) and detects scheduled fee hikes.
+ */
+export function evaluateTransferFeeSchedule(transferFeeData, currentEpoch = null) {
+  if (!transferFeeData?.olderTransferFee || !transferFeeData?.newerTransferFee) return null;
+
+  let epochBig = null;
+  const epochKnown = currentEpoch != null;
+  if (epochKnown) {
+    if (typeof currentEpoch === "bigint") {
+      if (currentEpoch < 0n) throw new TypeError("currentEpoch must be non-negative");
+      epochBig = currentEpoch;
+    } else if (typeof currentEpoch === "number") {
+      if (!Number.isSafeInteger(currentEpoch) || currentEpoch < 0) {
+        throw new TypeError("currentEpoch must be a non-negative safe integer");
+      }
+      epochBig = BigInt(currentEpoch);
+    } else if (typeof currentEpoch === "string" && /^\d+$/.test(currentEpoch)) {
+      epochBig = BigInt(currentEpoch);
+    } else {
+      throw new TypeError("currentEpoch must be a non-negative BigInt, safe integer, or digit string");
+    }
+  }
+
+  const newerEpochBig = BigInt(transferFeeData.newerTransferFee.epoch);
+  const olderMaxBig = BigInt(transferFeeData.olderTransferFee.maximumFeeRaw);
+  const newerMaxBig = BigInt(transferFeeData.newerTransferFee.maximumFeeRaw);
+  const olderBps = transferFeeData.olderTransferFee.transferFeeBasisPoints;
+  const newerBps = transferFeeData.newerTransferFee.transferFeeBasisPoints;
+
+  const useNewer = epochKnown ? epochBig >= newerEpochBig : newerBps >= olderBps;
+  const effectiveBasisPoints = epochKnown
+    ? (epochBig >= newerEpochBig ? newerBps : olderBps)
+    : Math.max(olderBps, newerBps);
+  const effectiveMaximumFeeRaw = String(useNewer ? newerMaxBig : olderMaxBig);
+  const isFuture = epochKnown && epochBig < newerEpochBig;
+  const isFeeHike = newerBps > olderBps || (newerBps > 0 && newerBps === olderBps && newerMaxBig > olderMaxBig);
+  const pendingIncrease = epochKnown ? (isFuture && isFeeHike) : null;
+
+  return {
+    epochKnown,
+    currentEpoch: epochKnown ? String(epochBig) : null,
+    effectiveBasisPoints,
+    effectiveMaximumFeeRaw,
+    olderBasisPoints: olderBps,
+    newerBasisPoints: newerBps,
+    newerEpoch: String(newerEpochBig),
+    pendingIncrease,
+    feeConfigAuthorityMutable: transferFeeData.transferFeeConfigAuthority != null,
+    withheldAmountRaw: String(transferFeeData.withheldAmountRaw ?? "0")
+  };
+}
 
 function readOptionalPubkey32(buf, offset) {
   const key = encodeBase58(buf.subarray(offset, offset + 32));
@@ -286,6 +363,14 @@ function decodeTlvExtension(typeId, payload) {
         }
         break;
       }
+      case 28: { // PermissionedBurn (32 bytes)
+        if (payload.length >= 32) {
+          base.data = {
+            authority: readOptionalPubkey32(payload, 0)
+          };
+        }
+        break;
+      }
       default:
         break;
     }
@@ -317,7 +402,8 @@ function decodeTlvExtension(typeId, payload) {
  * @param {string} base64Data
  * @param {string} ownerProgram
  */
-export function decodeMintAccount(mintAddress, base64Data, ownerProgram) {
+export function decodeMintAccount(mintAddress, base64Data, ownerProgram, opts = {}) {
+  const currentEpoch = opts?.currentEpoch ?? null;
   const buf = Buffer.from(base64Data, "base64");
   if (buf.length < 82) {
     throw new Error(`Account data too short (${buf.length} bytes) to be an SPL Mint (expected >= 82 bytes)`);
@@ -355,8 +441,9 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram) {
   const supplyExact = formatTokenAmount(supplyRaw, decimals);
   const supplyDisplay = addCommas(formatTokenAmount(supplyRaw, decimals, Math.min(decimals, 4)));
 
-  // Extract inline Token-2022 metadata if present
+  // Extract inline Token-2022 metadata & extension summaries
   const metaExt = extensions.find((e) => e.name === "TokenMetadata");
+  const metaPtrExt = extensions.find((e) => e.name === "MetadataPointer");
   const transferFeeExt = extensions.find((e) => e.name === "TransferFeeConfig");
   const permanentDelegateExt = extensions.find((e) => e.name === "PermanentDelegate");
   const transferHookExt = extensions.find((e) => e.name === "TransferHook");
@@ -365,7 +452,55 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram) {
   const pausableExt = extensions.find((e) => e.name === "Pausable");
   const nonTransferableExt = extensions.find((e) => e.name === "NonTransferable");
   const scaledUiExt = extensions.find((e) => e.name === "ScaledUiAmount");
+  const interestExt = extensions.find((e) => e.name === "InterestBearingConfig");
+  const confMintExt = extensions.find((e) => e.name === "ConfidentialTransferMint");
+  const confMintBurnExt = extensions.find((e) => e.name === "ConfidentialMintBurn");
+  const confFeeExt = extensions.find((e) => e.name === "ConfidentialTransferFeeConfig");
+  const permBurnExt = extensions.find((e) => e.name === "PermissionedBurn");
+
   const scaledUiData = scaledUiExt?.data && "multiplier" in scaledUiExt.data ? scaledUiExt.data : null;
+  const transferFeeSchedule = transferFeeExt?.data
+    ? evaluateTransferFeeSchedule(transferFeeExt.data, currentEpoch)
+    : null;
+  if (currentEpoch != null && transferFeeSchedule && transferFeeExt?.data) {
+    transferFeeExt.data.activeBasisPoints = transferFeeSchedule.effectiveBasisPoints;
+  }
+  const effectiveFeeBps = transferFeeSchedule
+    ? transferFeeSchedule.effectiveBasisPoints
+    : (transferFeeExt?.data?.activeBasisPoints || 0);
+
+  const interestBearing =
+    interestExt?.data && "currentRateBps" in interestExt.data
+      ? {
+          rateAuthority: interestExt.data.rateAuthority,
+          currentRateBps: interestExt.data.currentRateBps,
+          preUpdateAverageRateBps: interestExt.data.preUpdateAverageRateBps
+        }
+      : null;
+
+  const confidentialTransfer =
+    confMintExt || confMintBurnExt || confFeeExt
+      ? {
+          authority: confMintExt?.data?.authority ?? null,
+          autoApproveNewAccounts:
+            typeof confMintExt?.data?.autoApproveNewAccounts === "boolean"
+              ? confMintExt.data.autoApproveNewAccounts
+              : null,
+          auditorElgamalPubkey: confMintExt?.data?.auditorElgamalPubkey ?? null,
+          hasConfidentialMintBurn: Boolean(confMintBurnExt),
+          hasConfidentialTransferFee: Boolean(confFeeExt)
+        }
+      : null;
+
+  const metadataPointer = metaPtrExt
+    ? {
+        authority: metaPtrExt.data?.authority ?? null,
+        metadataAddress: metaPtrExt.data?.metadataAddress ?? null,
+        isSelfContained: metaPtrExt.data?.metadataAddress === mintAddress,
+        isExternal: metaPtrExt.data?.metadataAddress != null && metaPtrExt.data.metadataAddress !== mintAddress,
+        mintMatchesPointer: metaExt?.data?.mint ? metaExt.data.mint === mintAddress : null
+      }
+    : null;
 
   return {
     mint: mintAddress,
@@ -387,10 +522,14 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram) {
     extensionSummary: {
       count: extensions.length,
       names: extensions.map((e) => e.name),
-      transferFeeBps: transferFeeExt?.data?.activeBasisPoints || 0,
-      hasActiveTransferFee: (transferFeeExt?.data?.activeBasisPoints || 0) > 0,
+      transferFeeBps: effectiveFeeBps,
+      hasActiveTransferFee: effectiveFeeBps > 0,
+      transferFeeConfigAuthority: transferFeeExt?.data?.transferFeeConfigAuthority ?? null,
+      withdrawWithheldAuthority: transferFeeExt?.data?.withdrawWithheldAuthority ?? null,
+      transferFeeSchedule,
       permanentDelegate: permanentDelegateExt?.data?.delegate || null,
       transferHookProgram: transferHookExt?.data?.programId || null,
+      transferHookAuthority: transferHookExt?.data?.authority ?? null,
       defaultAccountState: defaultStateExt?.data?.state || null,
       mintCloseAuthority: mintCloseExt?.data?.closeAuthority || null,
       isPausable: Boolean(pausableExt),
@@ -404,6 +543,10 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram) {
             newMultiplierEffectiveTimestamp: scaledUiData.newMultiplierEffectiveTimestamp
           }
         : null,
+      interestBearing,
+      confidentialTransfer,
+      metadataPointer,
+      permissionedBurnAuthority: permBurnExt?.data?.authority ?? null,
       inlineMetadata: metaExt?.data
         ? {
             name: metaExt.data.name,

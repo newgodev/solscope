@@ -33,12 +33,18 @@ export const RISK_FACTOR_CATALOG = Object.freeze({
   "slippage-severe": { severity: "high", description: "$10K round-trip costs 500+ bps" },
   "slippage-tight": { severity: "info", description: "$10K round-trip costs under 75 bps" },
   "t22-close-authority": { severity: "low", description: "Token-2022 MintCloseAuthority is set" },
+  "t22-confidential-transfer": { severity: "medium", description: "Token-2022 confidential transfer extension encrypts balances/transfers" },
   "t22-default-frozen": { severity: "high", description: "Token-2022 accounts are frozen by default" },
+  "t22-interest-bearing": { severity: "low", description: "Token-2022 InterestBearingConfig rescales UI display balances over time" },
   "t22-non-transferable": { severity: "critical", description: "Token-2022 mint is non-transferable" },
   "t22-paused": { severity: "critical", description: "Token-2022 mint is currently paused" },
   "t22-permanent-delegate": { severity: "critical", description: "Token-2022 permanent delegate can move or burn any balance" },
+  "t22-permissioned-burn": { severity: "medium", description: "Token-2022 PermissionedBurn requires authority co-signature to burn tokens" },
   "t22-scaled-ui-amount": { severity: "medium", description: "Token-2022 ScaledUiAmount multiplier rescales displayed balances" },
+  "t22-scaled-ui-pending-change": { severity: "high", description: "Token-2022 ScaledUiAmount has a future multiplier change scheduled" },
   "t22-transfer-fee": { severity: "high", description: "Token-2022 transfer fee withheld on every transfer" },
+  "t22-transfer-fee-mutable": { severity: "medium", description: "Token-2022 transfer fee config authority can change fee rates" },
+  "t22-transfer-fee-pending-increase": { severity: "high", description: "Token-2022 transfer fee increase is scheduled for an upcoming epoch" },
   "t22-transfer-hook": { severity: "medium", description: "Token-2022 transfer hook program runs on every transfer" },
   "t22-transfer-hook-immutable": { severity: "info", description: "Transfer hook program is verified immutable" },
   "t22-transfer-hook-upgradeable": { severity: "high", description: "Transfer hook program can still be upgraded" },
@@ -51,7 +57,15 @@ export const RISK_FACTOR_IDS = Object.freeze(Object.keys(RISK_FACTOR_CATALOG).so
  * Compute transparent 0-100 Execution Risk Score + itemized human-readable flags.
  * `transferHookProgram` (v0.2.0, optional) is the result of `inspectProgram()` for the mint's TransferHook program.
  */
-export function computeExecutionRisk({ mintInfo, holders, pools, slippage, jupiterMeta, transferHookProgram }) {
+export function computeExecutionRisk({
+  mintInfo,
+  holders,
+  pools,
+  slippage,
+  jupiterMeta,
+  transferHookProgram,
+  nowUnixSec = Math.floor(Date.now() / 1000)
+}) {
   const factors = [];
   let score = 0;
 
@@ -207,6 +221,35 @@ export function computeExecutionRisk({ mintInfo, holders, pools, slippage, jupit
         `Authority ${ext.mintCloseAuthority.slice(0, 8)}... may close the mint when supply reaches zero.`
       );
     }
+    // v0.3.0 Token-2022 fee schedule & mutability signals
+    const feeExt = extensions.find((e) => e?.name === "TransferFeeConfig");
+    const feeSchedule = ext.transferFeeSchedule ?? null;
+    if (feeSchedule?.pendingIncrease === true) {
+      addFactor(
+        "t22-transfer-fee-pending-increase",
+        "high",
+        14,
+        `Pending Token-2022 Transfer Fee Increase (to ${feeSchedule.newerBasisPoints} bps at epoch ${feeSchedule.newerEpoch})`,
+        `Scheduled fee increase from ${feeSchedule.olderBasisPoints} bps to ${feeSchedule.newerBasisPoints} bps activates at epoch ${feeSchedule.newerEpoch}; trades across the epoch boundary can face higher withholding.`
+      );
+    }
+    const feeConfigAuth =
+      ext.transferFeeConfigAuthority !== undefined
+        ? ext.transferFeeConfigAuthority
+        : (feeExt?.data?.transferFeeConfigAuthority ?? null);
+    if (
+      feeConfigAuth != null &&
+      !(isRegulatedStable && (ext.transferFeeBps || 0) === 0 && feeSchedule?.pendingIncrease !== true)
+    ) {
+      addFactor(
+        "t22-transfer-fee-mutable",
+        "medium",
+        6,
+        "Mutable Token-2022 Transfer Fee Authority",
+        `Fee config authority ${String(feeConfigAuth).slice(0, 8)}... can change transfer fee rates or maximum fees in future epochs.`
+      );
+    }
+
     const scaledExt = extensions.find((e) => e?.name === "ScaledUiAmount");
     const scaled =
       ext.scaledUiAmount || (scaledExt?.data && "multiplier" in scaledExt.data ? scaledExt.data : null);
@@ -228,43 +271,128 @@ export function computeExecutionRisk({ mintInfo, holders, pools, slippage, jupit
           "Displayed balances differ from raw amounts by a fixed multiplier; integrations that ignore it will misprice the token."
         );
       }
+      if (
+        typeof scaled.multiplier === "number" &&
+        Number.isFinite(scaled.multiplier) &&
+        typeof scaled.newMultiplier === "number" &&
+        Number.isFinite(scaled.newMultiplier) &&
+        scaled.newMultiplier !== scaled.multiplier &&
+        scaled.newMultiplierEffectiveTimestamp != null &&
+        /^-?\d+$/.test(String(scaled.newMultiplierEffectiveTimestamp)) &&
+        BigInt(scaled.newMultiplierEffectiveTimestamp) > BigInt(nowUnixSec)
+      ) {
+        addFactor(
+          "t22-scaled-ui-pending-change",
+          "high",
+          12,
+          `Pending Scaled UI Multiplier Change (${scaled.multiplier}× → ${scaled.newMultiplier}×)`,
+          `Scheduled UI multiplier change takes effect at Unix timestamp ${scaled.newMultiplierEffectiveTimestamp}; integrations pricing UI amounts face sudden re-denomination.`
+        );
+      }
+    }
+
+    const interestExt = extensions.find((e) => e?.name === "InterestBearingConfig");
+    const interest =
+      ext.interestBearing !== undefined
+        ? ext.interestBearing
+        : (interestExt?.data && "currentRateBps" in interestExt.data ? interestExt.data : null);
+    if (interest != null) {
+      addFactor(
+        "t22-interest-bearing",
+        "low",
+        4,
+        `Token-2022 Interest-Bearing (${(interest.currentRateBps / 100).toFixed(2)}% APR)`,
+        "InterestBearingConfig accrues UI-only interest without minting base units; protocols must account in raw base units."
+      );
+    }
+
+    const confPresent =
+      ext.confidentialTransfer != null ||
+      extensions.some(
+        (e) =>
+          e?.name === "ConfidentialTransferMint" ||
+          e?.name === "ConfidentialMintBurn" ||
+          e?.name === "ConfidentialTransferFeeConfig"
+      );
+    if (confPresent) {
+      addFactor(
+        "t22-confidential-transfer",
+        isRegulatedStable ? "low" : "medium",
+        isRegulatedStable ? 3 : 6,
+        "Token-2022 Confidential Transfer Extensions",
+        "Mint enables confidential balance/transfer or confidential fee extensions requiring ElGamal proof awareness and encrypted withheld-fee handling."
+      );
+    }
+
+    const permBurnExt = extensions.find((e) => e?.name === "PermissionedBurn");
+    const permBurnAuth =
+      ext.permissionedBurnAuthority !== undefined
+        ? ext.permissionedBurnAuthority
+        : (permBurnExt?.data?.authority ?? null);
+    if (permBurnAuth != null) {
+      addFactor(
+        "t22-permissioned-burn",
+        "medium",
+        8,
+        "Token-2022 Permissioned Burn",
+        `Burn authority ${String(permBurnAuth).slice(0, 8)}... must co-sign token burns; permissionless burn/redeem integrations will revert.`
+      );
     }
   }
 
-  // 4. Top-10 Holder Concentration
+  // 4. Top-10 Holder Concentration (v0.3.0: discounts ONLY verified protocol PDAs when present)
   if (!mintInfo.isNativeWrappedSol && typeof holders?.top10Pct === "number") {
-    const pct = holders.top10Pct;
+    const useEffective =
+      typeof holders.effectiveTop10Pct === "number" && (holders.verifiedProtocolVaultCount ?? 0) > 0;
+    const pct = useEffective ? holders.effectiveTop10Pct : holders.top10Pct;
+    const unverifiedNote =
+      useEffective && (holders.unverifiedPdaPct ?? 0) >= 20
+        ? ` Unverified off-curve PDAs (${holders.unverifiedPdaPct.toFixed(2)}%) are NOT discounted.`
+        : "";
+    const detailBase = useEffective
+      ? `Raw top-10 is ${holders.top10Pct.toFixed(2)}%, of which ${(holders.verifiedProtocolVaultPct ?? 0).toFixed(2)}% sits in ${holders.verifiedProtocolVaultCount} verified protocol PDA vault(s); effective non-protocol concentration is ${pct.toFixed(2)}%.${unverifiedNote}`
+      : null;
+
     if (pct >= 60) {
       addFactor(
         "concentration-extreme",
         "high",
         18,
-        `High Top-10 Concentration (${pct.toFixed(2)}%)`,
-        `Top 10 accounts hold ${pct.toFixed(2)}% of supply (${holders.sourceLabel}). Check whether large wallets are exchange/DAO/vesting vaults.`
+        useEffective
+          ? `High Effective Top-10 Concentration (${pct.toFixed(2)}%)`
+          : `High Top-10 Concentration (${pct.toFixed(2)}%)`,
+        detailBase ||
+          `Top 10 accounts hold ${pct.toFixed(2)}% of supply (${holders.sourceLabel}). Check whether large wallets are exchange/DAO/vesting vaults.`
       );
     } else if (pct >= 40) {
       addFactor(
         "concentration-elevated",
         "medium",
         12,
-        `Elevated Top-10 Concentration (${pct.toFixed(2)}%)`,
-        `Top 10 accounts control ${pct.toFixed(2)}% of total supply (${holders.sourceLabel}).`
+        useEffective
+          ? `Elevated Effective Top-10 Concentration (${pct.toFixed(2)}%)`
+          : `Elevated Top-10 Concentration (${pct.toFixed(2)}%)`,
+        detailBase || `Top 10 accounts control ${pct.toFixed(2)}% of total supply (${holders.sourceLabel}).`
       );
     } else if (pct >= 25) {
       addFactor(
         "concentration-moderate",
         "low",
         5,
-        `Moderate Top-10 Concentration (${pct.toFixed(2)}%)`,
-        `Top 10 accounts hold ${pct.toFixed(2)}% of supply (${holders.sourceLabel}).`
+        useEffective
+          ? `Moderate Effective Top-10 Concentration (${pct.toFixed(2)}%)`
+          : `Moderate Top-10 Concentration (${pct.toFixed(2)}%)`,
+        detailBase || `Top 10 accounts hold ${pct.toFixed(2)}% of supply (${holders.sourceLabel}).`
       );
     } else {
       addFactor(
         "concentration-healthy",
         "info",
         0,
-        `Distributed Top-10 Holders (${pct.toFixed(2)}%)`,
-        `Top 10 concentration is ${pct.toFixed(2)}% (${holders.sourceLabel}).`
+        useEffective
+          ? `Distributed Effective Top-10 Holders (${pct.toFixed(2)}%)`
+          : `Distributed Top-10 Holders (${pct.toFixed(2)}%)`,
+        detailBase || `Top 10 concentration is ${pct.toFixed(2)}% (${holders.sourceLabel}).`
       );
     }
   }

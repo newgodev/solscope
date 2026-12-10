@@ -1,10 +1,14 @@
-﻿node_modules/
+node_modules/
 .env
 *.bak-*
 .DS_Store
 Thumbs.db
 demo/
+demo_v02/
+demo_v03/
 deliverables/
+sider_v02_pack/
+sider_v03_pack/
 *.mp4
 *.webm
 *.wav

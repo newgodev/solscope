@@ -15,6 +15,7 @@
   "maxSlippageBps1k": 300,
   "minLiquidityUsd": 50000,
   "maxTop10Pct": 80,
+  "maxEffectiveTop10Pct": 65,
   "requireRevokedMint": false,
   "requireRevokedFreeze": false,
   "requireImmutableTransferHook": true

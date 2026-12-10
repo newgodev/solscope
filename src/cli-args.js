@@ -1,19 +1,25 @@
 // Pure, dependency-free CLI argument parser for SolScope (no I/O, no process access — fully unit-testable).
 
-import { normalizeFactorId } from "./policy-engine.js";
+import { normalizeFactorId, POLICY_PRESET_NAMES, POLICY_PRESETS } from "./policy-engine.js";
 
-export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff"]);
+export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy"]);
 
 const FORMATS_BY_COMMAND = Object.freeze({
-  inspect: ["json", "md", "sarif"],
+  inspect: ["json", "md", "sarif", "annotations"],
   compare: ["json", "md"],
-  batch: ["json", "md"],
+  batch: ["json", "md", "annotations"],
   program: ["json"],
-  diff: ["json", "md"]
+  diff: ["json", "md"],
+  "init-policy": ["json"]
 });
 
-const VALUE_FLAGS = new Set(["--rpc", "--max-risk", "--fail-on", "--policy"]);
-const FORMAT_FLAGS = Object.freeze({ "--json": "json", "--md": "md", "--sarif": "sarif" });
+const VALUE_FLAGS = new Set(["--rpc", "--max-risk", "--fail-on", "--policy", "--policy-preset"]);
+const FORMAT_FLAGS = Object.freeze({
+  "--json": "json",
+  "--md": "md",
+  "--sarif": "sarif",
+  "--annotations": "annotations"
+});
 const POLICY_COMMANDS = new Set(["inspect", "batch"]);
 
 export class CliUsageError extends Error {
@@ -44,6 +50,7 @@ export function parseCliArgs(argv) {
     maxRisk: null,
     failOn: [],
     policyPath: null,
+    policyPreset: null,
     live: false,
     failOnRegression: false
   };
@@ -85,8 +92,15 @@ export function parseCliArgs(argv) {
         const ids = value.split(",").map(normalizeFactorId).filter(Boolean);
         if (ids.length === 0) throw new CliUsageError("--fail-on requires at least one risk factor ID");
         for (const id of ids) if (!out.failOn.includes(id)) out.failOn.push(id);
-      } else {
+      } else if (arg === "--policy") {
         out.policyPath = value;
+      } else if (arg === "--policy-preset") {
+        if (!Object.hasOwn(POLICY_PRESETS, value)) {
+          throw new CliUsageError(
+            `Unknown policy preset "${value}". Valid presets: ${POLICY_PRESET_NAMES.join(", ")}`
+          );
+        }
+        out.policyPreset = value;
       }
       continue;
     }
@@ -94,6 +108,7 @@ export function parseCliArgs(argv) {
     if (inlineValue !== null) {
       throw new CliUsageError(`Option ${arg} does not take a value`);
     }
+
     if (Object.hasOwn(FORMAT_FLAGS, arg)) {
       formats.push(FORMAT_FLAGS[arg]);
     } else if (arg === "--no-quotes") {
@@ -124,9 +139,16 @@ export function parseCliArgs(argv) {
     out.format = uniqueFormats[0];
   }
 
-  const hasPolicyFlags = out.maxRisk !== null || out.failOn.length > 0 || out.policyPath !== null;
+  if (out.policyPath !== null && out.policyPreset !== null) {
+    throw new CliUsageError("Cannot combine --policy and --policy-preset; choose one");
+  }
+
+  const hasPolicyFlags =
+    out.maxRisk !== null || out.failOn.length > 0 || out.policyPath !== null || out.policyPreset !== null;
   if (hasPolicyFlags && !POLICY_COMMANDS.has(out.command)) {
-    throw new CliUsageError(`--max-risk, --fail-on and --policy are not supported by "${out.command}"`);
+    throw new CliUsageError(
+      `--max-risk, --fail-on, --policy and --policy-preset are not supported by "${out.command}"`
+    );
   }
   if (out.failOn.length > 0 && out.command === "batch") {
     throw new CliUsageError('--fail-on is not supported by "batch"; put failOnFlags in a --policy file');
@@ -161,6 +183,22 @@ export function parseCliArgs(argv) {
       }
       out.targets = positionals;
       break;
+    case "init-policy": {
+      if (out.rpcUrl !== undefined || !out.enableLiveQuotes) {
+        throw new CliUsageError('init-policy does not accept "--rpc" or "--no-quotes"');
+      }
+      if (positionals.length > 1) {
+        throw new CliUsageError(`init-policy accepts at most one preset name (got ${positionals.length})`);
+      }
+      const presetName = positionals[0] || "strict-listing";
+      if (!Object.hasOwn(POLICY_PRESETS, presetName)) {
+        throw new CliUsageError(
+          `Unknown policy preset "${presetName}". Valid presets: ${POLICY_PRESET_NAMES.join(", ")}`
+        );
+      }
+      out.targets = [presetName];
+      break;
+    }
     default:
       break;
   }

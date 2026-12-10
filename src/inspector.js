@@ -5,19 +5,32 @@
 
 import { isValidSolanaAddress } from "./base58.js";
 import { addCommas, computeExactSharePct, formatTokenAmount, toBigIntAmount } from "./bigint-math.js";
+import { deriveExtraAccountMetaListPda, isOnEd25519Curve } from "./ed25519-curve.js";
+import { buildIntegrationReadiness } from "./integration-readiness.js";
 import {
   fetchDexScreenerPools,
   fetchJupiterTokenMeta,
   fetchRaydiumPools,
   fetchRugCheckHolders
 } from "./market-client.js";
-import { decodeMintAccount } from "./mint-decoder.js";
+import { decodeMintAccount, evaluateTransferFeeSchedule } from "./mint-decoder.js";
 import { resolveMintInput, WSOL_MINT } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
-import { VERSION } from "./version.js";
 import { computeExecutionRisk } from "./risk-engine.js";
-import { fetchLargestAccountsRpc, fetchMintAccountRaw } from "./rpc-client.js";
+import {
+  fetchAccountRaw,
+  fetchEpochInfo,
+  fetchLargestAccountsRpc,
+  fetchMintAccountRaw,
+  fetchMultipleAccountsRaw
+} from "./rpc-client.js";
 import { buildSlippageReport } from "./slippage.js";
+import {
+  classifyHolderOwner,
+  decodeExtraAccountMetaList,
+  decodeTokenAccount
+} from "./token-account-decoder.js";
+import { VERSION } from "./version.js";
 
 const CACHE_TTL_MS = 30_000;
 const CACHE_MAX_ENTRIES = 200;
@@ -44,6 +57,239 @@ async function inspectHookProgramSafe(programId, opts) {
       error: err.message
     };
   }
+}
+
+/**
+ * Best-effort binary inspection of a Token-2022 TransferHook ExtraAccountMetaList PDA. Never rejects.
+ */
+async function inspectExtraAccountMetaListSafe(mint, hookProgramId, opts) {
+  let derived;
+  try {
+    derived = deriveExtraAccountMetaListPda(mint, hookProgramId);
+  } catch (err) {
+    return {
+      pda: null,
+      bump: null,
+      exists: null,
+      owner: null,
+      ownerMatchesHook: null,
+      dataBytes: null,
+      executeEntryFound: null,
+      extraAccountCount: null,
+      staticAccountCount: null,
+      dynamicPdaCount: null,
+      externalPdaCount: null,
+      pubkeyDataCount: null,
+      writableCount: null,
+      signerCount: null,
+      staticPubkeys: [],
+      decodeError: err.message
+    };
+  }
+  try {
+    const raw = await fetchAccountRaw(derived.address, { rpcUrl: opts.rpcUrl });
+    return decodeExtraAccountMetaList(raw?.base64 ?? null, {
+      pda: derived.address,
+      bump: derived.bump,
+      owner: raw?.owner ?? null,
+      hookProgramId
+    });
+  } catch (err) {
+    return {
+      pda: derived.address,
+      bump: derived.bump,
+      exists: null,
+      owner: null,
+      ownerMatchesHook: null,
+      dataBytes: null,
+      executeEntryFound: null,
+      extraAccountCount: null,
+      staticAccountCount: null,
+      dynamicPdaCount: null,
+      externalPdaCount: null,
+      pubkeyDataCount: null,
+      writableCount: null,
+      signerCount: null,
+      staticPubkeys: [],
+      decodeError: err.message
+    };
+  }
+}
+
+function emptyHolderClassificationSummary(unknownCount = 0) {
+  return {
+    verifiedProtocolVaultCount: 0,
+    verifiedProtocolVaultPct: null,
+    verifiedProtocolVaultPctFormatted: "N/A",
+    multisigPdaCount: 0,
+    multisigPdaPct: null,
+    unverifiedPdaCount: 0,
+    unverifiedPdaPct: null,
+    eoaWalletCount: 0,
+    eoaTop10Pct: null,
+    eoaTop10PctFormatted: "N/A",
+    unknownOwnerCount: unknownCount,
+    effectiveTop10Pct: null,
+    effectiveTop10PctFormatted: "N/A",
+    distinctOwnerCount: null,
+    topOwnerPct: null,
+    topOwnerPctFormatted: "N/A"
+  };
+}
+
+/**
+ * Enrich top-10 holders (Tier 1 rpc-live and Tier 2 rugcheck-indexed) using batched raw account
+ * decoding + 1-hop PDA controller verification and pure-BigInt effective concentration math.
+ */
+async function enrichHoldersWithPdaClassification(holders, mintInfo, opts) {
+  if (!holders || !Array.isArray(holders.topHolders) || holders.topHolders.length === 0) {
+    return { ...holders, ...emptyHolderClassificationSummary(0) };
+  }
+
+  const top10 = holders.topHolders.slice(0, 10).map((h) => ({ ...h, accountFrozen: null }));
+
+  // Step A: decode raw SPL/Token-2022 token accounts for any holder missing h.owner
+  const missingOwnerIdxs = [];
+  for (let i = 0; i < top10.length; i++) {
+    if (!top10[i].owner && top10[i].address) missingOwnerIdxs.push(i);
+  }
+  if (missingOwnerIdxs.length > 0) {
+    const addrs = missingOwnerIdxs.map((i) => top10[i].address);
+    const resA = await fetchMultipleAccountsRaw(addrs, { rpcUrl: opts.rpcUrl });
+    if (resA.ok && resA.accounts.length > 0) {
+      for (let j = 0; j < missingOwnerIdxs.length; j++) {
+        const acct = resA.accounts[j];
+        if (!acct?.base64 || !acct?.owner) continue;
+        const idx = missingOwnerIdxs[j];
+        try {
+          const decoded = decodeTokenAccount(top10[idx].address, acct.base64, acct.owner);
+          top10[idx].owner = decoded.owner;
+          top10[idx].accountFrozen = Boolean(decoded.isFrozen);
+        } catch {
+          // Leave owner null / accountFrozen null on malformed account
+        }
+      }
+    }
+  }
+
+  // Step B: 1-hop owner account fetch for unique off-curve PDA owners
+  const offCurveOwners = [];
+  const offCurveSet = new Set();
+  for (const h of top10) {
+    if (h.owner && !isOnEd25519Curve(h.owner) && !offCurveSet.has(h.owner)) {
+      offCurveSet.add(h.owner);
+      offCurveOwners.push(h.owner);
+    }
+  }
+
+  const ownerAccountMap = new Map();
+  if (offCurveOwners.length > 0) {
+    const resB = await fetchMultipleAccountsRaw(offCurveOwners, { rpcUrl: opts.rpcUrl });
+    if (resB.ok && resB.accounts.length > 0) {
+      for (let i = 0; i < offCurveOwners.length; i++) {
+        ownerAccountMap.set(offCurveOwners[i], resB.accounts[i] ?? null);
+      }
+    }
+  }
+
+  // Classify each holder in top10
+  for (const h of top10) {
+    const cls = classifyHolderOwner({
+      owner: h.owner,
+      knownLabel: h.knownLabel,
+      ownerAccount: h.owner ? (ownerAccountMap.get(h.owner) ?? null) : null
+    });
+    Object.assign(h, cls);
+  }
+
+  const totalSupplyBig = toBigIntAmount(mintInfo.supplyRaw);
+  const classifiedCount = top10.filter((h) => h.ownerType !== "unknown").length;
+  if (classifiedCount === 0 || totalSupplyBig <= 0n) {
+    return {
+      ...holders,
+      topHolders: top10,
+      ...emptyHolderClassificationSummary(top10.length)
+    };
+  }
+
+  let sumTop10Big = 0n;
+  let verifiedSumBig = 0n;
+  let multisigSumBig = 0n;
+  let unverifiedSumBig = 0n;
+  let eoaSumBig = 0n;
+  let verifiedCount = 0;
+  let multisigCount = 0;
+  let unverifiedCount = 0;
+  let eoaCount = 0;
+  let unknownCount = 0;
+  const ownerTotals = new Map();
+
+  for (const h of top10) {
+    const amt = toBigIntAmount(h.amountRaw);
+    sumTop10Big += amt;
+    if (h.ownerType === "verified-protocol-pda") {
+      verifiedCount += 1;
+      verifiedSumBig += amt;
+    } else if (h.ownerType === "multisig-pda") {
+      multisigCount += 1;
+      multisigSumBig += amt;
+    } else if (h.ownerType === "unverified-pda") {
+      unverifiedCount += 1;
+      unverifiedSumBig += amt;
+    } else if (h.ownerType === "eoa-wallet") {
+      eoaCount += 1;
+      eoaSumBig += amt;
+    } else {
+      unknownCount += 1;
+    }
+    if (h.owner) {
+      ownerTotals.set(h.owner, (ownerTotals.get(h.owner) ?? 0n) + amt);
+    }
+  }
+
+  const pctOf = (partBig) => {
+    if (partBig <= 0n) return { pctNumber: 0, pctFormatted: "0.00%" };
+    if (sumTop10Big <= totalSupplyBig) {
+      return computeExactSharePct(partBig, totalSupplyBig);
+    }
+    const baseTop10 = typeof holders.top10Pct === "number" ? Math.min(100, holders.top10Pct) : 100;
+    const ratio = Number((partBig * 1_000_000n) / sumTop10Big) / 1_000_000;
+    const num = Math.min(100, Math.round(baseTop10 * ratio * 10000) / 10000);
+    return { pctNumber: num, pctFormatted: `${num.toFixed(2)}%` };
+  };
+
+  const verifiedShare = pctOf(verifiedSumBig);
+  const multisigShare = pctOf(multisigSumBig);
+  const unverifiedShare = pctOf(unverifiedSumBig);
+  const eoaShare = pctOf(eoaSumBig);
+  const effectiveShare = pctOf(sumTop10Big - verifiedSumBig);
+
+  let topOwnerBig = 0n;
+  for (const v of ownerTotals.values()) {
+    if (v > topOwnerBig) topOwnerBig = v;
+  }
+  const topOwnerShare = ownerTotals.size > 0 ? pctOf(topOwnerBig) : null;
+
+  return {
+    ...holders,
+    topHolders: top10,
+    verifiedProtocolVaultCount: verifiedCount,
+    verifiedProtocolVaultPct: verifiedShare.pctNumber,
+    verifiedProtocolVaultPctFormatted: verifiedShare.pctFormatted,
+    multisigPdaCount: multisigCount,
+    multisigPdaPct: multisigShare.pctNumber,
+    unverifiedPdaCount: unverifiedCount,
+    unverifiedPdaPct: unverifiedShare.pctNumber,
+    eoaWalletCount: eoaCount,
+    eoaTop10Pct: eoaShare.pctNumber,
+    eoaTop10PctFormatted: eoaShare.pctFormatted,
+    unknownOwnerCount: unknownCount,
+    effectiveTop10Pct: effectiveShare.pctNumber,
+    effectiveTop10PctFormatted: effectiveShare.pctFormatted,
+    distinctOwnerCount: ownerTotals.size > 0 ? ownerTotals.size : null,
+    topOwnerPct: topOwnerShare ? topOwnerShare.pctNumber : null,
+    topOwnerPctFormatted: topOwnerShare ? topOwnerShare.pctFormatted : "N/A"
+  };
 }
 
 /**
@@ -205,10 +451,29 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   // Decode raw base64 SPL / Token-2022 bytes
   const mintInfo = decodeMintAccount(mint, rawMint.base64, rawMint.owner);
 
-  // v0.2.0: whenever a Token-2022 mint has a live TransferHook, check whether the hook program is upgradeable
-  // (runs concurrently with the slippage stage; non-fatal on RPC failure).
+  // Stage 2 concurrent tasks:
+  // - TransferHook program upgradeability + ExtraAccountMetaList PDA (only when hookProgramId != null)
+  // - Live epoch lookup (ONLY for Token-2022 mints carrying TransferFeeConfig; 0 extra RPC for SPL tokens)
+  // - 1-hop PDA controller enrichment on top-10 holders (Tier 1 rpc-live & Tier 2 rugcheck-indexed)
   const hookProgramId = mintInfo.isToken2022 ? mintInfo.extensionSummary.transferHookProgram : null;
   const hookPromise = hookProgramId ? inspectHookProgramSafe(hookProgramId, opts) : Promise.resolve(null);
+  const extraMetaPromise = hookProgramId
+    ? inspectExtraAccountMetaListSafe(mint, hookProgramId, opts)
+    : Promise.resolve(null);
+
+  const transferFeeExt = mintInfo.isToken2022
+    ? mintInfo.extensions.find((e) => e.name === "TransferFeeConfig")
+    : null;
+  const epochPromise = transferFeeExt ? fetchEpochInfo({ rpcUrl: opts.rpcUrl }) : Promise.resolve(null);
+
+  // Holder concentration (3-tier provenance) + concurrent 1-hop PDA controller enrichment
+  const baseHolders = buildHolderConcentration({
+    mintInfo,
+    rpcLargest,
+    rugCheck: rugRes,
+    jupiterMeta: jupMetaRes.token
+  });
+  const holdersPromise = enrichHoldersWithPdaClassification(baseHolders, mintInfo, opts);
 
   // Merge DexScreener pools with Raydium v3 feeRate & poolType enrichment
   const enrichedPools = dexRes.pools.map((p) => {
@@ -227,6 +492,18 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   const totalLiquidityUsd = enrichedPools.reduce((sum, p) => sum + (p.liquidityUsd || 0), 0);
   const totalVolume24hUsd = enrichedPools.reduce((sum, p) => sum + (p.volume24hUsd || 0), 0);
   const topPool = topPools[0] || null;
+
+  // Resolve live epoch BEFORE slippage so TransferFeeConfig uses the true epoch-active bps
+  const currentEpoch = await epochPromise;
+  if (currentEpoch != null && transferFeeExt?.data) {
+    const schedule = evaluateTransferFeeSchedule(transferFeeExt.data, currentEpoch);
+    if (schedule) {
+      mintInfo.extensionSummary.transferFeeSchedule = schedule;
+      mintInfo.extensionSummary.transferFeeBps = schedule.effectiveBasisPoints;
+      mintInfo.extensionSummary.hasActiveTransferFee = schedule.effectiveBasisPoints > 0;
+      transferFeeExt.data.activeBasisPoints = schedule.effectiveBasisPoints;
+    }
+  }
 
   // Estimate SOL USD price (needed only when quoting USDC against WSOL)
   let solUsdPrice = 150;
@@ -249,14 +526,6 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     transferFeeBps: mintInfo.extensionSummary.transferFeeBps,
     solUsdPrice,
     enableLiveQuotes: opts.enableLiveQuotes !== false
-  });
-
-  // Holder concentration (3-tier provenance)
-  const holders = buildHolderConcentration({
-    mintInfo,
-    rpcLargest,
-    rugCheck: rugRes,
-    jupiterMeta: jupMetaRes.token
   });
 
   // Resolve clean display identity (Token-2022 inline metadata -> Jupiter -> DexScreener -> Preset)
@@ -299,7 +568,14 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     topPools
   };
 
-  const transferHookProgram = await hookPromise;
+  const [rawHookProgram, extraAccountMetaList, holders] = await Promise.all([
+    hookPromise,
+    extraMetaPromise,
+    holdersPromise
+  ]);
+  const transferHookProgram = rawHookProgram
+    ? { ...rawHookProgram, extraAccountMetaList }
+    : null;
 
   // Stage 3: Deterministic 0-100 Execution Risk Score
   const risk = computeExecutionRisk({
@@ -335,6 +611,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
       rugCheckOk: rugRes.ok
     }
   };
+  report.integrationReadiness = buildIntegrationReadiness(report);
 
   // Bounded cache: evict oldest entries so a long-running server cannot grow without limit.
   while (reportCache.size >= CACHE_MAX_ENTRIES) {

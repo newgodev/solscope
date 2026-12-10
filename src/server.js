@@ -16,9 +16,14 @@ import { BatchInputError, compareReports, isValidMintInput, MAX_BATCH_MINTS, run
 import { inspectToken } from "./inspector.js";
 import {
   evaluatePolicy,
+  formatAnnotationsReport,
   formatMarkdownReport,
   formatSarifReport,
+  getPolicyPreset,
+  listPolicyPresets,
   parsePolicyObject,
+  POLICY_PRESET_NAMES,
+  POLICY_PRESETS,
   PolicyValidationError
 } from "./policy-engine.js";
 import { PRESETS } from "./presets.js";
@@ -209,6 +214,11 @@ export function createSolScopeServer(overrides = {}) {
 
     "/api/presets": async (req, res) => sendJson(res, 200, { presets: PRESETS }),
 
+    "/api/policy-presets": async (req, res) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      return sendJson(res, 200, { presets: listPolicyPresets() });
+    },
+
     "/api/inspect": async (req, res, url) => {
       const mint = url.searchParams.get("mint") || "";
       if (!mint.trim()) {
@@ -278,12 +288,42 @@ export function createSolScopeServer(overrides = {}) {
       assertNoClientRpc(url.searchParams);
       const body = await readJsonBody(req, BODY_LIMITS.policy);
       assertNoClientRpc(body);
-      if (body.policy === null || typeof body.policy !== "object" || Array.isArray(body.policy)) {
-        throw new HttpError(400, 'Body must include "policy": a policy object');
+      const hasPolicy = Object.hasOwn(body, "policy") && body.policy !== undefined && body.policy !== null;
+      const hasPreset = Object.hasOwn(body, "preset") && body.preset !== undefined && body.preset !== null;
+      if (hasPolicy && hasPreset) {
+        throw new HttpError(400, 'Provide either "policy" or "preset", not both');
       }
-      const policy = parsePolicyObject(body.policy);
-      const hasReport = body.report !== undefined && body.report !== null;
-      const hasMint = body.mint !== undefined && body.mint !== null;
+      if (!hasPolicy && !hasPreset) {
+        throw new HttpError(400, 'Body must include either "policy" (object) or "preset" (string)');
+      }
+
+      let policy;
+      let presetUsed = null;
+      if (hasPreset) {
+        if (typeof body.preset !== "string" || !Object.hasOwn(POLICY_PRESETS, body.preset)) {
+          throw new HttpError(
+            400,
+            `Unknown policy preset "${String(body.preset).slice(0, 64)}". Valid presets: ${POLICY_PRESET_NAMES.join(", ")}`
+          );
+        }
+        presetUsed = body.preset;
+        policy = parsePolicyObject(getPolicyPreset(body.preset));
+      } else {
+        const rawPol = body.policy;
+        const proto = rawPol && typeof rawPol === "object" ? Object.getPrototypeOf(rawPol) : null;
+        if (
+          rawPol === null ||
+          typeof rawPol !== "object" ||
+          Array.isArray(rawPol) ||
+          (proto !== null && proto !== Object.prototype)
+        ) {
+          throw new HttpError(400, 'Body must include "policy": a plain JSON object');
+        }
+        policy = parsePolicyObject(rawPol);
+      }
+
+      const hasReport = Object.hasOwn(body, "report") && body.report !== undefined && body.report !== null;
+      const hasMint = Object.hasOwn(body, "mint") && body.mint !== undefined && body.mint !== null;
       if (hasReport === hasMint) {
         throw new HttpError(400, 'Body must include exactly one of "report" (offline) or "mint" (live)');
       }
@@ -309,8 +349,10 @@ export function createSolScopeServer(overrides = {}) {
 
       const result = evaluatePolicy(report, policy);
       const payload = { source: hasReport ? "report" : "live", mint: getMintAddress(report), policy, result };
+      if (presetUsed) payload.preset = presetUsed;
       if (body.format === "markdown" || body.format === "md") payload.markdown = formatMarkdownReport(report, result);
       if (body.format === "sarif") payload.sarif = formatSarifReport(report, result);
+      if (body.format === "annotations") payload.annotations = formatAnnotationsReport(report, result);
       return sendJson(res, 200, payload);
     }
   };

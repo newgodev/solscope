@@ -1,0 +1,30 @@
+name: SolScope Token Risk Gate (Example)
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  solscope-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect PYUSD with Regulated Stablecoin Gate
+        # Consumer repos: uses: newgodev/solscope@v0.3.0
+        uses: ./
+        with:
+          mints: "PYUSD"
+          policy-preset: "regulated-stable"
+          sarif-file: "solscope.sarif"
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always() && hashFiles('solscope.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: solscope.sarif

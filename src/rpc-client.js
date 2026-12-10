@@ -208,3 +208,47 @@ export async function fetchLargestAccountsRpc(mint, opts = {}) {
     slot: res.result?.context?.slot ?? null
   };
 }
+
+/**
+ * Fetch up to 20 raw base64 accounts in a single Solana JSON-RPC getMultipleAccounts round trip.
+ */
+export async function fetchMultipleAccountsRaw(addresses, opts = {}) {
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    return { ok: true, accounts: [], endpoint: null, latencyMs: 0 };
+  }
+  const slice = addresses.slice(0, 20);
+  const res = await rpcCall("getMultipleAccounts", [slice, { encoding: "base64" }], {
+    ...opts,
+    timeoutMs: 9000,
+    maxRetriesPerEndpoint: 1
+  });
+  if (!res.ok) {
+    return { ok: false, accounts: [], endpoint: null, latencyMs: 0, error: res.error };
+  }
+  const rawList = Array.isArray(res.result?.value) ? res.result.value : [];
+  const accounts = rawList.map((val) =>
+    val
+      ? {
+          base64: Array.isArray(val.data) ? val.data[0] : val.data,
+          owner: val.owner,
+          executable: Boolean(val.executable),
+          lamports: val.lamports
+        }
+      : null
+  );
+  return { ok: true, accounts, endpoint: res.endpoint, latencyMs: res.latencyMs };
+}
+
+/**
+ * Fetch the current Solana mainnet epoch number (returns integer number | null; never throws).
+ */
+export async function fetchEpochInfo(opts = {}) {
+  const res = await rpcCall("getEpochInfo", [], {
+    ...opts,
+    timeoutMs: 6000,
+    maxRetriesPerEndpoint: 0
+  });
+  if (!res.ok) return null;
+  const epoch = res.result?.epoch;
+  return Number.isInteger(epoch) && epoch >= 0 ? epoch : null;
+}

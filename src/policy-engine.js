@@ -1,4 +1,4 @@
-// CI/CD policy gate + GitHub-ready reporters (Markdown, SARIF 2.1.0).
+// CI/CD policy gate + GitHub-ready reporters (Markdown, SARIF 2.1.0, GitHub Actions Annotations).
 // Policies are plain JSON (see solscope.policy.json). They are untrusted input: only whitelisted keys
 // are read, every value is type-checked, and the sanitized policy lives on a null-prototype object.
 
@@ -9,6 +9,7 @@ import {
   fmtUsd,
   getActiveFactors,
   getExtensionNames,
+  getHookAuthority,
   getHookProgramId,
   getMintAddress,
   getRoundTripBps,
@@ -30,13 +31,16 @@ export const ALLOWED_POLICY_KEYS = Object.freeze([
   "maxSlippageBps1k",
   "minLiquidityUsd",
   "maxTop10Pct",
+  "maxEffectiveTop10Pct",
   "requireRevokedMint",
   "requireRevokedFreeze",
   "requireImmutableTransferHook"
 ]);
 
-/** The ten enforceable rules (the remaining allowed keys are descriptive metadata). */
-export const POLICY_RULE_KEYS = Object.freeze(ALLOWED_POLICY_KEYS.filter((k) => k !== "name" && k !== "description"));
+/** The eleven enforceable rules (the remaining allowed keys are descriptive metadata). */
+export const POLICY_RULE_KEYS = Object.freeze(
+  ALLOWED_POLICY_KEYS.filter((k) => k !== "name" && k !== "description")
+);
 
 const POLICY_SCHEMA = Object.freeze({
   name: { type: "string", maxLength: 200 },
@@ -48,9 +52,95 @@ const POLICY_SCHEMA = Object.freeze({
   maxSlippageBps1k: { type: "number", min: 0, max: 10000 },
   minLiquidityUsd: { type: "number", min: 0, max: Number.MAX_SAFE_INTEGER },
   maxTop10Pct: { type: "number", min: 0, max: 100 },
+  maxEffectiveTop10Pct: { type: "number", min: 0, max: 100 },
   requireRevokedMint: { type: "boolean" },
   requireRevokedFreeze: { type: "boolean" },
   requireImmutableTransferHook: { type: "boolean" }
+});
+
+export const POLICY_PRESET_NAMES = Object.freeze([
+  "strict-listing",
+  "defi-collateral",
+  "regulated-stable"
+]);
+
+export const POLICY_PRESETS = Object.freeze({
+  "strict-listing": Object.freeze({
+    name: "Strict Token Listing Gate",
+    description: "Balanced guardrails for DEX/wallet token listings.",
+    maxRiskScore: 45,
+    failOnFlags: Object.freeze([
+      "t22-permanent-delegate",
+      "t22-non-transferable",
+      "t22-paused",
+      "t22-default-frozen",
+      "t22-transfer-hook-upgradeable",
+      "t22-transfer-fee-pending-increase",
+      "liquidity-none"
+    ]),
+    denyExtensions: Object.freeze([
+      "PermanentDelegate",
+      "NonTransferable",
+      "Pausable",
+      "DefaultAccountState"
+    ]),
+    maxTransferFeeBps: 50,
+    maxSlippageBps1k: 150,
+    minLiquidityUsd: 100000,
+    maxEffectiveTop10Pct: 65,
+    requireImmutableTransferHook: true
+  }),
+  "defi-collateral": Object.freeze({
+    name: "Permissionless DeFi Collateral Gate",
+    description: "Strict non-custodial collateral rules (use regulated-stable for USDC/PYUSD).",
+    maxRiskScore: 35,
+    failOnFlags: Object.freeze([
+      "t22-permanent-delegate",
+      "t22-non-transferable",
+      "t22-paused",
+      "t22-default-frozen",
+      "t22-transfer-hook-upgradeable",
+      "t22-transfer-fee-pending-increase",
+      "t22-scaled-ui-pending-change",
+      "liquidity-none"
+    ]),
+    denyExtensions: Object.freeze([
+      "PermanentDelegate",
+      "NonTransferable",
+      "Pausable",
+      "TransferHook",
+      "ScaledUiAmount",
+      "DefaultAccountState",
+      "ConfidentialTransferMint",
+      "ConfidentialMintBurn",
+      "PermissionedBurn"
+    ]),
+    maxTransferFeeBps: 0,
+    maxSlippageBps1k: 100,
+    minLiquidityUsd: 500000,
+    maxEffectiveTop10Pct: 55,
+    requireRevokedMint: true,
+    requireRevokedFreeze: true,
+    requireImmutableTransferHook: true
+  }),
+  "regulated-stable": Object.freeze({
+    name: "Regulated Stablecoin Integration Gate",
+    description:
+      "Allows issuer mint/freeze/delegate controls while enforcing deep liquidity and zero transfer fees (passes USDC/PYUSD).",
+    maxRiskScore: 55,
+    failOnFlags: Object.freeze([
+      "t22-non-transferable",
+      "t22-paused",
+      "t22-transfer-hook-upgradeable",
+      "t22-transfer-fee-pending-increase",
+      "liquidity-none"
+    ]),
+    denyExtensions: Object.freeze(["NonTransferable", "Pausable", "ScaledUiAmount"]),
+    maxTransferFeeBps: 0,
+    maxSlippageBps1k: 50,
+    minLiquidityUsd: 1000000,
+    requireImmutableTransferHook: true
+  })
 });
 
 const MAX_LIST_ITEMS = 64;
@@ -61,6 +151,24 @@ export class PolicyValidationError extends Error {
     super(message);
     this.name = "PolicyValidationError";
   }
+}
+
+export function getPolicyPreset(name) {
+  if (typeof name !== "string" || !Object.hasOwn(POLICY_PRESETS, name)) {
+    throw new PolicyValidationError(
+      `Unknown policy preset "${name}". Valid presets: ${POLICY_PRESET_NAMES.join(", ")}`
+    );
+  }
+  return structuredClone(POLICY_PRESETS[name]);
+}
+
+export function listPolicyPresets() {
+  return POLICY_PRESET_NAMES.map((id) => ({
+    id,
+    name: POLICY_PRESETS[id].name,
+    description: POLICY_PRESETS[id].description,
+    policy: structuredClone(POLICY_PRESETS[id])
+  }));
 }
 
 /** `T22_PERMANENT_DELEGATE` and ` t22-permanent-delegate ` both become `t22-permanent-delegate`. */
@@ -155,7 +263,6 @@ function flagMatcher(flag) {
 
 /**
  * Evaluate a report against a policy.
- * @returns {{ passed: boolean, exitCode: 0 | 2, violations: Array<{rule: string, severity: string, expected: any, actual: any, message: string, subject?: string}>, skipped: Array<{rule: string, reason: string}>, rulesEvaluated: string[], summary: string }}
  */
 export function evaluatePolicy(report, policy) {
   const p = parsePolicyObject(policy);
@@ -248,9 +355,29 @@ export function evaluatePolicy(report, policy) {
   if ("maxTop10Pct" in p) {
     const pct = num(report?.holders?.top10Pct);
     if (pct === null) {
-      skipped.push({ rule: "maxTop10Pct", reason: "Top-10 holder concentration is unavailable for this mint (native SOL or holder data source down)." });
+      skipped.push({
+        rule: "maxTop10Pct",
+        reason: "Top-10 holder concentration is unavailable for this mint (native SOL or holder data source down)."
+      });
     } else if (pct > p.maxTop10Pct) {
       addViolation("maxTop10Pct", `<= ${p.maxTop10Pct}`, pct, `Top-10 holders control ${pct.toFixed(2)}% of supply, above the maximum of ${p.maxTop10Pct}%.`);
+    }
+  }
+
+  if ("maxEffectiveTop10Pct" in p) {
+    const pct = num(report?.holders?.effectiveTop10Pct);
+    if (pct === null) {
+      skipped.push({
+        rule: "maxEffectiveTop10Pct",
+        reason: "Effective non-protocol Top-10 holder concentration is unavailable for this mint (no classified holder owners)."
+      });
+    } else if (pct > p.maxEffectiveTop10Pct) {
+      addViolation(
+        "maxEffectiveTop10Pct",
+        `<= ${p.maxEffectiveTop10Pct}`,
+        pct,
+        `Effective non-protocol Top-10 concentration is ${pct.toFixed(2)}%, above the maximum of ${p.maxEffectiveTop10Pct}%.`
+      );
     }
   }
 
@@ -265,16 +392,26 @@ export function evaluatePolicy(report, policy) {
   if (p.requireImmutableTransferHook === true) {
     const hookId = getHookProgramId(report);
     const hook = report?.transferHookProgram;
-    if (hookId && hook?.immutable !== true) {
-      const upgradeable = hook?.immutable === false;
-      addViolation(
-        "requireImmutableTransferHook",
-        "immutable",
-        upgradeable ? "upgradeable" : "unverified",
-        upgradeable
-          ? `Transfer hook program ${hookId} is upgradeable (authority ${hook.upgradeAuthority ?? "unknown"}).`
-          : `Transfer hook program ${hookId} could not be verified as immutable.`
-      );
+    const hookAuthority = getHookAuthority(report);
+    if (hookId) {
+      if (hook?.immutable !== true) {
+        const upgradeable = hook?.immutable === false;
+        addViolation(
+          "requireImmutableTransferHook",
+          "immutable",
+          upgradeable ? "upgradeable" : "unverified",
+          upgradeable
+            ? `Transfer hook program ${hookId} is upgradeable (authority ${hook.upgradeAuthority ?? "unknown"}).`
+            : `Transfer hook program ${hookId} could not be verified as immutable.`
+        );
+      } else if (hookAuthority != null) {
+        addViolation(
+          "requireImmutableTransferHook",
+          "immutable",
+          "mutable-authority",
+          `Transfer hook program ${hookId} has mutable extension authority ${hookAuthority} that can replace the hook program ID.`
+        );
+      }
     }
   }
 
@@ -305,6 +442,7 @@ export function formatMarkdownReport(report, policyResult) {
   const lines = [];
   lines.push(`## SolScope — ${mdEscape(s.symbol ?? "Unknown")}${s.name ? ` (${mdEscape(s.name)})` : ""}`);
   lines.push("");
+
   if (policyResult) {
     lines.push(
       policyResult.passed
@@ -313,6 +451,7 @@ export function formatMarkdownReport(report, policyResult) {
     );
     lines.push("");
   }
+
   lines.push(`Mint: ${mdCode(s.mint)}`);
   lines.push("");
   lines.push("| Metric | Value |");
@@ -326,7 +465,12 @@ export function formatMarkdownReport(report, policyResult) {
     lines.push(`| Transfer fee | ${s.transferFeeBps} bps |`);
   }
   if (s.transferHook) {
-    const state = s.transferHook.immutable === true ? "IMMUTABLE" : s.transferHook.immutable === false ? "UPGRADEABLE" : "UNVERIFIED";
+    const state =
+      s.transferHook.immutable === true
+        ? "IMMUTABLE"
+        : s.transferHook.immutable === false
+          ? "UPGRADEABLE"
+          : "UNVERIFIED";
     lines.push(`| Transfer hook | ${mdCode(s.transferHook.programId)} — **${state}** |`);
   }
   if (s.scaledUiAmount) {
@@ -336,6 +480,9 @@ export function formatMarkdownReport(report, policyResult) {
   }
   lines.push(`| Total DEX liquidity | ${fmtUsd(s.totalLiquidityUsd)} |`);
   lines.push(`| Top-10 holders | ${fmtPct(s.top10Pct)} |`);
+  if (s.effectiveTop10Pct !== null) {
+    lines.push(`| Effective non-protocol Top-10 | ${fmtPct(s.effectiveTop10Pct)} |`);
+  }
   lines.push(`| $1K round trip | ${fmtBps(s.roundTrip1kBps)}${s.roundTrip1kSource ? ` (${s.roundTrip1kSource})` : ""} |`);
   lines.push(`| $10K round trip | ${fmtBps(s.roundTrip10kBps)} |`);
 
@@ -350,6 +497,22 @@ export function formatMarkdownReport(report, policyResult) {
     lines.push("|---:|---|---|---|");
     for (const f of active) {
       lines.push(`| +${f.points} | ${mdEscape(f.severity ?? "")} | ${mdCode(f.id)} | ${mdEscape(f.title ?? "")} |`);
+    }
+  }
+
+  const readinessItems = Array.isArray(report?.integrationReadiness?.items)
+    ? report.integrationReadiness.items
+    : [];
+  if (readinessItems.length > 0) {
+    lines.push("");
+    lines.push(`### Token-2022 Integration Readiness (${readinessItems.length})`);
+    lines.push("");
+    lines.push("| Pattern | Severity | Category | Guidance |");
+    lines.push("|---|---|---|---|");
+    for (const item of readinessItems) {
+      lines.push(
+        `| ${mdCode(item.patternId)} | ${mdEscape(item.severity ?? "")} | ${mdEscape(item.category ?? "")} | ${mdEscape(item.guidance ?? item.requirement ?? "")} |`
+      );
     }
   }
 
@@ -371,7 +534,76 @@ export function formatMarkdownReport(report, policyResult) {
       lines.push(`_Not checked — ${mdCode(sk.rule)}: ${mdEscape(sk.reason)}_`);
     }
   }
+
   lines.push("");
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------------------------
+// GitHub Actions Workflow Command Annotations reporter
+// ---------------------------------------------------------------------------------------------
+
+export function escapeAnnotationProperty(value) {
+  return String(value ?? "")
+    .replace(/%/g, "%25")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A")
+    .replace(/:/g, "%3A")
+    .replace(/,/g, "%2C");
+}
+
+export function escapeAnnotationData(value) {
+  return String(value ?? "")
+    .replace(/%/g, "%25")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+}
+
+function annotationLine(level, title, message) {
+  return `::${level} title=${escapeAnnotationProperty(title)}::${escapeAnnotationData(message)}`;
+}
+
+export function formatAnnotationsReport(report, policyResult = null, prefix = "") {
+  const s = summarizeReport(report);
+  const tag = prefix || `[${s.symbol ?? s.mint ?? "token"}]`;
+  const lines = [];
+
+  for (const v of policyResult?.violations || []) {
+    lines.push(annotationLine("error", `${tag} Policy Violation: ${v.rule}`, v.message));
+  }
+
+  const active = getActiveFactors(report);
+  for (const f of active) {
+    const sev = String(f.severity || "").toLowerCase();
+    const level = sev === "critical" || sev === "high" ? "error" : sev === "medium" ? "warning" : "notice";
+    const msg = `${f.title ?? f.id}${f.detail ? ` — ${f.detail}` : ""} (+${f.points} risk points)`;
+    lines.push(annotationLine(level, `${tag} ${f.id}`, msg));
+  }
+
+  if (lines.length === 0) {
+    const status = policyResult ? (policyResult.passed ? "PASS" : "FAIL") : "PASS";
+    lines.push(
+      annotationLine(
+        "notice",
+        `${tag} SolScope ${status}`,
+        `Risk ${s.riskScore ?? 0}/100 (${s.riskTier ?? "LOW"}) — zero active risk flags or policy violations.`
+      )
+    );
+  }
+
+  return lines.join("\n");
+}
+
+export function formatBatchAnnotations(batch) {
+  const lines = [];
+  for (const r of batch?.results || []) {
+    const label = `[${r.symbol ?? r.mint ?? r.target ?? "token"}]`;
+    if (!r.ok) {
+      lines.push(annotationLine("error", `${label} Inspection Failed`, r.error || "Unknown inspection error"));
+      continue;
+    }
+    lines.push(formatAnnotationsReport(r.report, r.policy ?? null, label));
+  }
   return lines.join("\n");
 }
 
@@ -379,7 +611,13 @@ export function formatMarkdownReport(report, policyResult) {
 // SARIF 2.1.0 reporter (GitHub Code Scanning)
 // ---------------------------------------------------------------------------------------------
 
-const SARIF_LEVEL_BY_SEVERITY = { critical: "error", high: "error", medium: "warning", low: "note", info: "note" };
+const SARIF_LEVEL_BY_SEVERITY = {
+  critical: "error",
+  high: "error",
+  medium: "warning",
+  low: "note",
+  info: "note"
+};
 
 const POLICY_RULE_DESCRIPTIONS = Object.freeze({
   maxRiskScore: "Risk score exceeds the policy maximum",
@@ -389,6 +627,7 @@ const POLICY_RULE_DESCRIPTIONS = Object.freeze({
   maxSlippageBps1k: "$1,000 round-trip cost exceeds the policy maximum",
   minLiquidityUsd: "DEX liquidity is below the policy minimum",
   maxTop10Pct: "Top-10 holder concentration exceeds the policy maximum",
+  maxEffectiveTop10Pct: "Effective non-protocol Top-10 holder concentration exceeds the policy maximum",
   requireRevokedMint: "Mint authority must be revoked",
   requireRevokedFreeze: "Freeze authority must be revoked",
   requireImmutableTransferHook: "Transfer hook program must be immutable"
@@ -414,14 +653,22 @@ export function formatSarifReport(report, policyResult) {
       region: { startLine: 1 }
     },
     logicalLocations: [
-      { name: mintAddress, fullyQualifiedName: `solana:mainnet:${mintAddress}`, kind: "resource" }
+      {
+        name: mintAddress,
+        fullyQualifiedName: `solana:mainnet:${mintAddress}`,
+        kind: "resource"
+      }
     ]
   };
 
   const emit = (ruleId, level, description, text, properties) => {
     if (!ruleIndexById.has(ruleId)) {
       ruleIndexById.set(ruleId, rules.length);
-      rules.push({ id: ruleId, shortDescription: { text: description }, defaultConfiguration: { level } });
+      rules.push({
+        id: ruleId,
+        shortDescription: { text: description },
+        defaultConfiguration: { level }
+      });
     }
     results.push({
       ruleId,
@@ -456,7 +703,9 @@ export function formatSarifReport(report, policyResult) {
     const ruleId = `policy/${rule}${v.subject ? `/${sarifIdPart(v.subject)}` : ""}`;
     if (seenPolicyIds.has(ruleId)) continue;
     seenPolicyIds.add(ruleId);
-    const description = Object.hasOwn(POLICY_RULE_DESCRIPTIONS, v.rule) ? POLICY_RULE_DESCRIPTIONS[v.rule] : `Policy rule ${rule} violated`;
+    const description = Object.hasOwn(POLICY_RULE_DESCRIPTIONS, v.rule)
+      ? POLICY_RULE_DESCRIPTIONS[v.rule]
+      : `Policy rule ${rule} violated`;
     emit(ruleId, "error", description, String(v.message ?? description), {
       kind: "policy-violation",
       expected: v.expected ?? null,

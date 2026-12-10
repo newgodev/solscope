@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 let currentReport = null;
 let currentMode = "single";
 let presetsList = [];
+let policyPresetsLoaded = false;
 
 // ---------------------------------------------------------------------------------------------
 // Safe DOM helpers
@@ -44,6 +45,9 @@ function h(tag, props, ...children) {
     } else if (key === "width") el.style.width = String(value);
     else if (key === "colSpan") el.colSpan = value;
     else if (key === "type") el.type = value;
+    else if (key === "value") el.value = String(value);
+    else if (key === "disabled") el.disabled = Boolean(value);
+    else if (key === "id") el.id = String(value);
   }
   for (const child of children.flat()) {
     if (child === null || child === undefined || child === false) continue;
@@ -334,9 +338,30 @@ function slippageRow(row) {
   );
 }
 
+function holderOwnerBadge(holder) {
+  const t = holder.ownerType;
+  if (!t) return null;
+  if (t === "verified-protocol-pda") {
+    const label = holder.pdaControllerLabel ? `PDA Vault · ${holder.pdaControllerLabel}` : "PDA Vault";
+    return h("span", { class: "owner-badge owner-pda", title: holder.pdaControllerProgram || holder.owner || "" }, label);
+  }
+  if (t === "multisig-pda") {
+    const label = holder.pdaControllerLabel ? `Multisig PDA · ${holder.pdaControllerLabel}` : "Multisig PDA";
+    return h("span", { class: "owner-badge owner-multisig", title: holder.pdaControllerProgram || holder.owner || "" }, label);
+  }
+  if (t === "unverified-pda") {
+    return h("span", { class: "owner-badge owner-unverified", title: holder.pdaControllerProgram || holder.owner || "" }, "Unverified PDA");
+  }
+  if (t === "eoa-wallet") {
+    return h("span", { class: "owner-badge owner-eoa", title: holder.owner || "" }, "EOA");
+  }
+  return h("span", { class: "owner-badge owner-unknown" }, "Unknown");
+}
+
 function holderRow(holder) {
   const pct = typeof holder.pct === "number" ? holder.pct : 0;
   const width = Math.max(1.5, Math.min(100, pct));
+  const badge = holderOwnerBadge(holder);
   return h(
     "div",
     { class: "holder-row" },
@@ -348,6 +373,7 @@ function holderRow(holder) {
         null,
         h("span", { class: "dim" }, `#${holder.rank} `),
         h("a", { class: "holder-addr pool-link", href: `https://solscan.io/account/${encodeURIComponent(holder.address)}` }, shortAddr(holder.address)),
+        badge ? [" ", badge] : null,
         holder.knownLabel ? [" ", h("span", { class: "holder-tag" }, holder.knownLabel)] : null
       ),
       h("span", null, h("span", { class: "muted spaced-right" }, holder.amountDisplay), h("span", { class: "holder-pct" }, holder.pctFormatted))
@@ -503,9 +529,73 @@ function renderReport(r) {
     `Top pool depth ${fmtUsd(r.slippage.topPoolLiquidityUsd)} · LP fee ${r.slippage.lpFeeBpsUsed} bps · Token-2022 transfer tax ${r.slippage.transferFeeBpsUsed} bps`;
   $("slippageBody").replaceChildren(...r.slippage.rows.map(slippageRow));
 
+  // Token-2022 Integration Readiness
+  const readinessCard = $("readinessCard");
+  if (readinessCard) {
+    readinessCard.dataset.status = r.integrationReadiness?.status || "standard-spl";
+  }
+  const readinessBody = $("readinessBody");
+  const readinessItems = Array.isArray(r.integrationReadiness?.items) ? r.integrationReadiness.items : [];
+  if (readinessItems.length > 0) {
+    const nodes = [];
+    const hookMeta = r.transferHookProgram?.extraAccountMetaList;
+    if (hookMeta) {
+      const metaText =
+        hookMeta.exists === true
+          ? `ExtraAccountMetaList PDA ${shortAddr(hookMeta.pda)}: ${hookMeta.extraAccountCount} extra account(s) (${hookMeta.writableCount} writable, ${hookMeta.signerCount} signer)`
+          : hookMeta.exists === false
+            ? `ExtraAccountMetaList PDA ${shortAddr(hookMeta.pda)} is uninitialized on-chain`
+            : `ExtraAccountMetaList unverified (${hookMeta.decodeError || "RPC error"})`;
+      nodes.push(h("div", { class: "small-note" }, metaText));
+    }
+    nodes.push(
+      h(
+        "ul",
+        { class: "readiness-list" },
+        readinessItems.map((item) =>
+          h(
+            "li",
+            { class: "readiness-item" },
+            h("span", { class: `readiness-id readiness-sev-${item.severity || "info"}` }, item.patternId),
+            h(
+              "div",
+              null,
+              h("div", { class: "flag-title" }, item.requirement),
+              h("div", { class: "flag-detail" }, item.guidance)
+            )
+          )
+        )
+      )
+    );
+    readinessBody.replaceChildren(...nodes);
+  } else {
+    readinessBody.replaceChildren(
+      h("div", { class: "small-note" }, "Standard SPL — no Token-2022 extension requirements")
+    );
+  }
+
+  // Enable 1-Click Policy Gate once a report is loaded (and clear stale results)
+  clearPolicyGateResult();
+  $("policyGateBar")?.classList.remove("hidden");
+  if (policyPresetsLoaded) {
+    $("policyPresetSelect").disabled = false;
+    $("runPolicyGateBtn").disabled = false;
+  }
+
   // Holder Concentration
   $("holderProvenance").textContent = r.holders.sourceLabel;
   $("top10BigStat").textContent = typeof r.holders.top10Pct === "number" ? `${r.holders.top10Pct.toFixed(2)}%` : "N/A";
+  const effPill = $("effectiveTop10Pill");
+  if (typeof r.holders.effectiveTop10Pct === "number") {
+    const rawTxt = typeof r.holders.top10Pct === "number" ? `${r.holders.top10Pct.toFixed(2)}%` : "N/A";
+    const ownerTxt =
+      typeof r.holders.distinctOwnerCount === "number"
+        ? ` · ${r.holders.distinctOwnerCount} distinct owner${r.holders.distinctOwnerCount === 1 ? "" : "s"}`
+        : "";
+    effPill.textContent = `Raw Top-10: ${rawTxt} · Effective Non-Protocol Top-10: ${r.holders.effectiveTop10Pct.toFixed(2)}%${ownerTxt}`;
+  } else {
+    effPill.textContent = "Effective Top-10: N/A";
+  }
 
   const noteEl = $("holderRpcNote");
   if (r.holders.rpcNote) {
@@ -609,9 +699,64 @@ function reportToMarkdown(r) {
   return lines.join("\n");
 }
 
+function clearPolicyGateResult() {
+  const el = $("policyGateResult");
+  if (!el) return;
+  el.replaceChildren();
+  el.className = "policy-gate-result hidden";
+}
+
+async function runPolicyGate() {
+  if (!currentReport || !policyPresetsLoaded) return;
+  const preset = $("policyPresetSelect").value;
+  if (!preset) return;
+  const btn = $("runPolicyGateBtn");
+  const out = $("policyGateResult");
+  btn.disabled = true;
+  btn.textContent = "Evaluating...";
+  try {
+    const res = await fetch("/api/policy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ report: currentReport, preset })
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    const verdict = data.result || {};
+    const passed = Boolean(verdict.passed);
+    out.className = `policy-gate-result ${passed ? "policy-pass" : "policy-fail"}`;
+    const children = [
+      h("strong", null, `${passed ? "PASS" : "FAIL"} (${preset}): `),
+      h("span", null, verdict.summary || (passed ? "All rules passed" : "Policy violated"))
+    ];
+    if (Array.isArray(verdict.violations) && verdict.violations.length > 0) {
+      children.push(
+        h(
+          "ul",
+          { class: "policy-violations" },
+          verdict.violations.map((v) => h("li", null, `${v.rule}: ${v.message}`))
+        )
+      );
+    }
+    out.replaceChildren(...children);
+  } catch (err) {
+    out.className = "policy-gate-result policy-fail";
+    out.replaceChildren(h("span", null, `Policy gate error: ${err.message}`));
+  } finally {
+    btn.textContent = "Run Policy Gate";
+    btn.disabled = !currentReport || !policyPresetsLoaded;
+  }
+}
+
 async function runInspection(mint) {
   const clean = String(mint || "").trim();
   if (!clean) return;
+  clearPolicyGateResult();
   setLoading(true, `Inspecting ${clean} on Solana Mainnet...`);
   try {
     renderReport(await apiGet(`/api/inspect?mint=${encodeURIComponent(clean)}`));
@@ -762,6 +907,25 @@ async function init() {
   } catch {
     // presets are optional
   }
+
+  try {
+    const pData = await apiGet("/api/policy-presets");
+    const list = Array.isArray(pData.presets) ? pData.presets : [];
+    const sel = $("policyPresetSelect");
+    if (list.length > 0 && sel) {
+      sel.replaceChildren(...list.map((p) => h("option", { value: p.id }, `${p.id} — ${p.name}`)));
+      policyPresetsLoaded = true;
+    }
+  } catch {
+    policyPresetsLoaded = false;
+    const out = $("policyGateResult");
+    if (out) {
+      out.className = "policy-gate-result";
+      out.replaceChildren(h("span", null, "Policy presets unavailable from server."));
+    }
+  }
+
+  $("runPolicyGateBtn")?.addEventListener("click", () => runPolicyGate());
 
   for (const [mode, view] of Object.entries(MODE_VIEWS)) {
     $(view.tab).addEventListener("click", () => setMode(mode));

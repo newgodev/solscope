@@ -18,11 +18,15 @@ import { diffReports, formatDiffMarkdown, formatDiffPretty } from "../src/diff-e
 import { inspectToken } from "../src/inspector.js";
 import {
   evaluatePolicy,
+  formatAnnotationsReport,
+  formatBatchAnnotations,
   formatMarkdownReport,
   formatSarifReport,
+  getPolicyPreset,
   hasPolicyRules,
   listRejectedPolicyKeys,
-  parsePolicyObject
+  parsePolicyObject,
+  POLICY_PRESET_NAMES
 } from "../src/policy-engine.js";
 import { PRESETS } from "../src/presets.js";
 import { inspectProgram } from "../src/program-inspector.js";
@@ -45,7 +49,9 @@ const C = {
 function factorIdLines() {
   const lines = [];
   for (let i = 0; i < RISK_FACTOR_IDS.length; i += 3) {
-    lines.push(`  ${RISK_FACTOR_IDS.slice(i, i + 3).map((id) => id.padEnd(31)).join("").trimEnd()}`);
+    lines.push(
+      `  ${RISK_FACTOR_IDS.slice(i, i + 3).map((id) => id.padEnd(36)).join("").trimEnd()}`
+    );
   }
   return lines.join("\n");
 }
@@ -55,45 +61,51 @@ function printUsage() {
 ${C.bold}${C.cyan}SolScope${C.reset} v${VERSION} — Zero-API-key Solana Token Risk, Token-2022 & Slippage Inspector
 
 ${C.bold}Usage:${C.reset}
-  solscope <mint-address | preset-symbol> [options]     Inspect one token (default command)
-  solscope compare <MINT_A> <MINT_B> [options]          Side-by-side comparison of two tokens
-  solscope batch <M1,M2,...> [options]                  Inspect up to 10 tokens (3 at a time)
-  solscope program <PROGRAM_ID> [options]               Loader + upgrade authority of any program
-  solscope diff <before.json> <after.json | --live>     Regression diff of two JSON snapshots
+  solscope <mint-address | preset-symbol> [options]       Inspect one token (default command)
+  solscope compare <MINT_A> <MINT_B> [options]            Side-by-side comparison of two tokens
+  solscope batch <M1,M2,...> [options]                    Inspect up to 10 tokens (3 at a time)
+  solscope program <PROGRAM_ID> [options]                 Loader + upgrade authority of any program
+  solscope diff <before.json> <after.json | --live>       Regression diff of two JSON snapshots
+  solscope init-policy [preset] [--json]                  Print a starter policy preset (${POLICY_PRESET_NAMES.join(" | ")})
   solscope --presets
 
 ${C.bold}Output:${C.reset}
-  --json         Full structured JSON (all commands)
-  --md           GitHub-ready Markdown (inspect, compare, batch, diff)
-  --sarif        SARIF 2.1.0 for GitHub Code Scanning (inspect)
+  --json              Full structured JSON (all commands)
+  --md                GitHub-ready Markdown (inspect, compare, batch, diff)
+  --sarif             SARIF 2.1.0 for GitHub Code Scanning (inspect)
+  --annotations       GitHub Actions workflow annotations (inspect, batch)
 
 ${C.bold}Policy gate (inspect, batch):${C.reset}
-  --max-risk <N>       Fail when the risk score exceeds N (0-100)
-  --fail-on <F1,F2>    Fail when any listed risk factor is present (inspect only; IDs below,
-                       case-insensitive, "_" or "-"; "t22-*" style wildcards match active factors)
-  --policy <file>      Evaluate a JSON policy file (see solscope.policy.json)
+  --max-risk <N>           Fail when the risk score exceeds N (0-100)
+  --fail-on <F1,F2>        Fail when any listed risk factor is present (inspect only; IDs below,
+                           case-insensitive, "_" or "-"; "t22-*" style wildcards match active factors)
+  --policy <file>          Evaluate a JSON policy file (see solscope.policy.json)
+  --policy-preset <name>   Evaluate a built-in preset (${POLICY_PRESET_NAMES.join(" | ")})
 
 ${C.bold}Diff:${C.reset}
-  --live                 Compare the snapshot against a fresh live inspection
-  --fail-on-regression   Exit 2 when a critical regression is found
+  --live                   Compare the snapshot against a fresh live inspection
+  --fail-on-regression     Exit 2 when a critical regression is found
 
 ${C.bold}General:${C.reset}
-  --rpc <url>    Use custom Solana RPC URL (enables direct getTokenLargestAccounts)
-  --no-quotes    Skip live Jupiter round-trip quotes (faster, analytical model only)
-  --presets      List built-in verified Solana mainnet presets
-  -h, --help     Show this help message
+  --rpc <url>         Use custom Solana RPC URL (enables direct getTokenLargestAccounts)
+  --no-quotes         Skip live Jupiter round-trip quotes (faster, analytical model only)
+  --presets           List built-in verified Solana mainnet presets
+  -h, --help          Show this help message
 
-${C.bold}Exit codes:${C.reset} 0 pass · 2 policy/regression gate failed · 1 usage or runtime error
+${C.bold}Exit codes:${C.reset}
+  0 pass · 2 policy/regression gate failed · 1 usage or runtime error
 
 ${C.bold}Risk factor IDs for --fail-on:${C.reset}
 ${factorIdLines()}
 
 ${C.bold}Examples:${C.reset}
   solscope RAY
+  solscope PYUSD --policy-preset regulated-stable --md
   solscope PYUSD --max-risk 40 --fail-on t22-permanent-delegate
   solscope BERN --policy solscope.policy.json --sarif > solscope.sarif
+  solscope init-policy defi-collateral > solscope.policy.json
   solscope compare USDC PYUSD --md
-  solscope batch RAY,JUP,BONK --policy solscope.policy.json
+  solscope batch RAY,JUP,BONK --policy-preset strict-listing --annotations
   solscope program TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
   solscope RAY --json > before.json && solscope diff before.json --live --fail-on-regression
   solscope EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v --json
@@ -110,6 +122,14 @@ function tierColor(tier) {
 function bar(pct, width = 22) {
   const filled = Math.max(0, Math.min(width, Math.round((pct / 100) * width)));
   return "█".repeat(filled) + "░".repeat(width - filled);
+}
+
+function ownerBadge(h) {
+  if (h.ownerType === "verified-protocol-pda") return `${C.green}[PDA Vault${h.pdaControllerLabel ? `: ${h.pdaControllerLabel}` : ""}]${C.reset}`;
+  if (h.ownerType === "multisig-pda") return `${C.yellow}[Multisig PDA${h.pdaControllerLabel ? `: ${h.pdaControllerLabel}` : ""}]${C.reset}`;
+  if (h.ownerType === "unverified-pda") return `${C.magenta}[Unverified PDA]${C.reset}`;
+  if (h.ownerType === "eoa-wallet") return `${C.cyan}[EOA]${C.reset}`;
+  return "";
 }
 
 function renderPretty(r) {
@@ -147,8 +167,10 @@ function renderPretty(r) {
       `  T22 Ext(${r.mint.extensions.length}): ${C.magenta}${r.mint.extensionSummary.names.join(", ") || "None"}${C.reset}`
     );
     if (r.mint.extensionSummary.hasActiveTransferFee) {
+      const sched = r.mint.extensionSummary.transferFeeSchedule;
+      const epochNote = sched?.epochKnown ? ` [epoch ${sched.currentEpoch}]` : "";
       console.log(
-        `  ${C.yellow}⚠ Transfer Fee: ${(r.mint.extensionSummary.transferFeeBps / 100).toFixed(2)}% (${r.mint.extensionSummary.transferFeeBps} bps)${C.reset}`
+        `  ${C.yellow}⚠ Transfer Fee: ${(r.mint.extensionSummary.transferFeeBps / 100).toFixed(2)}% (${r.mint.extensionSummary.transferFeeBps} bps)${epochNote}${C.reset}`
       );
     }
     if (r.mint.extensionSummary.permanentDelegate) {
@@ -166,16 +188,31 @@ function renderPretty(r) {
         hook.immutable === true
           ? `${C.green}IMMUTABLE${C.reset}`
           : hook.immutable === false
-          ? `${C.red}UPGRADEABLE by ${hook.upgradeAuthority}${C.reset}`
-          : `${C.yellow}UNVERIFIED${hook.error ? ` (${hook.error})` : ""}${C.reset}`;
+            ? `${C.red}UPGRADEABLE by ${hook.upgradeAuthority}${C.reset}`
+            : `${C.yellow}UNVERIFIED${hook.error ? ` (${hook.error})` : ""}${C.reset}`;
       console.log(`  Transfer Hook: ${hook.programId} — ${state}`);
+      const meta = hook.extraAccountMetaList;
+      if (meta) {
+        const metaTxt =
+          meta.exists === true
+            ? `${meta.extraAccountCount} extra accounts (${meta.writableCount} writable, ${meta.signerCount} signer)`
+            : meta.exists === false
+              ? "PDA uninitialized"
+              : `unverified (${meta.decodeError || "RPC error"})`;
+        console.log(`  ExtraAccountMetaList: ${meta.pda || "—"} — ${C.dim}${metaTxt}${C.reset}`);
+      }
+    }
+    if (r.integrationReadiness) {
+      console.log(
+        `  Integration Readiness: ${C.cyan}${r.integrationReadiness.status}${C.reset} (${r.integrationReadiness.itemCount} checklist item${r.integrationReadiness.itemCount === 1 ? "" : "s"})`
+      );
     }
   }
 
   console.log(`\n${C.bold}  Execution Risk Breakdown (${r.risk.score}/100 · ${r.risk.tier})${C.reset}`);
   for (const f of r.risk.factors) {
     const badge = f.points > 0 ? `${C.yellow}+${String(f.points).padStart(2, " ")}${C.reset}` : `${C.green} +0${C.reset}`;
-    console.log(`   [${badge}] ${C.bold}${f.title}${C.reset} — ${C.dim}${f.detail}${C.reset}`);
+    console.log(`  [${badge}] ${C.bold}${f.title}${C.reset} — ${C.dim}${f.detail}${C.reset}`);
   }
 
   console.log(`\n${C.bold}  Multi-Size Slippage & Round-Trip Cost${C.reset} ${C.dim}(LP fee=${r.slippage.lpFeeBpsUsed}bps, T22 tax=${r.slippage.transferFeeBpsUsed}bps)${C.reset}`);
@@ -185,9 +222,7 @@ function renderPretty(r) {
   for (const row of r.slippage.rows) {
     const sz = `$${row.tradeUsd.toLocaleString()}`.padEnd(10);
     const cp1 = row.constantProduct.available ? `${row.constantProduct.oneWayImpactBps.toFixed(1)} bps`.padEnd(12) : "N/A".padEnd(12);
-    const cpRt = row.constantProduct.available
-      ? `${row.constantProduct.roundTripModelBps.toFixed(1)} bps`.padEnd(15)
-      : "N/A".padEnd(15);
+    const cpRt = row.constantProduct.available ? `${row.constantProduct.roundTripModelBps.toFixed(1)} bps`.padEnd(15) : "N/A".padEnd(15);
     const jupRt = row.jupiterLive?.available
       ? `${row.jupiterLive.roundTripBps.toFixed(1)} bps ($${row.jupiterLive.roundTripLossUsd.toFixed(2)})`.padEnd(18)
       : `${(row.jupiterLive?.error || "N/A").slice(0, 16)}`.padEnd(18);
@@ -197,11 +232,21 @@ function renderPretty(r) {
 
   console.log(`\n${C.bold}  Top-10 Holder Concentration${C.reset} ${C.dim}(${r.holders.sourceLabel})${C.reset}`);
   if (typeof r.holders.top10Pct === "number") {
-    console.log(`  Top-10 Total: ${C.bold}${r.holders.top10Pct.toFixed(2)}%${C.reset}  ${bar(r.holders.top10Pct)}`);
+    console.log(`  Top-10 Total:     ${C.bold}${r.holders.top10Pct.toFixed(2)}%${C.reset}  ${bar(r.holders.top10Pct)}`);
+    if (typeof r.holders.effectiveTop10Pct === "number") {
+      const ownersNote =
+        typeof r.holders.distinctOwnerCount === "number"
+          ? ` (${r.holders.distinctOwnerCount} unique owners, top owner ${r.holders.topOwnerPctFormatted})`
+          : "";
+      console.log(
+        `  Effective Top-10: ${C.bold}${C.green}${r.holders.effectiveTop10Pct.toFixed(2)}%${C.reset}  ${bar(r.holders.effectiveTop10Pct)} ${C.dim}${ownersNote}${C.reset}`
+      );
+    }
     for (const h of r.holders.topHolders.slice(0, 5)) {
       const lbl = h.knownLabel ? ` [${h.knownLabel}]` : "";
+      const ob = ownerBadge(h);
       console.log(
-        `   #${String(h.rank).padEnd(2)} ${h.address.slice(0, 6)}..${h.address.slice(-4)}  ${h.pctFormatted.padStart(7)}  ${bar(h.pct, 16)}  ${C.dim}${h.amountDisplay}${lbl}${C.reset}`
+        `  #${String(h.rank).padEnd(2)} ${h.address.slice(0, 6)}..${h.address.slice(-4)}  ${h.pctFormatted.padStart(7)}  ${bar(h.pct, 16)}  ${C.dim}${h.amountDisplay}${lbl}${C.reset}${ob ? ` ${ob}` : ""}`
       );
     }
   } else {
@@ -217,10 +262,10 @@ function renderPolicyPretty(result) {
   const head = result.passed ? `${C.green}${C.bold}POLICY PASS${C.reset}` : `${C.red}${C.bold}POLICY FAIL${C.reset}`;
   console.log(`  ${head}  ${C.dim}${result.summary}${C.reset}`);
   for (const v of result.violations) {
-    console.log(`   ${C.red}✗${C.reset} ${C.bold}${v.rule}${C.reset} — ${v.message}`);
+    console.log(`  ${C.red}✗${C.reset} ${C.bold}${v.rule}${C.reset} — ${v.message}`);
   }
   for (const s of result.skipped) {
-    console.log(`   ${C.yellow}?${C.reset} ${C.bold}${s.rule}${C.reset} not checked — ${C.dim}${s.reason}${C.reset}`);
+    console.log(`  ${C.yellow}?${C.reset} ${C.bold}${s.rule}${C.reset} not checked — ${C.dim}${s.reason}${C.reset}`);
   }
   console.log("");
 }
@@ -230,8 +275,8 @@ function renderProgramPretty(p) {
     p.immutable === true
       ? `${C.green}${C.bold}IMMUTABLE${C.reset}`
       : p.immutable === false
-      ? `${C.red}${C.bold}UPGRADEABLE${C.reset}`
-      : `${C.yellow}${C.bold}UNKNOWN${C.reset}`;
+        ? `${C.red}${C.bold}UPGRADEABLE${C.reset}`
+        : `${C.yellow}${C.bold}UNKNOWN${C.reset}`;
   console.log("");
   console.log(`${C.bold}  SOLSCOPE PROGRAM${C.reset}  ${p.programId}  ${state}`);
   console.log(`  Owner (loader):    ${p.owner} ${C.dim}(${p.loaderType})${C.reset}`);
@@ -266,7 +311,7 @@ async function readSnapshot(path) {
   return data;
 }
 
-/** Combine --policy file with --max-risk / --fail-on overrides. Returns null when no rule is active. */
+/** Combine --policy or --policy-preset with --max-risk / --fail-on overrides. Returns null when no rule is active. */
 async function loadPolicy(opts) {
   const unknownCliFlags = opts.failOn.filter((id) => !id.includes("*") && !RISK_FACTOR_IDS.includes(id));
   if (unknownCliFlags.length > 0) {
@@ -275,23 +320,28 @@ async function loadPolicy(opts) {
     );
   }
 
-  let filePolicy = parsePolicyObject(null);
-  if (opts.policyPath) {
+  let basePolicy = parsePolicyObject(null);
+  if (opts.policyPreset) {
+    basePolicy = parsePolicyObject(getPolicyPreset(opts.policyPreset));
+  } else if (opts.policyPath) {
     const raw = await readJsonFile(opts.policyPath, "Policy file");
     const rejected = listRejectedPolicyKeys(raw);
     if (rejected.length > 0) {
       console.error(`${C.yellow}Warning:${C.reset} ignoring unsupported policy keys: ${rejected.join(", ")}`);
     }
-    filePolicy = parsePolicyObject(raw);
-    const unknownFileFlags = (filePolicy.failOnFlags || []).filter((id) => !id.includes("*") && !RISK_FACTOR_IDS.includes(id));
+    basePolicy = parsePolicyObject(raw);
+    const unknownFileFlags = (basePolicy.failOnFlags || []).filter(
+      (id) => !id.includes("*") && !RISK_FACTOR_IDS.includes(id)
+    );
     if (unknownFileFlags.length > 0) {
       console.error(`${C.yellow}Warning:${C.reset} policy failOnFlags not known to SolScope ${VERSION}: ${unknownFileFlags.join(", ")}`);
     }
   }
 
-  const merged = { ...filePolicy };
+  const merged = { ...basePolicy };
   if (opts.maxRisk !== null) merged.maxRiskScore = opts.maxRisk;
-  if (opts.failOn.length > 0) merged.failOnFlags = [...(filePolicy.failOnFlags || []), ...opts.failOn];
+  if (opts.failOn.length > 0) merged.failOnFlags = [...(basePolicy.failOnFlags || []), ...opts.failOn];
+
   const policy = parsePolicyObject(merged);
   if (opts.policyPath && !hasPolicyRules(policy)) {
     console.error(`${C.yellow}Warning:${C.reset} policy file "${opts.policyPath}" contains no rules; nothing is enforced`);
@@ -314,6 +364,8 @@ async function runInspect(opts) {
     console.log(formatMarkdownReport(report, result));
   } else if (opts.format === "sarif") {
     console.log(JSON.stringify(formatSarifReport(report, result), null, 2));
+  } else if (opts.format === "annotations") {
+    console.log(formatAnnotationsReport(report, result));
   } else {
     renderPretty(report);
     if (result) renderPolicyPretty(result);
@@ -342,6 +394,7 @@ async function runBatchCommand(opts) {
   });
   if (opts.format === "json") console.log(JSON.stringify(batch, null, 2));
   else if (opts.format === "md") console.log(formatBatchMarkdown(batch));
+  else if (opts.format === "annotations") console.log(formatBatchAnnotations(batch));
   else console.log(`\n${formatBatchPretty(batch)}\n`);
   return batch.exitCode;
 }
@@ -370,6 +423,12 @@ async function runDiff(opts) {
   return opts.failOnRegression && diff.hasCriticalRegression ? 2 : 0;
 }
 
+async function runInitPolicy(opts) {
+  const preset = getPolicyPreset(opts.targets[0]);
+  console.log(JSON.stringify(preset, null, 2));
+  return 0;
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   let opts;
@@ -395,7 +454,14 @@ async function main() {
     return;
   }
 
-  const handlers = { inspect: runInspect, compare: runCompare, batch: runBatchCommand, program: runProgram, diff: runDiff };
+  const handlers = {
+    inspect: runInspect,
+    compare: runCompare,
+    batch: runBatchCommand,
+    program: runProgram,
+    diff: runDiff,
+    "init-policy": runInitPolicy
+  };
   try {
     // process.exitCode (not process.exit) so large JSON written to a pipe is always flushed.
     process.exitCode = await handlers[opts.command](opts);

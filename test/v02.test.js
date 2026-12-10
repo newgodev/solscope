@@ -419,7 +419,7 @@ test("risk: missing extensions / extensionSummary never throw and every emitted 
   }
   const v01Ids = "concentration-elevated, concentration-extreme, concentration-healthy, concentration-moderate, freeze-authority-active, freeze-authority-regulated, freeze-authority-revoked, liquidity-deep, liquidity-mid, liquidity-none, liquidity-shallow, liquidity-thin, mint-authority-active, mint-authority-regulated, mint-authority-revoked, slippage-high, slippage-moderate, slippage-severe, slippage-tight, t22-close-authority, t22-default-frozen, t22-non-transferable, t22-paused, t22-permanent-delegate, t22-transfer-fee, t22-transfer-hook, unverified-token".split(", ");
   for (const id of v01Ids) assert.ok(Object.hasOwn(RISK_FACTOR_CATALOG, id), `v0.1.0 factor ${id} must remain`);
-  assert.equal(RISK_FACTOR_IDS.length, v01Ids.length + 3);
+  assert.equal(RISK_FACTOR_IDS.length, v01Ids.length + 9);
   assert.ok(RISK_FACTOR_IDS.every((id) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)), "IDs are kebab-case");
 });
 
@@ -491,7 +491,7 @@ test("policy: prototype-pollution and unknown keys are stripped; result has a nu
   for (const forbidden of ["__proto__", "constructor", "prototype"]) {
     assert.equal(ALLOWED_POLICY_KEYS.includes(forbidden), false);
   }
-  assert.equal(POLICY_RULE_KEYS.length, 10);
+  assert.equal(POLICY_RULE_KEYS.length, 11);
 });
 
 test("policy: wrong types and out-of-range values are rejected; null/undefined is an empty policy", () => {
@@ -631,7 +631,7 @@ test("SARIF 2.1.0: schema, driver metadata, one deduplicated rule per ruleId, ex
   assert.equal(sarif.version, "2.1.0");
   assert.equal(sarif.runs.length, 1);
   const { driver } = sarif.runs[0].tool;
-  assert.deepEqual([driver.name, driver.version, driver.informationUri], ["SolScope", "0.2.0", "https://github.com/newgodev/solscope"]);
+  assert.deepEqual([driver.name, driver.version, driver.informationUri], ["SolScope", "0.3.0", "https://github.com/newgodev/solscope"]);
 
   const { results } = sarif.runs[0];
   // Only active factors (points > 0) plus policy violations — never the 0-point info factor.
@@ -883,7 +883,7 @@ test("cli: v0.1.0 invocations parse exactly as before", () => {
   assert.equal(parseCliArgs(["--presets"]).command, "presets");
   assert.deepEqual(parseCliArgs(["RAY"]), {
     command: "inspect", targets: ["RAY"], format: "pretty", rpcUrl: undefined, enableLiveQuotes: true,
-    maxRisk: null, failOn: [], policyPath: null, live: false, failOnRegression: false
+    maxRisk: null, failOn: [], policyPath: null, policyPreset: null, live: false, failOnRegression: false
   });
   const full = parseCliArgs(["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "--json", "--rpc", "https://rpc.example/x", "--no-quotes"]);
   assert.deepEqual([full.command, full.format, full.rpcUrl, full.enableLiveQuotes], ["inspect", "json", "https://rpc.example/x", false]);
@@ -1037,7 +1037,7 @@ describe("server", () => {
     assert.equal(health.status, 200);
     assert.deepEqual(
       { ...health.json, timestamp: null },
-      { ok: true, service: "solscope", version: "0.2.0", network: "solana-mainnet-beta", zeroApiKey: true, timestamp: null }
+      { ok: true, service: "solscope", version: "0.3.0", network: "solana-mainnet-beta", zeroApiKey: true, timestamp: null }
     );
     const presets = await get("/api/presets");
     assert.deepEqual([presets.status, presets.json.presets.length, presets.json.presets[0].symbol], [200, 7, "SOL"]);
@@ -1203,9 +1203,9 @@ describe("server", () => {
 
 test("package: v0.2.0, zero dependencies, starter policy is valid, web UI never uses innerHTML", () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  assert.deepEqual([pkg.version, VERSION, pkg.type, pkg.engines.node], ["0.2.0", "0.2.0", "module", ">=20.0.0"]);
+  assert.deepEqual([pkg.version, VERSION, pkg.type, pkg.engines.node], ["0.3.0", "0.3.0", "module", ">=20.0.0"]);
   assert.equal(Object.keys(pkg.dependencies || {}).length + Object.keys(pkg.devDependencies || {}).length, 0);
-  assert.equal(pkg.scripts.test, "node --test test/unit.test.js test/v02.test.js");
+  assert.equal(pkg.scripts.test, "node --test test/unit.test.js test/v02.test.js test/v03.test.js");
 
   const starter = JSON.parse(readFileSync(join(ROOT, "solscope.policy.json"), "utf8"));
   assert.deepEqual(listRejectedPolicyKeys(starter), []);

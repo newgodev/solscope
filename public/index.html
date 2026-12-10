@@ -27,7 +27,7 @@
         </svg>
       </div>
       <div>
-        <div class="brand-title">SolScope <span class="version-pill">v0.2 · Build Station</span></div>
+        <div class="brand-title">SolScope <span class="version-pill">v0.3 · Build Station</span></div>
         <div class="brand-sub">Live Solana Mainnet Risk, Token-2022 TLV &amp; Multi-Size Slippage Inspector</div>
       </div>
     </div>
@@ -172,6 +172,12 @@
             <button class="btn-ghost" id="copyMarkdownBtn" type="button" title="Copy a GitHub-ready Markdown summary">Copy Markdown</button>
             <button class="btn-ghost" id="downloadJsonBtn" type="button" title="Download the full JSON inspection report">Download JSON</button>
           </div>
+          <div id="policyGateBar" class="policy-gate-bar">
+            <label class="policy-gate-label" for="policyPresetSelect">1-Click CI Policy Gate:</label>
+            <select id="policyPresetSelect" class="policy-select" disabled aria-label="Policy preset"></select>
+            <button class="btn-ghost" id="runPolicyGateBtn" type="button" disabled>Run Policy Gate</button>
+          </div>
+          <div id="policyGateResult" class="policy-gate-result hidden" aria-live="polite"></div>
         </article>
 
         <article class="card risk-card">
@@ -228,6 +234,17 @@
         </div>
       </section>
 
+      <!-- Token-2022 Integration Readiness Checklist -->
+      <section id="readinessCard" class="card readiness-card">
+        <div class="card-head">
+          <div>
+            <h2>Token-2022 Integration Readiness</h2>
+            <p class="card-subtitle">Canonical developer requirements decoded from on-chain extensions &amp; transfer hooks</p>
+          </div>
+        </div>
+        <div id="readinessBody" class="readiness-body"></div>
+      </section>
+
       <!-- Bottom Split: Holder Concentration + Active Solana DEX Pools -->
       <section class="split-grid">
         <article class="card">
@@ -239,6 +256,7 @@
             <div class="big-stat" id="top10BigStat">—</div>
           </div>
 
+          <div id="effectiveTop10Pill" class="effective-top10-pill">Effective Top-10: N/A</div>
           <div id="holderRpcNote" class="info-callout hidden"></div>
           <div id="holderBars" class="holder-bars"></div>
         </article>
