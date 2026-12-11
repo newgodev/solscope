@@ -29,6 +29,7 @@ import {
 import { PRESETS } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
 import { getMintAddress } from "./report-utils.js";
+import { renderRiskBadgeSvg } from "./lp-verifier.js";
 import { VERSION } from "./version.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -362,6 +363,32 @@ export function createSolScopeServer(overrides = {}) {
       // Fixed base: the Host header is attacker-controlled and must never influence URL parsing.
       const url = new URL(req.url || "/", "http://localhost");
       const pathname = url.pathname;
+
+
+      if (pathname.startsWith("/api/badge/") && pathname.endsWith(".svg")) {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          return sendJson(res, 405, { error: "Method Not Allowed" });
+        }
+        const rawMint = decodeURIComponent(pathname.slice("/api/badge/".length, -".svg".length)).trim();
+        if (!isValidMintInput(rawMint)) {
+          const errSvg = renderRiskBadgeSvg({ symbol: "INVALID", score: 100, band: "ERROR", version: VERSION });
+          res.writeHead(400, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          return res.end(req.method === "HEAD" ? "" : errSvg);
+        }
+        try {
+          const report = await inspectToken(rawMint, { rpcUrl: defaultRpcUrl });
+          const symbol = report.mint?.symbol || report.mint?.name || rawMint.slice(0, 6);
+          const score = report.risk?.score ?? 0;
+          const band = report.risk?.band || "UNKNOWN";
+          const svg = renderRiskBadgeSvg({ symbol, score, band, version: VERSION });
+          res.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=120", "X-Content-Type-Options": "nosniff" });
+          return res.end(req.method === "HEAD" ? "" : svg);
+        } catch (err) {
+          const errSvg = renderRiskBadgeSvg({ symbol: rawMint.slice(0, 8), score: 0, band: "UNAVAILABLE", version: VERSION });
+          res.writeHead(502, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          return res.end(req.method === "HEAD" ? "" : errSvg);
+        }
+      }
 
       if (Object.hasOwn(routes, pathname)) {
         return await routes[pathname](req, res, url);

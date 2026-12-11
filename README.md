@@ -160,3 +160,14 @@ Security: Base58 validation on every mint/program parameter (`400`), streaming b
 ## License
 
 MIT
+
+---
+
+## Pro CI/CD Policy Pack & Security Rulesets (Support Open-Source)
+
+The **SolScope CLI, Web UI, and GitHub Action** remain **100% free & MIT open-source** forever.  
+If your Solana DEX, launchpad, treasury, or security team wants drop-in production rulesets and continuous monitoring out of the box:
+
+- **[SolScope Pro CI/CD Policy & Token-2022 Semgrep Pack ($20 USD)](https://newgod2727.gumroad.com/l/solscope-pro-pack)** — Includes the zero-dependency 24KB `solscope-watchlist-monitor.mjs` continuous drift & webhook alert daemon, **23 validated Semgrep rules** for Anchor / Token-2022 / JS BigInt security, 5 production JSON policies (CEX / DEX / Vault / Custody / Snipe), and a full deployment playbook.
+- **[Web3 Smart Contract & Solana Defensive Audit Arsenal 2026 ($29 USD)](https://newgod2727.gumroad.com/l/web3-audit-arsenal-2026)** — 4-Gate defensive triage masterbook, 20-class EVM / Solana / ZK vulnerability atlas, and a standalone Foundry + Halmos symbolic invariant suite.
+- **[Complete Bundle ($39 USD — Save $10)](https://newgod2727.gumroad.com/l/web3-security-complete-bundle)** — Use launch code **`SOLSCOPE25`** for **25% off**.
