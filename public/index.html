@@ -27,7 +27,7 @@
         </svg>
       </div>
       <div>
-        <div class="brand-title">SolScope <span class="version-pill">v0.3 · Build Station</span></div>
+        <div class="brand-title">SolScope <span class="version-pill">v0.5 · AI Agent Firewall</span></div>
         <div class="brand-sub">Live Solana Mainnet Risk, Token-2022 TLV &amp; Multi-Size Slippage Inspector</div>
       </div>
     </div>
@@ -100,6 +100,31 @@
     <section id="errorBanner" class="error-banner card hidden" role="alert"></section>
 
     <div id="dashboard" class="dashboard hidden">
+      <!-- v0.5.0 Plain-English Verdict + Wash Volume + LazorKit AI-Agent Guardrail -->
+      <section class="card v05-guard-panel" id="v05GuardPanel">
+        <div class="v05-guard-top">
+          <div>
+            <div class="v05-kicker">PLAIN-ENGLISH VERDICT · WASH-VOLUME FORENSICS · LAZORKIT AGENT GUARDRAIL</div>
+            <div class="v05-verdict-title" id="v05VerdictLabel">—</div>
+            <p class="v05-plain-summary" id="v05PlainSummary">—</p>
+          </div>
+          <div class="v05-decision-box" id="v05DecisionBox">
+            <div class="v05-decision-label">LazorKit Policy</div>
+            <div class="v05-decision-badge" id="v05DecisionBadge">—</div>
+            <div class="v05-decision-sub" id="v05SafeCap">Max Safe: —</div>
+          </div>
+        </div>
+        <div class="v05-metrics-strip">
+          <div class="v05-pill"><span>Wash Volume:</span> <strong id="v05WashStatus">—</strong></div>
+          <div class="v05-pill"><span>24h Vol/Liq:</span> <strong id="v05VolLiq">—</strong></div>
+          <div class="v05-pill"><span>Organic TVL:</span> <strong id="v05OrganicTvl">—</strong></div>
+          <div class="v05-pill"><span>MCP Brief:</span> <strong>~85% fewer tokens</strong></div>
+          <button type="button" class="btn-tiny" id="copyLazorKitBtn">Copy LazorKit JSON</button>
+          <button type="button" class="btn-tiny" id="copyMcpBtn">Copy MCP Config</button>
+        </div>
+        <ul class="v05-evidence-list" id="v05EvidenceList"></ul>
+      </section>
+
       <!-- Top Hero Row: Token Identity + Execution Risk Score -->
       <section class="hero-grid">
         <article class="card identity-card">

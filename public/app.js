@@ -963,3 +963,53 @@ async function init() {
 }
 
 init();
+
+
+function renderV05GuardPanel(report) {
+  const ins = report?.marketInsights;
+  const guard = report?.lazorkitGuard;
+  const verdictEl = document.getElementById("v05VerdictLabel");
+  const summaryEl = document.getElementById("v05PlainSummary");
+  const badgeEl = document.getElementById("v05DecisionBadge");
+  const capEl = document.getElementById("v05SafeCap");
+  const washEl = document.getElementById("v05WashStatus");
+  const vlEl = document.getElementById("v05VolLiq");
+  const tvlEl = document.getElementById("v05OrganicTvl");
+  const evEl = document.getElementById("v05EvidenceList");
+  if (!verdictEl) return;
+
+  verdictEl.textContent = ins?.verdictLabel || "ANALYSIS READY";
+  summaryEl.textContent = ins?.plainSummary || "";
+  const dec = guard?.decision || "UNKNOWN";
+  badgeEl.textContent = dec;
+  badgeEl.className = "v05-decision-badge " + (dec === "BLOCK" ? "decision-block" : dec === "LIMIT" ? "decision-limit" : "");
+  capEl.textContent = "Max Safe: $" + Number(guard?.maxSafeTradeUsd || 0).toLocaleString();
+  washEl.textContent = ins?.washVolume?.status || "UNKNOWN";
+  vlEl.textContent = (ins?.washVolume?.volToLiqRatio ?? 0) + "x";
+  tvlEl.textContent = "$" + Number(ins?.washVolume?.organicLiquidityUsd || 0).toLocaleString();
+
+  if (evEl) {
+    evEl.replaceChildren();
+    for (const item of (ins?.evidence || [])) {
+      const li = document.createElement("li");
+      li.textContent = `[${String(item.severity || "info").toUpperCase()}] ${item.text}`;
+      evEl.appendChild(li);
+    }
+  }
+  const copyGuard = document.getElementById("copyLazorKitBtn");
+  if (copyGuard) {
+    copyGuard.onclick = () => {
+      navigator.clipboard?.writeText(JSON.stringify(guard || {}, null, 2));
+      copyGuard.textContent = "Copied!";
+      setTimeout(() => { copyGuard.textContent = "Copy LazorKit JSON"; }, 1400);
+    };
+  }
+  const copyMcp = document.getElementById("copyMcpBtn");
+  if (copyMcp) {
+    copyMcp.onclick = () => {
+      navigator.clipboard?.writeText(JSON.stringify({ mcpServers: { solscope: { command: "node", args: ["bin/solscope.js", "mcp"] } } }, null, 2));
+      copyMcp.textContent = "Copied!";
+      setTimeout(() => { copyMcp.textContent = "Copy MCP Config"; }, 1400);
+    };
+  }
+}

@@ -4,6 +4,16 @@
 
 Built for **Superteam Vietnam — Build Station: Winter Challenge** (`Dec 2026 – Jan 2027`).
 
+## What's New in v0.5.0 — Zero-Dep AI-Agent Firewall, Token-Frugal MCP & LazorKit Guardrail
+
+| Feature | What it does |
+|---|---|
+| **Token-Frugal Zero-Dep MCP Server (`solscope mcp`)** | Native JSON-RPC 2.0 stdio MCP server (`src/mcp-server.js`, **0 npm deps**) with default `detail: "brief"` mode that cuts LLM context payload by **94.1%–96.7%** (~550–1,100 B vs ~13–19 KB full JSON) plus 10-mint single-call batching (`solscope_batch_guard`) and drop-in [`SKILL.md`](./SKILL.md). |
+| **Native LazorKit AI-Agent Wallet Guardrail (`solscope guard`)** | Deterministic pre-execution `ALLOW` / `LIMIT` / `BLOCK` policy engine (`src/lazorkit-guard.js` + `agent-wallet` preset + `/api/lazorkit-guard`) outputting safe USD trade caps, session-key scopes, and SHA-256 `policyDigest`. |
+| **Wash-Volume Forensics & Plain-English Verdict** | Multi-DEX 24h volume/liquidity ratio, buy/sell order-flow skew, single-pool concentration haircuts, explainable evidence bullets, and 1-sentence human verdicts (`src/market-insights.js`). |
+| **Solana Microscope Alert Adapter (`--microscope`)** | Emits `solscope.microscope.v1` structured JSON alert events (`/api/microscope`, `src/microscope-adapter.js`) directly ingestible by `solana-foundation/solana-microscope`. |
+| **Live Interactive Mainnet Showcase** | Static zero-backend GitHub Pages demo (`docs/index.html`) showing live mainnet benchmarks (`RAY`, `PYUSD`, `USDC`, `BONK`, `JUP`, `BERN`). |
+
 ## What's New in v0.3.0
 
 | Feature | What it does |

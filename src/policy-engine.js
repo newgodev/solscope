@@ -61,7 +61,8 @@ const POLICY_SCHEMA = Object.freeze({
 export const POLICY_PRESET_NAMES = Object.freeze([
   "strict-listing",
   "defi-collateral",
-  "regulated-stable"
+  "regulated-stable",
+  "agent-wallet"
 ]);
 
 export const POLICY_PRESETS = Object.freeze({
@@ -139,6 +140,33 @@ export const POLICY_PRESETS = Object.freeze({
     maxTransferFeeBps: 0,
     maxSlippageBps1k: 50,
     minLiquidityUsd: 1000000,
+    requireImmutableTransferHook: true
+  }),
+  "agent-wallet": Object.freeze({
+    name: "Autonomous AI Agent Wallet Gate (LazorKit)",
+    description:
+      "Hardened pre-execution guardrails for autonomous AI agents & LazorKit smart-wallet session keys.",
+    maxRiskScore: 40,
+    failOnFlags: Object.freeze([
+      "t22-permanent-delegate",
+      "t22-non-transferable",
+      "t22-paused",
+      "t22-default-frozen",
+      "t22-transfer-hook-upgradeable",
+      "t22-transfer-fee-pending-increase",
+      "liquidity-none",
+      "liquidity-shallow"
+    ]),
+    denyExtensions: Object.freeze([
+      "PermanentDelegate",
+      "NonTransferable",
+      "Pausable",
+      "DefaultAccountState"
+    ]),
+    maxTransferFeeBps: 50,
+    maxSlippageBps1k: 120,
+    minLiquidityUsd: 150000,
+    maxEffectiveTop10Pct: 60,
     requireImmutableTransferHook: true
   })
 });

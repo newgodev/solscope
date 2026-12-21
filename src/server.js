@@ -14,6 +14,9 @@ import { fileURLToPath } from "node:url";
 import { isValidSolanaAddress } from "./base58.js";
 import { BatchInputError, compareReports, isValidMintInput, MAX_BATCH_MINTS, runBatch } from "./compare-engine.js";
 import { inspectToken } from "./inspector.js";
+import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
+import { compactReportForMcp } from "./mcp-server.js";
+import { buildMicroscopeAlert } from "./microscope-adapter.js";
 import {
   evaluatePolicy,
   formatAnnotationsReport,
@@ -212,6 +215,52 @@ export function createSolScopeServer(overrides = {}) {
         zeroApiKey: true,
         timestamp: new Date().toISOString()
       }),
+
+    "/api/brief": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      assertNoClientRpc(url.searchParams);
+      const mint = url.searchParams.get("mint") || "";
+      if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
+      if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      const tradeUsd = Number(url.searchParams.get("amountUsd") || 1000);
+      try {
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0" });
+        return sendJson(res, 200, compactReportForMcp(report, tradeUsd));
+      } catch (err) {
+        throw new HttpError(upstreamStatus(err), err.message);
+      }
+    },
+
+    "/api/lazorkit-guard": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      assertNoClientRpc(url.searchParams);
+      const mint = url.searchParams.get("mint") || "";
+      if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
+      if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      const amountUsd = Number(url.searchParams.get("amountUsd") || 1000);
+      const action = url.searchParams.get("action") || "swap";
+      const preset = url.searchParams.get("preset") || "agent-wallet";
+      try {
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0" });
+        return sendJson(res, 200, evaluateLazorKitGuard(report, { amountUsd, action, preset }));
+      } catch (err) {
+        throw new HttpError(upstreamStatus(err), err.message);
+      }
+    },
+
+    "/api/microscope": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      assertNoClientRpc(url.searchParams);
+      const mint = url.searchParams.get("mint") || "";
+      if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
+      if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      try {
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0" });
+        return sendJson(res, 200, buildMicroscopeAlert(report));
+      } catch (err) {
+        throw new HttpError(upstreamStatus(err), err.message);
+      }
+    },
 
     "/api/presets": async (req, res) => sendJson(res, 200, { presets: PRESETS }),
 

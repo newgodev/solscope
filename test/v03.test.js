@@ -213,7 +213,7 @@ function makeStubReport({
 } = {}) {
   const report = {
     schemaVersion: "1.0.0",
-    toolVersion: "0.3.0",
+    toolVersion: "0.5.0",
     identity: { mint, symbol, name: `${symbol} Token` },
     mint: {
       mint,
@@ -822,8 +822,8 @@ test("integration-readiness: schema, T22-CONF-005 vs 006, PYUSD null hook safe, 
 test("policy-engine: 11 rules, POLICY_PRESETS round-trip, maxEffectiveTop10Pct skip & fail", () => {
   assert.equal(POLICY_RULE_KEYS.length, 11);
   assert.ok(POLICY_RULE_KEYS.includes("maxEffectiveTop10Pct"));
-  assert.deepEqual(POLICY_PRESET_NAMES, ["strict-listing", "defi-collateral", "regulated-stable"]);
-  assert.equal(listPolicyPresets().length, 3);
+  assert.deepEqual(POLICY_PRESET_NAMES, ["strict-listing", "defi-collateral", "regulated-stable", "agent-wallet"]);
+  assert.equal(listPolicyPresets().length, 4);
   for (const name of POLICY_PRESET_NAMES) {
     const p = getPolicyPreset(name);
     assert.equal(typeof p.name, "string");
@@ -894,7 +894,7 @@ test("server: GET /api/policy-presets & POST /api/policy with preset, mutual exc
     const r1 = await fetch(`${base}/api/policy-presets`);
     assert.equal(r1.status, 200);
     const d1 = await r1.json();
-    assert.equal(d1.presets.length, 3);
+    assert.equal(d1.presets.length, 4);
 
     const report = makeStubReport({ symbol: "USDC", liquidityUsd: 5_000_000, rt1kBps: 5 });
     const r2 = await fetch(`${base}/api/policy`, {
@@ -956,7 +956,7 @@ test("github-action: runGithubAction offline tests (single mint, SARIF, batch, p
     assert.equal(logs[0], "::add-mask::https://rpc.example.com/?api-key=secret123");
     const sarif = JSON.parse(await readFile(sarifFile, "utf8"));
     assert.equal(sarif.version, "2.1.0");
-    assert.equal(sarif.runs[0].tool.driver.version, "0.3.0");
+    assert.equal(sarif.runs[0].tool.driver.version, "0.5.0");
     assert.match(await readFile(outFile, "utf8"), /exit-code=0\npassed=true\nviolation-count=0/);
     assert.match(await readFile(sumFile, "utf8"), /## SolScope — PYUSD/);
 
@@ -990,7 +990,7 @@ test("ui-contract: static check of pinned v0.3 DOM IDs and zero unsafe HTML sink
   const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
   const js = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
 
-  assert.match(html, /v0\.3 · Build Station/);
+  assert.match(html, /v0\.5 · AI Agent Firewall/);
   for (const id of [
     "effectiveTop10Pill",
     "readinessCard",

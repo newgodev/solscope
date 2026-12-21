@@ -2,25 +2,29 @@
 
 import { normalizeFactorId, POLICY_PRESET_NAMES, POLICY_PRESETS } from "./policy-engine.js";
 
-export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy"]);
+export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp"]);
 
 const FORMATS_BY_COMMAND = Object.freeze({
-  inspect: ["json", "md", "sarif", "annotations"],
+  inspect: ["json", "md", "sarif", "annotations", "brief", "microscope"],
   compare: ["json", "md"],
   batch: ["json", "md", "annotations"],
   program: ["json"],
   diff: ["json", "md"],
-  "init-policy": ["json"]
+  "init-policy": ["json"],
+  guard: ["json"],
+  mcp: []
 });
 
-const VALUE_FLAGS = new Set(["--rpc", "--max-risk", "--fail-on", "--policy", "--policy-preset"]);
+const VALUE_FLAGS = new Set(["--rpc", "--max-risk", "--fail-on", "--policy", "--policy-preset", "--amount", "--action"]);
 const FORMAT_FLAGS = Object.freeze({
   "--json": "json",
   "--md": "md",
   "--sarif": "sarif",
-  "--annotations": "annotations"
+  "--annotations": "annotations",
+  "--brief": "brief",
+  "--microscope": "microscope"
 });
-const POLICY_COMMANDS = new Set(["inspect", "batch"]);
+const POLICY_COMMANDS = new Set(["inspect", "batch", "guard"]);
 
 export class CliUsageError extends Error {
   constructor(message, { showUsage = false } = {}) {
@@ -52,7 +56,9 @@ export function parseCliArgs(argv) {
     policyPath: null,
     policyPreset: null,
     live: false,
-    failOnRegression: false
+    failOnRegression: false,
+    amountUsd: 1000,
+    action: "swap"
   };
 
   if (args.length === 0 || args.includes("-h") || args.includes("--help")) {
@@ -101,6 +107,15 @@ export function parseCliArgs(argv) {
           );
         }
         out.policyPreset = value;
+      } else if (arg === "--amount") {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n <= 0) throw new CliUsageError("--amount must be a positive USD number");
+        out.amountUsd = n;
+      } else if (arg === "--action") {
+        if (!["swap", "transfer", "approve"].includes(value)) {
+          throw new CliUsageError("--action must be one of: swap, transfer, approve");
+        }
+        out.action = value;
       }
       continue;
     }
@@ -182,6 +197,14 @@ export function parseCliArgs(argv) {
         throw new CliUsageError("diff requires two snapshots: solscope diff <before.json> <after.json | --live>");
       }
       out.targets = positionals;
+      break;
+    case "guard":
+      if (positionals.length !== 1) throw new CliUsageError("guard requires one mint: solscope guard <MINT> [--amount 1000] [--action swap]");
+      out.targets = positionals;
+      break;
+    case "mcp":
+      if (positionals.length > 0) throw new CliUsageError("mcp takes no positional arguments");
+      out.targets = [];
       break;
     case "init-policy": {
       if (out.rpcUrl !== undefined || !out.enableLiveQuotes) {

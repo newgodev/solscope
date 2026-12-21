@@ -1,0 +1,1016 @@
+{
+  "generatedAt": "2026-12-21T03:51:19.058Z",
+  "items": [
+    {
+      "symbol": "RAY",
+      "fullBytes": 16652,
+      "briefBytes": 564,
+      "tokenSavingsPct": 96.6,
+      "brief": {
+        "m": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+        "sym": "RAY",
+        "t22": false,
+        "score": 23,
+        "tier": "MODERATE",
+        "verdict": "SAFE FOR LIQUID EXECUTION",
+        "summary": "RAY scores 23/100 (MODERATE): clean authority posture, $11.76M across 30 DEX pool(s), and organic volume (0.07x vol/liq).",
+        "auth": {
+          "mint": false,
+          "freeze": false,
+          "ext": []
+        },
+        "mkt": {
+          "liqUsd": 11763817,
+          "vol24h": 843523,
+          "wash": "CLEAN",
+          "volLiqX": 0.07,
+          "rt1kBps": 57,
+          "top10Pct": 77.9823
+        },
+        "guard": {
+          "decision": "LIMIT",
+          "allow": true,
+          "maxSafeUsd": 117638,
+          "blocks": []
+        },
+        "flags": [
+          "concentration-extreme(+18)",
+          "slippage-moderate(+5)"
+        ]
+      },
+      "guard": {
+        "schema": "solscope.lazorkit-guard.v1",
+        "mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+        "symbol": "RAY",
+        "preset": "agent-wallet",
+        "action": "swap",
+        "requestedAmountUsd": 1000,
+        "decision": "LIMIT",
+        "allow": true,
+        "riskScore": 23,
+        "riskTier": "MODERATE",
+        "maxSafeTradeUsd": 117638,
+        "washVolumeStatus": "CLEAN",
+        "hardBlockReasons": [],
+        "warnings": [
+          "maxEffectiveTop10Pct: Effective non-protocol Top-10 concentration is 77.98%, above the maximum of 60%."
+        ],
+        "recommendedSessionPolicy": {
+          "mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+          "maxAmountUsd": 117638,
+          "allowedActions": [
+            "swap"
+          ],
+          "maxSlippageBps": 50,
+          "requireHumanApproval": true,
+          "ttlSeconds": 300
+        },
+        "policyDigest": "2a5b4635a40f33ee1aae36d6807aaaedb9b77af87078c395688c50a313b03cb5"
+      },
+      "insights": {
+        "verdictLabel": "SAFE FOR LIQUID EXECUTION",
+        "plainSummary": "RAY scores 23/100 (MODERATE): clean authority posture, $11.76M across 30 DEX pool(s), and organic volume (0.07x vol/liq).",
+        "washVolume": {
+          "status": "CLEAN",
+          "suspicious": false,
+          "score": 0,
+          "volToLiqRatio": 0.07,
+          "buySellSkewPct": 66.14,
+          "topPoolDominancePct": 46.55,
+          "poolsAnalyzed": 5,
+          "organicLiquidityUsd": 11763817,
+          "signals": [
+            "Organic multi-pool profile: 0.07x vol/liq across 5 DEX pool(s) ($11.76M TVL)."
+          ]
+        },
+        "evidence": [
+          {
+            "category": "authority",
+            "severity": "ok",
+            "text": "Both Mint Authority and Freeze Authority are revoked (immutable supply, non-freezable)."
+          },
+          {
+            "category": "holders",
+            "severity": "critical",
+            "text": "Effective top-10 holder concentration is 77.98%."
+          },
+          {
+            "category": "liquidity",
+            "severity": "ok",
+            "text": "Organic multi-pool profile: 0.07x vol/liq across 5 DEX pool(s) ($11.76M TVL)."
+          },
+          {
+            "category": "slippage",
+            "severity": "ok",
+            "text": "Estimated $1,000 round-trip exit slippage: 0.57% (57 bps via constant-product-model)."
+          }
+        ]
+      },
+      "microscope": {
+        "schema": "solscope.microscope.v1",
+        "source": "solscope@0.5.0",
+        "eventType": "token.risk.snapshot",
+        "timestamp": "2026-12-21T03:51:11.745Z",
+        "slot": 484057460,
+        "severity": "low",
+        "target": {
+          "kind": "mint",
+          "address": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+          "symbol": "RAY",
+          "program": "spl-token"
+        },
+        "authorities": {
+          "mintAuthority": null,
+          "freezeAuthority": null,
+          "transferHookProgram": null,
+          "transferHookUpgradeAuthority": null
+        },
+        "metrics": {
+          "riskScore": 23,
+          "riskTier": "MODERATE",
+          "totalLiquidityUsd": 11763817,
+          "volToLiqRatio": 0.07,
+          "washVolumeStatus": "CLEAN",
+          "effectiveTop10Pct": 77.9823
+        },
+        "lazorkitDecision": "LIMIT",
+        "plainSummary": "RAY scores 23/100 (MODERATE): clean authority posture, $11.76M across 30 DEX pool(s), and organic volume (0.07x vol/liq).",
+        "alerts": [
+          {
+            "id": "concentration-extreme",
+            "severity": "high",
+            "points": 18,
+            "title": "concentration-extreme",
+            "detail": "Top 10 accounts hold 77.98% of supply (Indexed Fallback: RugCheck + Exact On-Chain Supply BigInt). Check whether large wallets are exchange/DAO/vesting vaults."
+          },
+          {
+            "id": "slippage-moderate",
+            "severity": "low",
+            "points": 5,
+            "title": "slippage-moderate",
+            "detail": "Noticeable spread/fee friction on $10K round-trip trades."
+          }
+        ]
+      }
+    },
+    {
+      "symbol": "PYUSD",
+      "fullBytes": 18913,
+      "briefBytes": 1107,
+      "tokenSavingsPct": 94.1,
+      "brief": {
+        "m": "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+        "sym": "PYUSD",
+        "t22": true,
+        "score": 44,
+        "tier": "ELEVATED",
+        "verdict": "CAUTION — APPLY TRADE CAPS",
+        "summary": "PYUSD scores 44/100 (ELEVATED) with $49.03M DEX liquidity; watch MintAuthority/FreezeAuthority active; PermanentDelegate, TransferHook.",
+        "auth": {
+          "mint": true,
+          "freeze": true,
+          "ext": [
+            "MintCloseAuthority",
+            "PermanentDelegate",
+            "TransferFeeConfig",
+            "ConfidentialTransferMint",
+            "ConfidentialTransferFeeConfig",
+            "TransferHook",
+            "MetadataPointer",
+            "TokenMetadata"
+          ]
+        },
+        "mkt": {
+          "liqUsd": 49029987,
+          "vol24h": 3617212,
+          "wash": "CLEAN",
+          "volLiqX": 0.07,
+          "rt1kBps": 52,
+          "top10Pct": 83.82
+        },
+        "guard": {
+          "decision": "BLOCK",
+          "allow": false,
+          "maxSafeUsd": 0,
+          "blocks": [
+            "Token-2022 PermanentDelegate allows issuer to debit/burn agent wallet balance at will.",
+            "maxRiskScore: Risk score 44/100 exceeds the maximum of 40.",
+            "failOnFlags: Blocked risk factor \"t22-permanent-delegate\" is present: Token-2022 Permanent Delegate (+8 pts)."
+          ]
+        },
+        "flags": [
+          "mint-authority-regulated(+8)",
+          "freeze-authority-regulated(+7)",
+          "t22-permanent-delegate(+8)",
+          "t22-confidential-transfer(+3)",
+          "concentration-extreme(+18)"
+        ]
+      },
+      "guard": {
+        "schema": "solscope.lazorkit-guard.v1",
+        "mint": "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+        "symbol": "PYUSD",
+        "preset": "agent-wallet",
+        "action": "swap",
+        "requestedAmountUsd": 1000,
+        "decision": "BLOCK",
+        "allow": false,
+        "riskScore": 44,
+        "riskTier": "ELEVATED",
+        "maxSafeTradeUsd": 0,
+        "washVolumeStatus": "CLEAN",
+        "hardBlockReasons": [
+          "Token-2022 PermanentDelegate allows issuer to debit/burn agent wallet balance at will.",
+          "maxRiskScore: Risk score 44/100 exceeds the maximum of 40.",
+          "failOnFlags: Blocked risk factor \"t22-permanent-delegate\" is present: Token-2022 Permanent Delegate (+8 pts).",
+          "denyExtensions: Denied Token-2022 extension \"PermanentDelegate\" is present on the mint."
+        ],
+        "warnings": [],
+        "recommendedSessionPolicy": {
+          "mint": "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+          "maxAmountUsd": 0,
+          "allowedActions": [],
+          "maxSlippageBps": 50,
+          "requireHumanApproval": true,
+          "ttlSeconds": 300
+        },
+        "policyDigest": "1910f0618b77667f195e8cc956d122486a201059d5cb25e8c6e5f73f2a3143c3"
+      },
+      "insights": {
+        "verdictLabel": "CAUTION — APPLY TRADE CAPS",
+        "plainSummary": "PYUSD scores 44/100 (ELEVATED) with $49.03M DEX liquidity; watch MintAuthority/FreezeAuthority active; PermanentDelegate, TransferHook.",
+        "washVolume": {
+          "status": "CLEAN",
+          "suspicious": false,
+          "score": 0,
+          "volToLiqRatio": 0.07,
+          "buySellSkewPct": 63.21,
+          "topPoolDominancePct": 48.11,
+          "poolsAnalyzed": 5,
+          "organicLiquidityUsd": 49029987,
+          "signals": [
+            "Organic multi-pool profile: 0.07x vol/liq across 5 DEX pool(s) ($49.03M TVL)."
+          ]
+        },
+        "evidence": [
+          {
+            "category": "authority",
+            "severity": "warn",
+            "text": "Active on-chain authority: MintAuthority & FreezeAuthority can alter supply or freeze accounts."
+          },
+          {
+            "category": "token-2022",
+            "severity": "critical",
+            "text": "Token-2022 high-privilege extension(s) active: PermanentDelegate, TransferHook."
+          },
+          {
+            "category": "holders",
+            "severity": "critical",
+            "text": "Effective top-10 holder concentration is 83.82%."
+          },
+          {
+            "category": "liquidity",
+            "severity": "ok",
+            "text": "Organic multi-pool profile: 0.07x vol/liq across 5 DEX pool(s) ($49.03M TVL)."
+          },
+          {
+            "category": "slippage",
+            "severity": "ok",
+            "text": "Estimated $1,000 round-trip exit slippage: 0.52% (52 bps via constant-product-model)."
+          }
+        ]
+      },
+      "microscope": {
+        "schema": "solscope.microscope.v1",
+        "source": "solscope@0.5.0",
+        "eventType": "token.risk.snapshot",
+        "timestamp": "2026-12-21T03:51:12.674Z",
+        "slot": 484057469,
+        "severity": "medium",
+        "target": {
+          "kind": "mint",
+          "address": "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+          "symbol": "PYUSD",
+          "program": "token-2022"
+        },
+        "authorities": {
+          "mintAuthority": "DRXA1H9SjZPyPCEeuAWpfwk8GqVW6dZsKFAtdfpFwApX",
+          "freezeAuthority": "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk",
+          "transferHookProgram": null,
+          "transferHookUpgradeAuthority": null
+        },
+        "metrics": {
+          "riskScore": 44,
+          "riskTier": "ELEVATED",
+          "totalLiquidityUsd": 49029987,
+          "volToLiqRatio": 0.07,
+          "washVolumeStatus": "CLEAN",
+          "effectiveTop10Pct": 83.82
+        },
+        "lazorkitDecision": "BLOCK",
+        "plainSummary": "PYUSD scores 44/100 (ELEVATED) with $49.03M DEX liquidity; watch MintAuthority/FreezeAuthority active; PermanentDelegate, TransferHook.",
+        "alerts": [
+          {
+            "id": "mint-authority-regulated",
+            "severity": "medium",
+            "points": 8,
+            "title": "mint-authority-regulated",
+            "detail": "Mint authority DRXA1H9S... can mint supply. Expected for fiat-backed stablecoins, but still represents issuer custody risk."
+          },
+          {
+            "id": "freeze-authority-regulated",
+            "severity": "medium",
+            "points": 7,
+            "title": "freeze-authority-regulated",
+            "detail": "Freeze authority 2apBGMsS... can freeze holder token accounts (standard for regulated stablecoins)."
+          },
+          {
+            "id": "t22-permanent-delegate",
+            "severity": "medium",
+            "points": 8,
+            "title": "t22-permanent-delegate",
+            "detail": "Delegate 2apBGMsS... has protocol-level authority to transfer or burn tokens from any holder account."
+          },
+          {
+            "id": "t22-confidential-transfer",
+            "severity": "low",
+            "points": 3,
+            "title": "t22-confidential-transfer",
+            "detail": "Mint enables confidential balance/transfer or confidential fee extensions requiring ElGamal proof awareness and encrypted withheld-fee handling."
+          },
+          {
+            "id": "concentration-extreme",
+            "severity": "high",
+            "points": 18,
+            "title": "concentration-extreme",
+            "detail": "Top 10 accounts hold 83.82% of supply (Indexed Fallback: Jupiter Tokens v2 Audit Summary). Check whether large wallets are exchange/DAO/vesting vaults."
+          }
+        ]
+      }
+    },
+    {
+      "symbol": "USDC",
+      "fullBytes": 12931,
+      "briefBytes": 603,
+      "tokenSavingsPct": 95.3,
+      "brief": {
+        "m": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "sym": "USDC",
+        "t22": false,
+        "score": 32,
+        "tier": "ELEVATED",
+        "verdict": "CAUTION — APPLY TRADE CAPS",
+        "summary": "USDC scores 32/100 (ELEVATED) with $4.06M DEX liquidity; watch MintAuthority/FreezeAuthority active.",
+        "auth": {
+          "mint": true,
+          "freeze": true,
+          "ext": []
+        },
+        "mkt": {
+          "liqUsd": 4058674,
+          "vol24h": 9928375,
+          "wash": "CLEAN",
+          "volLiqX": 2.45,
+          "rt1kBps": 69,
+          "top10Pct": 25.34
+        },
+        "guard": {
+          "decision": "ALLOW",
+          "allow": true,
+          "maxSafeUsd": 40586,
+          "blocks": []
+        },
+        "flags": [
+          "mint-authority-regulated(+8)",
+          "freeze-authority-regulated(+7)",
+          "concentration-moderate(+5)",
+          "slippage-high(+12)"
+        ]
+      },
+      "guard": {
+        "schema": "solscope.lazorkit-guard.v1",
+        "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "symbol": "USDC",
+        "preset": "agent-wallet",
+        "action": "swap",
+        "requestedAmountUsd": 1000,
+        "decision": "ALLOW",
+        "allow": true,
+        "riskScore": 32,
+        "riskTier": "ELEVATED",
+        "maxSafeTradeUsd": 40586,
+        "washVolumeStatus": "CLEAN",
+        "hardBlockReasons": [],
+        "warnings": [],
+        "recommendedSessionPolicy": {
+          "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "maxAmountUsd": 40586,
+          "allowedActions": [
+            "swap"
+          ],
+          "maxSlippageBps": 100,
+          "requireHumanApproval": false,
+          "ttlSeconds": 900
+        },
+        "policyDigest": "93fbd623603598578213eb15d2e5d74aae44e2ee9013b231a8f15ab292de1122"
+      },
+      "insights": {
+        "verdictLabel": "CAUTION — APPLY TRADE CAPS",
+        "plainSummary": "USDC scores 32/100 (ELEVATED) with $4.06M DEX liquidity; watch MintAuthority/FreezeAuthority active.",
+        "washVolume": {
+          "status": "CLEAN",
+          "suspicious": false,
+          "score": 0,
+          "volToLiqRatio": 2.45,
+          "buySellSkewPct": 50.04,
+          "topPoolDominancePct": 50.5,
+          "poolsAnalyzed": 5,
+          "organicLiquidityUsd": 4058674,
+          "signals": [
+            "Organic multi-pool profile: 2.45x vol/liq across 5 DEX pool(s) ($4.06M TVL)."
+          ]
+        },
+        "evidence": [
+          {
+            "category": "authority",
+            "severity": "warn",
+            "text": "Active on-chain authority: MintAuthority & FreezeAuthority can alter supply or freeze accounts."
+          },
+          {
+            "category": "holders",
+            "severity": "ok",
+            "text": "Effective top-10 holder concentration is 25.34%."
+          },
+          {
+            "category": "liquidity",
+            "severity": "ok",
+            "text": "Organic multi-pool profile: 2.45x vol/liq across 5 DEX pool(s) ($4.06M TVL)."
+          },
+          {
+            "category": "slippage",
+            "severity": "ok",
+            "text": "Estimated $1,000 round-trip exit slippage: 0.69% (69 bps via constant-product-model)."
+          }
+        ]
+      },
+      "microscope": {
+        "schema": "solscope.microscope.v1",
+        "source": "solscope@0.5.0",
+        "eventType": "token.risk.snapshot",
+        "timestamp": "2026-12-21T03:51:13.476Z",
+        "slot": 484057472,
+        "severity": "medium",
+        "target": {
+          "kind": "mint",
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "symbol": "USDC",
+          "program": "spl-token"
+        },
+        "authorities": {
+          "mintAuthority": "BJE5MMbqXjVwjAF7oxwPYXnTXDyspzZyt4vwenNw5ruG",
+          "freezeAuthority": "7dGbd2QZcCKcTndnHcTL8q7SMVXAkp688NTQYwrRCrar",
+          "transferHookProgram": null,
+          "transferHookUpgradeAuthority": null
+        },
+        "metrics": {
+          "riskScore": 32,
+          "riskTier": "ELEVATED",
+          "totalLiquidityUsd": 4058674,
+          "volToLiqRatio": 2.45,
+          "washVolumeStatus": "CLEAN",
+          "effectiveTop10Pct": 25.34
+        },
+        "lazorkitDecision": "ALLOW",
+        "plainSummary": "USDC scores 32/100 (ELEVATED) with $4.06M DEX liquidity; watch MintAuthority/FreezeAuthority active.",
+        "alerts": [
+          {
+            "id": "mint-authority-regulated",
+            "severity": "medium",
+            "points": 8,
+            "title": "mint-authority-regulated",
+            "detail": "Mint authority BJE5MMbq... can mint supply. Expected for fiat-backed stablecoins, but still represents issuer custody risk."
+          },
+          {
+            "id": "freeze-authority-regulated",
+            "severity": "medium",
+            "points": 7,
+            "title": "freeze-authority-regulated",
+            "detail": "Freeze authority 7dGbd2QZ... can freeze holder token accounts (standard for regulated stablecoins)."
+          },
+          {
+            "id": "concentration-moderate",
+            "severity": "low",
+            "points": 5,
+            "title": "concentration-moderate",
+            "detail": "Top 10 accounts hold 25.34% of supply (Indexed Fallback: Jupiter Tokens v2 Audit Summary)."
+          },
+          {
+            "id": "slippage-high",
+            "severity": "medium",
+            "points": 12,
+            "title": "slippage-high",
+            "detail": "Significant execution drag on $10K swaps; split orders or use limit orders."
+          }
+        ]
+      }
+    },
+    {
+      "symbol": "BONK",
+      "fullBytes": 16788,
+      "briefBytes": 549,
+      "tokenSavingsPct": 96.7,
+      "brief": {
+        "m": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+        "sym": "Bonk",
+        "t22": false,
+        "score": 38,
+        "tier": "ELEVATED",
+        "verdict": "CAUTION — APPLY TRADE CAPS",
+        "summary": "Bonk scores 38/100 (ELEVATED) with $622.2K DEX liquidity; watch moderate risk factors.",
+        "auth": {
+          "mint": false,
+          "freeze": false,
+          "ext": []
+        },
+        "mkt": {
+          "liqUsd": 622244,
+          "vol24h": 186415,
+          "wash": "CLEAN",
+          "volLiqX": 0.3,
+          "rt1kBps": 237,
+          "top10Pct": 40.5015
+        },
+        "guard": {
+          "decision": "LIMIT",
+          "allow": true,
+          "maxSafeUsd": 6222,
+          "blocks": []
+        },
+        "flags": [
+          "concentration-elevated(+12)",
+          "liquidity-mid(+6)",
+          "slippage-severe(+20)"
+        ]
+      },
+      "guard": {
+        "schema": "solscope.lazorkit-guard.v1",
+        "mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+        "symbol": "Bonk",
+        "preset": "agent-wallet",
+        "action": "swap",
+        "requestedAmountUsd": 1000,
+        "decision": "LIMIT",
+        "allow": true,
+        "riskScore": 38,
+        "riskTier": "ELEVATED",
+        "maxSafeTradeUsd": 6222,
+        "washVolumeStatus": "CLEAN",
+        "hardBlockReasons": [],
+        "warnings": [
+          "maxSlippageBps1k: $1,000 round-trip cost of 236.7 bps (constant-product-model) exceeds the maximum of 120 bps."
+        ],
+        "recommendedSessionPolicy": {
+          "mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+          "maxAmountUsd": 6222,
+          "allowedActions": [
+            "swap"
+          ],
+          "maxSlippageBps": 50,
+          "requireHumanApproval": true,
+          "ttlSeconds": 300
+        },
+        "policyDigest": "3046bf5946b4898f4968131bb7e88dd400f0a569379d812083457789b19cc0d4"
+      },
+      "insights": {
+        "verdictLabel": "CAUTION — APPLY TRADE CAPS",
+        "plainSummary": "Bonk scores 38/100 (ELEVATED) with $622.2K DEX liquidity; watch moderate risk factors.",
+        "washVolume": {
+          "status": "CLEAN",
+          "suspicious": false,
+          "score": 0,
+          "volToLiqRatio": 0.3,
+          "buySellSkewPct": 50.87,
+          "topPoolDominancePct": 33.48,
+          "poolsAnalyzed": 5,
+          "organicLiquidityUsd": 622244,
+          "signals": [
+            "Organic multi-pool profile: 0.3x vol/liq across 5 DEX pool(s) ($622.2K TVL)."
+          ]
+        },
+        "evidence": [
+          {
+            "category": "authority",
+            "severity": "ok",
+            "text": "Both Mint Authority and Freeze Authority are revoked (immutable supply, non-freezable)."
+          },
+          {
+            "category": "holders",
+            "severity": "ok",
+            "text": "Effective top-10 holder concentration is 40.5%."
+          },
+          {
+            "category": "liquidity",
+            "severity": "ok",
+            "text": "Organic multi-pool profile: 0.3x vol/liq across 5 DEX pool(s) ($622.2K TVL)."
+          },
+          {
+            "category": "slippage",
+            "severity": "warn",
+            "text": "Estimated $1,000 round-trip exit slippage: 2.37% (237 bps via constant-product-model)."
+          }
+        ]
+      },
+      "microscope": {
+        "schema": "solscope.microscope.v1",
+        "source": "solscope@0.5.0",
+        "eventType": "token.risk.snapshot",
+        "timestamp": "2026-12-21T03:51:16.852Z",
+        "slot": 484057476,
+        "severity": "medium",
+        "target": {
+          "kind": "mint",
+          "address": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+          "symbol": "Bonk",
+          "program": "spl-token"
+        },
+        "authorities": {
+          "mintAuthority": null,
+          "freezeAuthority": null,
+          "transferHookProgram": null,
+          "transferHookUpgradeAuthority": null
+        },
+        "metrics": {
+          "riskScore": 38,
+          "riskTier": "ELEVATED",
+          "totalLiquidityUsd": 622244,
+          "volToLiqRatio": 0.3,
+          "washVolumeStatus": "CLEAN",
+          "effectiveTop10Pct": 40.5015
+        },
+        "lazorkitDecision": "LIMIT",
+        "plainSummary": "Bonk scores 38/100 (ELEVATED) with $622.2K DEX liquidity; watch moderate risk factors.",
+        "alerts": [
+          {
+            "id": "concentration-elevated",
+            "severity": "medium",
+            "points": 12,
+            "title": "concentration-elevated",
+            "detail": "Top 10 accounts control 40.50% of total supply (Indexed Fallback: RugCheck + Exact On-Chain Supply BigInt)."
+          },
+          {
+            "id": "liquidity-mid",
+            "severity": "low",
+            "points": 6,
+            "title": "liquidity-mid",
+            "detail": "Usable for retail sizes; monitor slippage above $10K."
+          },
+          {
+            "id": "slippage-severe",
+            "severity": "high",
+            "points": 20,
+            "title": "slippage-severe",
+            "detail": "Entering and exiting a $10,000 position loses over 5% to price impact and fees."
+          }
+        ]
+      }
+    },
+    {
+      "symbol": "JUP",
+      "fullBytes": 16779,
+      "briefBytes": 558,
+      "tokenSavingsPct": 96.7,
+      "brief": {
+        "m": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+        "sym": "JUP",
+        "t22": false,
+        "score": 30,
+        "tier": "ELEVATED",
+        "verdict": "SAFE FOR LIQUID EXECUTION",
+        "summary": "JUP scores 30/100 (ELEVATED): clean authority posture, $2.50M across 30 DEX pool(s), and organic volume (0.47x vol/liq).",
+        "auth": {
+          "mint": false,
+          "freeze": false,
+          "ext": []
+        },
+        "mkt": {
+          "liqUsd": 2502044,
+          "vol24h": 1170843,
+          "wash": "CLEAN",
+          "volLiqX": 0.47,
+          "rt1kBps": 79,
+          "top10Pct": 63.3696
+        },
+        "guard": {
+          "decision": "LIMIT",
+          "allow": true,
+          "maxSafeUsd": 25020,
+          "blocks": []
+        },
+        "flags": [
+          "concentration-extreme(+18)",
+          "slippage-high(+12)"
+        ]
+      },
+      "guard": {
+        "schema": "solscope.lazorkit-guard.v1",
+        "mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+        "symbol": "JUP",
+        "preset": "agent-wallet",
+        "action": "swap",
+        "requestedAmountUsd": 1000,
+        "decision": "LIMIT",
+        "allow": true,
+        "riskScore": 30,
+        "riskTier": "ELEVATED",
+        "maxSafeTradeUsd": 25020,
+        "washVolumeStatus": "CLEAN",
+        "hardBlockReasons": [],
+        "warnings": [
+          "maxEffectiveTop10Pct: Effective non-protocol Top-10 concentration is 63.37%, above the maximum of 60%."
+        ],
+        "recommendedSessionPolicy": {
+          "mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+          "maxAmountUsd": 25020,
+          "allowedActions": [
+            "swap"
+          ],
+          "maxSlippageBps": 50,
+          "requireHumanApproval": true,
+          "ttlSeconds": 300
+        },
+        "policyDigest": "9ce7d664402fb111c972bbb11f66f701dc29f72d43f5347a25ca0cc89e81b446"
+      },
+      "insights": {
+        "verdictLabel": "SAFE FOR LIQUID EXECUTION",
+        "plainSummary": "JUP scores 30/100 (ELEVATED): clean authority posture, $2.50M across 30 DEX pool(s), and organic volume (0.47x vol/liq).",
+        "washVolume": {
+          "status": "CLEAN",
+          "suspicious": false,
+          "score": 0,
+          "volToLiqRatio": 0.47,
+          "buySellSkewPct": 50.6,
+          "topPoolDominancePct": 54.28,
+          "poolsAnalyzed": 5,
+          "organicLiquidityUsd": 2502044,
+          "signals": [
+            "Organic multi-pool profile: 0.47x vol/liq across 5 DEX pool(s) ($2.50M TVL)."
+          ]
+        },
+        "evidence": [
+          {
+            "category": "authority",
+            "severity": "ok",
+            "text": "Both Mint Authority and Freeze Authority are revoked (immutable supply, non-freezable)."
+          },
+          {
+            "category": "holders",
+            "severity": "warn",
+            "text": "Effective top-10 holder concentration is 63.37%."
+          },
+          {
+            "category": "liquidity",
+            "severity": "ok",
+            "text": "Organic multi-pool profile: 0.47x vol/liq across 5 DEX pool(s) ($2.50M TVL)."
+          },
+          {
+            "category": "slippage",
+            "severity": "ok",
+            "text": "Estimated $1,000 round-trip exit slippage: 0.79% (79 bps via constant-product-model)."
+          }
+        ]
+      },
+      "microscope": {
+        "schema": "solscope.microscope.v1",
+        "source": "solscope@0.5.0",
+        "eventType": "token.risk.snapshot",
+        "timestamp": "2026-12-21T03:51:18.185Z",
+        "slot": 484057492,
+        "severity": "medium",
+        "target": {
+          "kind": "mint",
+          "address": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+          "symbol": "JUP",
+          "program": "spl-token"
+        },
+        "authorities": {
+          "mintAuthority": null,
+          "freezeAuthority": null,
+          "transferHookProgram": null,
+          "transferHookUpgradeAuthority": null
+        },
+        "metrics": {
+          "riskScore": 30,
+          "riskTier": "ELEVATED",
+          "totalLiquidityUsd": 2502044,
+          "volToLiqRatio": 0.47,
+          "washVolumeStatus": "CLEAN",
+          "effectiveTop10Pct": 63.3696
+        },
+        "lazorkitDecision": "LIMIT",
+        "plainSummary": "JUP scores 30/100 (ELEVATED): clean authority posture, $2.50M across 30 DEX pool(s), and organic volume (0.47x vol/liq).",
+        "alerts": [
+          {
+            "id": "concentration-extreme",
+            "severity": "high",
+            "points": 18,
+            "title": "concentration-extreme",
+            "detail": "Raw top-10 is 64.75%, of which 1.38% sits in 1 verified protocol PDA vault(s); effective non-protocol concentration is 63.37%. Unverified off-curve PDAs (60.06%) are NOT discounted."
+          },
+          {
+            "id": "slippage-high",
+            "severity": "medium",
+            "points": 12,
+            "title": "slippage-high",
+            "detail": "Significant execution drag on $10K swaps; split orders or use limit orders."
+          }
+        ]
+      }
+    },
+    {
+      "symbol": "BERN",
+      "fullBytes": 17449,
+      "briefBytes": 672,
+      "tokenSavingsPct": 96.1,
+      "brief": {
+        "m": "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo",
+        "sym": "BERN",
+        "t22": true,
+        "score": 49,
+        "tier": "ELEVATED",
+        "verdict": "CAUTION — APPLY TRADE CAPS",
+        "summary": "BERN scores 49/100 (ELEVATED) with $243.5K DEX liquidity; watch moderate risk factors.",
+        "auth": {
+          "mint": false,
+          "freeze": false,
+          "ext": [
+            "TransferFeeConfig"
+          ]
+        },
+        "mkt": {
+          "liqUsd": 243525,
+          "vol24h": 8,
+          "wash": "CLEAN",
+          "volLiqX": 0,
+          "rt1kBps": 726,
+          "top10Pct": 27.1819
+        },
+        "guard": {
+          "decision": "BLOCK",
+          "allow": false,
+          "maxSafeUsd": 0,
+          "blocks": [
+            "maxRiskScore: Risk score 49/100 exceeds the maximum of 40."
+          ]
+        },
+        "flags": [
+          "t22-transfer-fee(+12)",
+          "t22-transfer-fee-mutable(+6)",
+          "concentration-moderate(+5)",
+          "liquidity-mid(+6)",
+          "slippage-severe(+20)"
+        ]
+      },
+      "guard": {
+        "schema": "solscope.lazorkit-guard.v1",
+        "mint": "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo",
+        "symbol": "BERN",
+        "preset": "agent-wallet",
+        "action": "swap",
+        "requestedAmountUsd": 1000,
+        "decision": "BLOCK",
+        "allow": false,
+        "riskScore": 49,
+        "riskTier": "ELEVATED",
+        "maxSafeTradeUsd": 0,
+        "washVolumeStatus": "CLEAN",
+        "hardBlockReasons": [
+          "maxRiskScore: Risk score 49/100 exceeds the maximum of 40."
+        ],
+        "warnings": [
+          "maxTransferFeeBps: Transfer fee of 269 bps exceeds the maximum of 50 bps.",
+          "maxSlippageBps1k: $1,000 round-trip cost of 725.8 bps (constant-product-model) exceeds the maximum of 120 bps."
+        ],
+        "recommendedSessionPolicy": {
+          "mint": "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo",
+          "maxAmountUsd": 0,
+          "allowedActions": [],
+          "maxSlippageBps": 50,
+          "requireHumanApproval": true,
+          "ttlSeconds": 300
+        },
+        "policyDigest": "e327e3fa0f71fce5316be90fa0fc03a392e3a0423edd8a22a741927301ba1a49"
+      },
+      "insights": {
+        "verdictLabel": "CAUTION — APPLY TRADE CAPS",
+        "plainSummary": "BERN scores 49/100 (ELEVATED) with $243.5K DEX liquidity; watch moderate risk factors.",
+        "washVolume": {
+          "status": "CLEAN",
+          "suspicious": false,
+          "score": 10,
+          "volToLiqRatio": 0,
+          "buySellSkewPct": 70.73,
+          "topPoolDominancePct": 99.97,
+          "poolsAnalyzed": 4,
+          "organicLiquidityUsd": 243525,
+          "signals": [
+            "99.97% of liquidity sits in a single pool (fluxbeam)."
+          ]
+        },
+        "evidence": [
+          {
+            "category": "authority",
+            "severity": "ok",
+            "text": "Both Mint Authority and Freeze Authority are revoked (immutable supply, non-freezable)."
+          },
+          {
+            "category": "token-2022",
+            "severity": "info",
+            "text": "Token-2022 mint with 1 standard extension(s) (TransferFeeConfig)."
+          },
+          {
+            "category": "holders",
+            "severity": "ok",
+            "text": "Effective top-10 holder concentration is 27.18%."
+          },
+          {
+            "category": "liquidity",
+            "severity": "ok",
+            "text": "99.97% of liquidity sits in a single pool (fluxbeam)."
+          },
+          {
+            "category": "slippage",
+            "severity": "critical",
+            "text": "Estimated $1,000 round-trip exit slippage: 7.26% (726 bps via constant-product-model)."
+          }
+        ]
+      },
+      "microscope": {
+        "schema": "solscope.microscope.v1",
+        "source": "solscope@0.5.0",
+        "eventType": "token.risk.snapshot",
+        "timestamp": "2026-12-21T03:51:19.057Z",
+        "slot": 484057499,
+        "severity": "high",
+        "target": {
+          "kind": "mint",
+          "address": "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo",
+          "symbol": "BERN",
+          "program": "token-2022"
+        },
+        "authorities": {
+          "mintAuthority": null,
+          "freezeAuthority": null,
+          "transferHookProgram": null,
+          "transferHookUpgradeAuthority": null
+        },
+        "metrics": {
+          "riskScore": 49,
+          "riskTier": "ELEVATED",
+          "totalLiquidityUsd": 243525,
+          "volToLiqRatio": 0,
+          "washVolumeStatus": "CLEAN",
+          "effectiveTop10Pct": 27.1819
+        },
+        "lazorkitDecision": "BLOCK",
+        "plainSummary": "BERN scores 49/100 (ELEVATED) with $243.5K DEX liquidity; watch moderate risk factors.",
+        "alerts": [
+          {
+            "id": "t22-transfer-fee",
+            "severity": "medium",
+            "points": 12,
+            "title": "t22-transfer-fee",
+            "detail": "Protocol withholds 269 bps on every transfer — doubled (~5.38%) on a buy+sell DEX round trip."
+          },
+          {
+            "id": "t22-transfer-fee-mutable",
+            "severity": "medium",
+            "points": 6,
+            "title": "t22-transfer-fee-mutable",
+            "detail": "Fee config authority BeRNwDN8... can change transfer fee rates or maximum fees in future epochs."
+          },
+          {
+            "id": "concentration-moderate",
+            "severity": "low",
+            "points": 5,
+            "title": "concentration-moderate",
+            "detail": "Raw top-10 is 46.12%, of which 18.94% sits in 1 verified protocol PDA vault(s); effective non-protocol concentration is 27.18%."
+          },
+          {
+            "id": "liquidity-mid",
+            "severity": "low",
+            "points": 6,
+            "title": "liquidity-mid",
+            "detail": "Usable for retail sizes; monitor slippage above $10K."
+          },
+          {
+            "id": "slippage-severe",
+            "severity": "high",
+            "points": 20,
+            "title": "slippage-severe",
+            "detail": "Entering and exiting a $10,000 position loses over 5% to price impact and fees."
+          }
+        ]
+      }
+    }
+  ]
+}

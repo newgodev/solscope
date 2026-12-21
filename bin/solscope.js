@@ -16,6 +16,9 @@ import {
 } from "../src/compare-engine.js";
 import { diffReports, formatDiffMarkdown, formatDiffPretty } from "../src/diff-engine.js";
 import { inspectToken } from "../src/inspector.js";
+import { evaluateLazorKitGuard } from "../src/lazorkit-guard.js";
+import { compactReportForMcp, startMcpStdioServer } from "../src/mcp-server.js";
+import { buildMicroscopeAlert } from "../src/microscope-adapter.js";
 import {
   evaluatePolicy,
   formatAnnotationsReport,
@@ -66,6 +69,9 @@ ${C.bold}Usage:${C.reset}
   solscope batch <M1,M2,...> [options]                    Inspect up to 10 tokens (3 at a time)
   solscope program <PROGRAM_ID> [options]                 Loader + upgrade authority of any program
   solscope diff <before.json> <after.json | --live>       Regression diff of two JSON snapshots
+  solscope guard <mint> [--amount 1000] [--action swap] [--json]  LazorKit AI-Agent Guardrail
+  solscope mcp                                                    Token-frugal MCP stdio server
+  solscope <mint> --brief | --microscope                          Compact LLM JSON / Microscope alert
   solscope init-policy [preset] [--json]                  Print a starter policy preset (${POLICY_PRESET_NAMES.join(" | ")})
   solscope --presets
 
@@ -366,6 +372,10 @@ async function runInspect(opts) {
     console.log(JSON.stringify(formatSarifReport(report, result), null, 2));
   } else if (opts.format === "annotations") {
     console.log(formatAnnotationsReport(report, result));
+  } else if (opts.format === "brief") {
+    console.log(JSON.stringify(compactReportForMcp(report, opts.amountUsd)));
+  } else if (opts.format === "microscope") {
+    console.log(JSON.stringify(buildMicroscopeAlert(report), null, 2));
   } else {
     renderPretty(report);
     if (result) renderPolicyPretty(result);
@@ -423,6 +433,49 @@ async function runDiff(opts) {
   return opts.failOnRegression && diff.hasCriticalRegression ? 2 : 0;
 }
 
+async function runGuard(opts) {
+  const report = await inspectToken(opts.targets[0], {
+    rpcUrl: opts.rpcUrl,
+    enableLiveQuotes: opts.enableLiveQuotes,
+    fresh: true
+  });
+  const guard = evaluateLazorKitGuard(report, {
+    amountUsd: opts.amountUsd,
+    action: opts.action,
+    preset: opts.policyPreset || "agent-wallet"
+  });
+  if (opts.format === "json") {
+    console.log(JSON.stringify(guard, null, 2));
+  } else {
+    const badge = guard.decision === "ALLOW" ? C.green : guard.decision === "LIMIT" ? C.yellow : C.red;
+    console.log(`\n${C.bold}SolScope LazorKit AI-Agent Guardrail${C.reset}  ${badge}[${guard.decision}]${C.reset}`);
+    console.log(`  Token:          ${guard.symbol} (${guard.mint})`);
+    console.log(`  Action/Amount:  ${guard.action} $${guard.requestedAmountUsd}  |  Max Safe Cap: $${guard.maxSafeTradeUsd}`);
+    console.log(`  Risk / Wash:    ${guard.riskScore}/100 (${guard.riskTier})  |  Wash Volume: ${guard.washVolumeStatus}`);
+    console.log(`  Policy Digest:  ${guard.policyDigest.slice(0, 24)}...`);
+    if (guard.hardBlockReasons.length > 0) {
+      console.log(`  ${C.red}Hard Blocks:${C.reset}`);
+      for (const r of guard.hardBlockReasons) console.log(`    - ${r}`);
+    }
+    if (guard.warnings.length > 0) {
+      console.log(`  ${C.yellow}Warnings:${C.reset}`);
+      for (const w of guard.warnings) console.log(`    - ${w}`);
+    }
+    console.log("");
+  }
+  return guard.allow ? 0 : 2;
+}
+
+async function runMcp() {
+  startMcpStdioServer();
+  // Keep stdin open until EOF
+  await new Promise((resolve) => {
+    process.stdin.once("end", resolve);
+    process.stdin.once("close", resolve);
+  });
+  return 0;
+}
+
 async function runInitPolicy(opts) {
   const preset = getPolicyPreset(opts.targets[0]);
   console.log(JSON.stringify(preset, null, 2));
@@ -460,7 +513,9 @@ async function main() {
     batch: runBatchCommand,
     program: runProgram,
     diff: runDiff,
-    "init-policy": runInitPolicy
+    "init-policy": runInitPolicy,
+    guard: runGuard,
+    mcp: runMcp
   };
   try {
     // process.exitCode (not process.exit) so large JSON written to a pipe is always flushed.

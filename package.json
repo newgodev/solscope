@@ -1,7 +1,7 @@
 {
   "name": "solscope",
-  "version": "0.3.0",
-  "description": "Zero-API-key Solana Token Risk, Token-2022 TLV, 1-Hop PDA Holders, Program Upgradeability, CI Policy Gate (SARIF & GitHub Action) & Slippage Inspector",
+  "version": "0.5.0",
+  "description": "Zero-API-key, zero-dependency Solana Token-2022 & LP Risk Scanner, Wash-Volume Detector, Token-Frugal MCP Server, LazorKit AI-Agent Wallet Guardrail & CI Policy Gate",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -13,8 +13,9 @@
   "scripts": {
     "start": "node src/server.js",
     "cli": "node bin/solscope.js",
-    "test": "node --test test/unit.test.js test/v02.test.js test/v03.test.js",
-    "test:smoke": "node test/mainnet-smoke.test.js"
+    "test": "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js",
+    "test:smoke": "node test/mainnet-smoke.test.js",
+    "mcp": "node bin/solscope.js mcp"
   },
   "keywords": [
     "solana",
@@ -28,6 +29,12 @@
     "sarif",
     "ci",
     "policy",
-    "github-action"
+    "github-action",
+    "mcp",
+    "lazorkit",
+    "ai-agent",
+    "microscope",
+    "wash-volume",
+    "guardrail"
   ]
 }

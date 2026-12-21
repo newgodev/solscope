@@ -7,6 +7,9 @@ import { isValidSolanaAddress } from "./base58.js";
 import { addCommas, computeExactSharePct, formatTokenAmount, toBigIntAmount } from "./bigint-math.js";
 import { deriveExtraAccountMetaListPda, isOnEd25519Curve } from "./ed25519-curve.js";
 import { buildIntegrationReadiness } from "./integration-readiness.js";
+import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
+import { buildMarketInsights } from "./market-insights.js";
+import { buildMicroscopeAlert } from "./microscope-adapter.js";
 import {
   fetchDexScreenerPools,
   fetchJupiterTokenMeta,
@@ -612,6 +615,16 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     }
   };
   report.integrationReadiness = buildIntegrationReadiness(report);
+  report.marketInsights = buildMarketInsights({
+    identity,
+    mintInfo,
+    holders,
+    pools: poolsSummary,
+    slippage,
+    risk
+  });
+  report.lazorkitGuard = evaluateLazorKitGuard(report, { amountUsd: 1000, action: "swap", preset: "agent-wallet" });
+  report.microscopeAlert = buildMicroscopeAlert(report);
 
   // Bounded cache: evict oldest entries so a long-running server cannot grow without limit.
   while (reportCache.size >= CACHE_MAX_ENTRIES) {
