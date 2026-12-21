@@ -1,4 +1,4 @@
-// SolScope Frontend Controller — zero-build vanilla ES module.
+// SolScope Frontend Controller (v0.6.0) — zero-build vanilla ES module.
 //
 // Rendering rule: everything from the API (token names, symbols, labels, URLs) is untrusted on-chain or
 // third-party data. It is only ever written through textContent / DOM properties via `h()`, never parsed
@@ -10,12 +10,12 @@ let currentReport = null;
 let currentMode = "single";
 let presetsList = [];
 let policyPresetsLoaded = false;
+let mockMode = new URLSearchParams(window.location.search).get("mock") === "1";
 
 // ---------------------------------------------------------------------------------------------
 // Safe DOM helpers
 // ---------------------------------------------------------------------------------------------
 
-/** Return a normalized http(s) URL, or null for anything else (javascript:, data:, relative, malformed). */
 function safeHttpUrl(value) {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -28,7 +28,6 @@ function safeHttpUrl(value) {
   }
 }
 
-/** Tiny element builder. Children are appended as text nodes unless they are already DOM nodes. */
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props || {})) {
@@ -95,7 +94,6 @@ async function copyText(text) {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    // Fallback for non-secure contexts where the async clipboard API is unavailable.
     const ta = h("textarea");
     ta.value = text;
     document.body.append(ta);
@@ -154,7 +152,10 @@ function stateBadge(state) {
 
 function setLoading(isLoading, title = "") {
   $("loadingBanner").classList.toggle("hidden", !isLoading);
-  for (const id of ["inspectBtn", "compareBtn", "programBtn"]) $(id).disabled = isLoading;
+  for (const id of ["inspectBtn", "scanBtn", "compareBtn", "programBtn"]) {
+    const btn = $(id);
+    if (btn) btn.disabled = isLoading;
+  }
   if (isLoading) {
     $("errorBanner").classList.add("hidden");
     $("loadingTitle").textContent = title;
@@ -169,19 +170,20 @@ function showError(msg) {
 
 const MODE_VIEWS = {
   single: { tab: "tabSingle", panel: "singleSearchPanel", result: "dashboard" },
+  scan: { tab: "tabScan", panel: "scanSearchPanel", result: "scanResult" },
   compare: { tab: "tabCompare", panel: "compareSearchPanel", result: "compareResult" },
   program: { tab: "tabProgram", panel: "programSearchPanel", result: "programResult" }
 };
-const hasResult = { single: false, compare: false, program: false };
+const hasResult = { single: false, scan: false, compare: false, program: false };
 
 function setMode(mode) {
   currentMode = mode;
   for (const [name, view] of Object.entries(MODE_VIEWS)) {
     const active = name === mode;
-    $(view.tab).classList.toggle("active", active);
-    $(view.tab).setAttribute("aria-selected", String(active));
-    $(view.panel).classList.toggle("hidden", !active);
-    $(view.result).classList.toggle("hidden", !active || !hasResult[name]);
+    $(view.tab)?.classList.toggle("active", active);
+    $(view.tab)?.setAttribute("aria-selected", String(active));
+    $(view.panel)?.classList.toggle("hidden", !active);
+    $(view.result)?.classList.toggle("hidden", !active || !hasResult[name]);
   }
   $("errorBanner").classList.add("hidden");
 }
@@ -196,6 +198,30 @@ async function apiGet(path) {
   }
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;
+}
+
+function updateMockToggleUi() {
+  const btn = $("mockModeToggle");
+  if (!btn) return;
+  btn.textContent = mockMode ? "Mode: Mock (?mock=1)" : "Mode: Live";
+  btn.classList.toggle("mock-active-btn", mockMode);
+}
+
+async function refreshNetworkPulse() {
+  const el = $("networkPulseText");
+  if (!el) return;
+  try {
+    const p = await apiGet(`/api/network-pulse${mockMode ? "?mock=1" : ""}`);
+    const parts = [];
+    if (p.mode === "mock-demo") parts.push("Mock Fixture Mode");
+    else if (p.mode === "solscan-level1-free") parts.push("Mainnet · Solscan L1");
+    else parts.push("Mainnet-Beta · Zero API Key");
+    if (p.epoch != null) parts.push(`Epoch ${p.epoch}`);
+    if (p.dexVolume24hUsd != null) parts.push(`24h DEX ${fmtUsd(p.dexVolume24hUsd)}`);
+    el.textContent = parts.join(" · ");
+  } catch {
+    el.textContent = mockMode ? "Mock Fixture Mode" : "Mainnet-Beta · Zero API Key";
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -240,7 +266,7 @@ function extensionPill(ext) {
   } else if (ext.name === "TokenMetadata" && d.symbol) {
     extra = ` (${d.symbol})`;
   } else if (ext.name === "ScaledUiAmount" && "multiplier" in d) {
-    extra = ` (${d.multiplier}×)`;
+    extra = ` (${d.multiplier}x)`;
     hot = d.authority != null || d.multiplier !== 1;
   } else if (ext.name === "InterestBearingConfig" && typeof d.currentRateBps === "number") {
     extra = ` (${(d.currentRateBps / 100).toFixed(2)}% APR)`;
@@ -278,13 +304,13 @@ function t22DetailRows(r) {
   if (scaled) {
     const parts = [
       h("span", { class: "detail-label" }, "Scaled UI Amount"),
-      h("span", { class: "mono" }, `multiplier ${scaled.multiplier}×`)
+      h("span", { class: "mono" }, `multiplier ${scaled.multiplier}x`)
     ];
     const ts = Number(scaled.newMultiplierEffectiveTimestamp);
     if (scaled.newMultiplier !== scaled.multiplier && Number.isFinite(ts) && ts > 0) {
       const when = new Date(ts * 1000);
       const whenText = Number.isNaN(when.getTime()) ? `timestamp ${scaled.newMultiplierEffectiveTimestamp}` : when.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-      parts.push(h("span", { class: "muted" }, `→ ${scaled.newMultiplier}× effective ${whenText}`));
+      parts.push(h("span", { class: "muted" }, `-> ${scaled.newMultiplier}x effective ${whenText}`));
     }
     parts.push(
       scaled.authority
@@ -338,7 +364,19 @@ function slippageRow(row) {
   );
 }
 
+// Pure zero-request client-side exclusion mirror (0 extra API calls on toggle!)
+function isHolderExcluded(holder, excludePools, excludeCex) {
+  const isPool = Boolean(holder.isPoolOrDex || holder.ownerType === "verified-protocol-pda");
+  const isCex = Boolean(holder.isCex);
+  if (excludePools && isPool) return "pool/dex";
+  if (excludeCex && isCex) return "cex";
+  return null;
+}
+
 function holderOwnerBadge(holder) {
+  if (holder.isCex) {
+    return h("span", { class: "owner-badge owner-cex", title: holder.accountLabel || holder.knownLabel || "Exchange" }, "CEX");
+  }
   const t = holder.ownerType;
   if (!t) return null;
   if (t === "verified-protocol-pda") {
@@ -358,13 +396,16 @@ function holderOwnerBadge(holder) {
   return h("span", { class: "owner-badge owner-unknown" }, "Unknown");
 }
 
-function holderRow(holder) {
+function holderRow(holder, excludePools, excludeCex, clusterFunders) {
   const pct = typeof holder.pct === "number" ? holder.pct : 0;
   const width = Math.max(1.5, Math.min(100, pct));
+  const exclReason = isHolderExcluded(holder, excludePools, excludeCex);
   const badge = holderOwnerBadge(holder);
+  const inCluster = holder.fundedBy && clusterFunders.has(holder.fundedBy);
+  const displayLabel = holder.accountLabel || holder.knownLabel || null;
   return h(
     "div",
-    { class: "holder-row" },
+    { class: `holder-row${exclReason ? " excluded" : ""}`, title: exclReason ? `Excluded (${exclReason})` : "" },
     h(
       "div",
       { class: "holder-meta" },
@@ -374,7 +415,8 @@ function holderRow(holder) {
         h("span", { class: "dim" }, `#${holder.rank} `),
         h("a", { class: "holder-addr pool-link", href: `https://solscan.io/account/${encodeURIComponent(holder.address)}` }, shortAddr(holder.address)),
         badge ? [" ", badge] : null,
-        holder.knownLabel ? [" ", h("span", { class: "holder-tag" }, holder.knownLabel)] : null
+        displayLabel ? [" ", h("span", { class: "holder-tag" }, displayLabel)] : null,
+        inCluster ? [" ", h("span", { class: "owner-badge owner-funder", title: `Shared funder: ${holder.fundedBy}` }, "Shared Funder")] : null
       ),
       h("span", null, h("span", { class: "muted spaced-right" }, holder.amountDisplay), h("span", { class: "holder-pct" }, holder.pctFormatted))
     ),
@@ -382,9 +424,186 @@ function holderRow(holder) {
   );
 }
 
+function renderHoldersPanel(r) {
+  $("holderProvenance").textContent = r.holders.sourceLabel;
+  $("top10BigStat").textContent = typeof r.holders.top10Pct === "number" ? `${r.holders.top10Pct.toFixed(2)}%` : "N/A";
+
+  const excludePools = Boolean($("excludePoolsToggle")?.checked);
+  const excludeCex = Boolean($("excludeCexToggle")?.checked);
+  const clusterFunders = new Set((r.signals?.fundingClusters?.clusters || []).map((c) => c.funder));
+
+  const effPill = $("effectiveTop10Pill");
+  const list = Array.isArray(r.holders.topHolders) ? r.holders.topHolders : [];
+  if (list.length > 0) {
+    let includedSum = 0;
+    let largestIncluded = 0;
+    let excludedPct = 0;
+    let excludedCount = 0;
+    for (const item of list) {
+      const pct = typeof item.pct === "number" ? item.pct : 0;
+      if (isHolderExcluded(item, excludePools, excludeCex)) {
+        excludedPct += pct;
+        excludedCount += 1;
+      } else {
+        includedSum += pct;
+        if (pct > largestIncluded) largestIncluded = pct;
+      }
+    }
+    const rawTxt = typeof r.holders.top10Pct === "number" ? `${r.holders.top10Pct.toFixed(2)}%` : "N/A";
+    const ownerTxt =
+      typeof r.holders.distinctOwnerCount === "number"
+        ? ` · ${r.holders.distinctOwnerCount} owners`
+        : "";
+    effPill.textContent = `Raw Top-10: ${rawTxt} · Filtered Top-10: ${Math.min(100, includedSum).toFixed(2)}% (Top-1: ${largestIncluded.toFixed(2)}%, excluded ${excludedCount} acct / ${excludedPct.toFixed(2)}%)${ownerTxt}`;
+  } else if (typeof r.holders.effectiveTop10Pct === "number") {
+    const rawTxt = typeof r.holders.top10Pct === "number" ? `${r.holders.top10Pct.toFixed(2)}%` : "N/A";
+    effPill.textContent = `Raw Top-10: ${rawTxt} · Effective Non-Protocol Top-10: ${r.holders.effectiveTop10Pct.toFixed(2)}%`;
+  } else {
+    effPill.textContent = "Effective Top-10: N/A";
+  }
+
+  const noteEl = $("holderRpcNote");
+  if (r.holders.rpcNote) {
+    noteEl.textContent = r.holders.rpcNote;
+    noteEl.classList.remove("hidden");
+  } else {
+    noteEl.classList.add("hidden");
+  }
+
+  const barsEl = $("holderBars");
+  if (list.length > 0) {
+    barsEl.replaceChildren(...list.map((item) => holderRow(item, excludePools, excludeCex, clusterFunders)));
+  } else if (typeof r.holders.top10Pct === "number") {
+    const pct = Math.min(100, r.holders.top10Pct);
+    barsEl.replaceChildren(
+      h(
+        "div",
+        { class: "holder-row" },
+        h(
+          "div",
+          { class: "holder-meta" },
+          h("span", { class: "holder-addr" }, "Top-10 Aggregate Share (Jupiter Tokens v2 Audit)"),
+          h("span", { class: "holder-pct" }, `${pct.toFixed(2)}%`)
+        ),
+        h("div", { class: "bar-track" }, h("div", { class: "bar-fill", width: `${pct.toFixed(2)}%` }))
+      ),
+      h(
+        "div",
+        { class: "small-note" },
+        `Total indexed holders: ${r.holders.totalHolders ? Number(r.holders.totalHolders).toLocaleString() : "N/A"}. Set `,
+        h("code", { class: "mono" }, "SOLANA_RPC_URL"),
+        " or ",
+        h("code", { class: "mono" }, "SOLSCAN_API_KEY"),
+        " for per-account holder breakdown."
+      )
+    );
+  } else {
+    barsEl.replaceChildren(h("div", { class: "small-note" }, "No per-holder distribution applicable for this mint."));
+  }
+}
+
+function renderSignalsMatrix(r) {
+  const sig = r.signals;
+  const panelEl = $("signalsPanel");
+  const countsEl = $("signalsCounts");
+  const gridEl = $("signalsGrid");
+  if (!countsEl || !gridEl) return;
+  if (!sig || !Array.isArray(sig.items)) {
+    countsEl.replaceChildren();
+    gridEl.replaceChildren(h("div", { class: "small-note" }, "Signal matrix unavailable."));
+    return;
+  }
+  const c = sig.counts || {};
+  if (panelEl) panelEl.dataset.alerts = String(c.alert || 0);
+  countsEl.replaceChildren(
+    h("span", { class: "sig-count-pill sig-alert" }, `${c.alert || 0} Alert`),
+    h("span", { class: "sig-count-pill sig-observation" }, `${c.observation || 0} Observation`),
+    h("span", { class: "sig-count-pill sig-pass" }, `${c.pass || 0} Pass`),
+    h("span", { class: "sig-count-pill sig-unavailable" }, `${c.unavailable || 0} Unavailable`),
+    h("span", { class: "sig-count-pill sig-not_applicable" }, `${c.notApplicable || 0} N/A`)
+  );
+
+  const stateOrder = { alert: 0, observation: 1, pass: 2, unavailable: 3, not_applicable: 4 };
+  const sorted = [...sig.items].sort((a, b) => (stateOrder[a.state] ?? 9) - (stateOrder[b.state] ?? 9));
+
+  gridEl.replaceChildren(
+    ...sorted.map((s) => {
+      const label = s.state === "not_applicable" ? "N/A" : s.state.toUpperCase();
+      const metaParts = [];
+      if (s.window) metaParts.push(`win=${s.window}`);
+      if (s.threshold) metaParts.push(`rule=${s.threshold}`);
+      if (s.source) metaParts.push(`src=${s.source}`);
+      return h(
+        "div",
+        { class: `signal-item state-${s.state}` },
+        h(
+          "div",
+          { class: "signal-head" },
+          h("span", { class: "signal-title" }, s.title),
+          h("span", { class: `signal-badge sig-${s.state}` }, label)
+        ),
+        h("div", { class: "signal-detail" }, s.detail),
+        metaParts.length > 0 ? h("div", { class: "signal-meta" }, metaParts.join(" · ")) : null
+      );
+    })
+  );
+}
+
+function renderTradersAndHistory(r) {
+  const tBody = $("topTradersBody");
+  const tBadge = $("topTradersBadge");
+  const tSub = $("topTradersSubtitle");
+  const hBody = $("historyTrendsBody");
+  const hBadge = $("historyWindowBadge");
+  if (!tBody || !hBody) return;
+
+  const t1h = r.solscan?.topTraders1h || null;
+  if (t1h && Array.isArray(t1h.traders) && t1h.traders.length > 0) {
+    tBadge.textContent = `${t1h.totalSwaps} swaps · ${t1h.uniqueTraders} wallets`;
+    tSub.textContent = `Window ~${t1h.coverageMinutes ?? "?"}m${t1h.truncatedAtLimit ? " (200-swap cap reached)" : ""} · trans_id deduplicated`;
+    tBody.replaceChildren(
+      ...t1h.traders.map((tr) =>
+        h(
+          "tr",
+          null,
+          h("td", { class: "mono" }, h("a", { class: "pool-link", href: `https://solscan.io/account/${encodeURIComponent(tr.address)}` }, shortAddr(tr.address))),
+          h("td", { class: "mono" }, String(tr.swaps)),
+          h("td", { class: "mono" }, `${fmtUsd(tr.buyUsd)} / ${fmtUsd(tr.sellUsd)}`),
+          h("td", { class: "mono" }, fmtUsd(tr.volumeUsd)),
+          h("td", { class: "mono" }, `${tr.sharePct.toFixed(1)}%`)
+        )
+      )
+    );
+  } else {
+    tBadge.textContent = "Unavailable";
+    tSub.textContent = "Set SOLSCAN_API_KEY in server env (or toggle Mock Mode) to inspect deduplicated 1h top traders";
+    tBody.replaceChildren(h("tr", null, h("td", { colSpan: 5, class: "muted" }, "Requires Solscan Pro API /token/defi/activities (never faked when unavailable)")));
+  }
+
+  const hist = r.solscan?.history || null;
+  if (hist) {
+    hBadge.textContent = `${hist.window} Window`;
+    const fmtPct = (v) => (typeof v === "number" ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : "N/A");
+    const volRatio = typeof hist.volumeRecentToEarlierRatio === "number" ? `${(hist.volumeRecentToEarlierRatio * 100).toFixed(0)}%` : "N/A";
+    hBody.replaceChildren(
+      h("div", { class: "trend-kpi" }, h("div", { class: "trend-label" }, "Holder Change"), h("div", { class: "trend-val" }, fmtPct(hist.holdersChangePct)), h("div", { class: "trend-sub" }, "Alert if < -10%")),
+      h("div", { class: "trend-kpi" }, h("div", { class: "trend-label" }, "Recent vs Earlier Vol"), h("div", { class: "trend-val" }, volRatio), h("div", { class: "trend-sub" }, "Alert if < 25%")),
+      h("div", { class: "trend-kpi" }, h("div", { class: "trend-label" }, "Supply Drift"), h("div", { class: "trend-val" }, fmtPct(hist.supplyChangePct)), h("div", { class: "trend-sub" }, "Alert if > 1%")),
+      h("div", { class: "trend-kpi" }, h("div", { class: "trend-label" }, "Drawdown from Peak"), h("div", { class: "trend-val" }, fmtPct(hist.priceDrawdownPct)), h("div", { class: "trend-sub" }, "Alert if < -70%"))
+    );
+  } else {
+    const ageH = r.signals?.ageHours;
+    hBadge.textContent = ageH != null && ageH < 24 ? "Too Young (<24h)" : "Unavailable";
+    const msg =
+      ageH != null && ageH < 24
+        ? `Listed ${ageH.toFixed(1)}h ago — 1D/7D/30D historical checks require at least 24h of market history.`
+        : "Set SOLSCAN_API_KEY (/token/historical-data + /token/price-ohlcv) or click Mode: Mock to inspect 1D/7D/30D trends.";
+    hBody.replaceChildren(h("div", { class: "small-note" }, msg));
+  }
+}
+
 function poolRow(pool, fallbackSymbol) {
   const feeText = pool.feeRateBps != null ? `${pool.feeRateBps} bps` : "—";
-  // DexScreener URLs are third-party data: only link when the scheme is http(s).
   const dexCell = safeHttpUrl(pool.url)
     ? h("a", { class: "pool-link", href: pool.url }, pool.dexId)
     : h("span", null, pool.dexId);
@@ -399,12 +618,46 @@ function poolRow(pool, fallbackSymbol) {
   );
 }
 
+function renderV05GuardPanel(report) {
+  const ins = report?.marketInsights;
+  const guard = report?.lazorkitGuard;
+  const verdictEl = $("v05VerdictLabel");
+  if (!verdictEl) return;
+
+  verdictEl.textContent = ins?.verdictLabel || "ANALYSIS READY";
+  $("v05PlainSummary").textContent = ins?.plainSummary || "";
+  const dec = guard?.decision || "UNKNOWN";
+  const badgeEl = $("v05DecisionBadge");
+  badgeEl.textContent = dec;
+  badgeEl.className = "v05-decision-badge " + (dec === "BLOCK" ? "decision-block" : dec === "LIMIT" ? "decision-limit" : "");
+  $("v05SafeCap").textContent = "Max Safe: $" + Number(guard?.maxSafeTradeUsd || 0).toLocaleString();
+  $("v05WashStatus").textContent = ins?.washVolume?.status || "UNKNOWN";
+  $("v05VolLiq").textContent = (ins?.washVolume?.volToLiqRatio ?? 0) + "x";
+  $("v05OrganicTvl").textContent = "$" + Number(ins?.washVolume?.organicLiquidityUsd || 0).toLocaleString();
+
+  const t5 = ins?.washVolume?.traderTop5VolumePct24h;
+  const t5El = $("v06Top5Traders");
+  if (t5El) t5El.textContent = typeof t5 === "number" ? `${t5.toFixed(1)}% of 24h vol` : "Unavailable (no key)";
+  const dmEl = $("v06DataMode");
+  if (dmEl) dmEl.textContent = report?.telemetry?.dataMode || "zero-key-live";
+
+  const evEl = $("v05EvidenceList");
+  if (evEl) {
+    evEl.replaceChildren(
+      ...(ins?.evidence || []).map((item) => h("li", null, `[${String(item.severity || "info").toUpperCase()}] ${item.text}`))
+    );
+  }
+}
+
 function renderReport(r) {
   currentReport = r;
   hasResult.single = true;
   $("exportJsonBtn").disabled = false;
   if (currentMode === "single") $("dashboard").classList.remove("hidden");
   renderPresets(r.mint.mint);
+
+  // Top Plain-English Verdict, Wash Volume & LazorKit Guardrail
+  renderV05GuardPanel(r);
 
   // Avatar & Identity
   const avatar = $("tokenAvatar");
@@ -480,7 +733,7 @@ function renderReport(r) {
 
   $("accountBytesVal").textContent = `${r.mint.accountBytes} bytes`;
 
-  // Token-2022 TLV Extensions (+ ScaledUiAmount details and TransferHook upgradeability badge)
+  // Token-2022 TLV Extensions
   const t22Sec = $("t22Section");
   const extensions = Array.isArray(r.mint.extensions) ? r.mint.extensions : [];
   if (r.mint.isToken2022 && extensions.length > 0) {
@@ -524,6 +777,9 @@ function renderReport(r) {
     })
   );
 
+  // v0.6.0 5-State Risk Signals Matrix
+  renderSignalsMatrix(r);
+
   // Slippage Table
   $("slippageSubtitle").textContent =
     `Top pool depth ${fmtUsd(r.slippage.topPoolLiquidityUsd)} · LP fee ${r.slippage.lpFeeBpsUsed} bps · Token-2022 transfer tax ${r.slippage.transferFeeBpsUsed} bps`;
@@ -557,12 +813,7 @@ function renderReport(r) {
             "li",
             { class: "readiness-item" },
             h("span", { class: `readiness-id readiness-sev-${item.severity || "info"}` }, item.patternId),
-            h(
-              "div",
-              null,
-              h("div", { class: "flag-title" }, item.requirement),
-              h("div", { class: "flag-detail" }, item.guidance)
-            )
+            h("div", null, h("div", { class: "flag-title" }, item.requirement), h("div", { class: "flag-detail" }, item.guidance))
           )
         )
       )
@@ -574,7 +825,7 @@ function renderReport(r) {
     );
   }
 
-  // Enable 1-Click Policy Gate once a report is loaded (and clear stale results)
+  // Enable 1-Click Policy Gate
   clearPolicyGateResult();
   $("policyGateBar")?.classList.remove("hidden");
   if (policyPresetsLoaded) {
@@ -582,57 +833,8 @@ function renderReport(r) {
     $("runPolicyGateBtn").disabled = false;
   }
 
-  // Holder Concentration
-  $("holderProvenance").textContent = r.holders.sourceLabel;
-  $("top10BigStat").textContent = typeof r.holders.top10Pct === "number" ? `${r.holders.top10Pct.toFixed(2)}%` : "N/A";
-  const effPill = $("effectiveTop10Pill");
-  if (typeof r.holders.effectiveTop10Pct === "number") {
-    const rawTxt = typeof r.holders.top10Pct === "number" ? `${r.holders.top10Pct.toFixed(2)}%` : "N/A";
-    const ownerTxt =
-      typeof r.holders.distinctOwnerCount === "number"
-        ? ` · ${r.holders.distinctOwnerCount} distinct owner${r.holders.distinctOwnerCount === 1 ? "" : "s"}`
-        : "";
-    effPill.textContent = `Raw Top-10: ${rawTxt} · Effective Non-Protocol Top-10: ${r.holders.effectiveTop10Pct.toFixed(2)}%${ownerTxt}`;
-  } else {
-    effPill.textContent = "Effective Top-10: N/A";
-  }
-
-  const noteEl = $("holderRpcNote");
-  if (r.holders.rpcNote) {
-    noteEl.textContent = r.holders.rpcNote;
-    noteEl.classList.remove("hidden");
-  } else {
-    noteEl.classList.add("hidden");
-  }
-
-  const barsEl = $("holderBars");
-  if (r.holders.topHolders && r.holders.topHolders.length > 0) {
-    barsEl.replaceChildren(...r.holders.topHolders.map(holderRow));
-  } else if (typeof r.holders.top10Pct === "number") {
-    const pct = Math.min(100, r.holders.top10Pct);
-    barsEl.replaceChildren(
-      h(
-        "div",
-        { class: "holder-row" },
-        h(
-          "div",
-          { class: "holder-meta" },
-          h("span", { class: "holder-addr" }, "Top-10 Aggregate Share (Jupiter Tokens v2 Audit)"),
-          h("span", { class: "holder-pct" }, `${pct.toFixed(2)}%`)
-        ),
-        h("div", { class: "bar-track" }, h("div", { class: "bar-fill", width: `${pct.toFixed(2)}%` }))
-      ),
-      h(
-        "div",
-        { class: "small-note" },
-        `Total indexed holders: ${r.holders.totalHolders ? Number(r.holders.totalHolders).toLocaleString() : "N/A"}. Set `,
-        h("code", { class: "mono" }, "SOLANA_RPC_URL"),
-        " to display per-account RPC balances for high-holder stablecoins."
-      )
-    );
-  } else {
-    barsEl.replaceChildren(h("div", { class: "small-note" }, "No per-holder distribution applicable for this mint."));
-  }
+  // Holders (with zero-request pool/CEX exclusion toggles)
+  renderHoldersPanel(r);
 
   // DEX Pools
   $("poolsCountBadge").textContent = `${r.pools.poolCount} pools`;
@@ -642,9 +844,14 @@ function renderReport(r) {
     $("poolsBody").replaceChildren(h("tr", null, h("td", { colSpan: 5, class: "muted" }, "No active Solana DEX pools found")));
   }
 
-  // Telemetry Footer
+  // v0.6.0 Top Traders & Historical Trends
+  renderTradersAndHistory(r);
+
+  // Telemetry Footer (with exact endpoints called!)
+  const eps = Array.isArray(r.telemetry?.endpointsCalled) ? r.telemetry.endpointsCalled : [];
   $("telemetryBar").replaceChildren(
     h("span", null, `RPC: ${r.telemetry.rpcEndpoint} (slot ${r.telemetry.rpcSlot ?? "?"}, ${r.telemetry.rpcMintLatencyMs}ms)`),
+    eps.length > 0 ? h("span", { class: "mono" }, `Endpoints (${eps.length}): ${eps.join(" · ")}`) : null,
     h("span", null, `Total latency: ${r.elapsedMs}ms ${r.fromCache ? "(cached)" : "(live)"} · Inspected ${r.inspectedAt}`)
   );
 }
@@ -669,16 +876,14 @@ function reportToMarkdown(r) {
     `| Mint authority | ${r.mint.mintAuthority ? `ACTIVE ${mdCode(r.mint.mintAuthority)}` : "Revoked"} |`,
     `| Freeze authority | ${r.mint.freezeAuthority ? `ACTIVE ${mdCode(r.mint.freezeAuthority)}` : "Revoked"} |`
   ];
+  const sc = r.signals?.counts;
+  if (sc) {
+    lines.push(`| 5-State Signals | ${sc.alert} alert, ${sc.observation} obs, ${sc.pass} pass, ${sc.unavailable} unavail, ${sc.notApplicable} n/a |`);
+  }
   const summary = r.mint.extensionSummary || {};
   if (r.mint.isToken2022 && Array.isArray(summary.names) && summary.names.length > 0) {
     lines.push(`| Token-2022 extensions | ${summary.names.map(mdEscape).join(", ")} |`);
     lines.push(`| Transfer fee | ${summary.transferFeeBps || 0} bps |`);
-  }
-  if (r.transferHookProgram) {
-    lines.push(`| Transfer hook | ${mdCode(r.transferHookProgram.programId)} — **${hookState(r.transferHookProgram).label}** |`);
-  }
-  if (summary.scaledUiAmount) {
-    lines.push(`| Scaled UI amount | multiplier ${mdEscape(summary.scaledUiAmount.multiplier)}×, authority ${summary.scaledUiAmount.authority ? mdCode(summary.scaledUiAmount.authority) : "none"} |`);
   }
   const rt1k = roundTripBps(r, 1000);
   const rt10k = roundTripBps(r, 10000);
@@ -757,9 +962,104 @@ async function runInspection(mint) {
   const clean = String(mint || "").trim();
   if (!clean) return;
   clearPolicyGateResult();
-  setLoading(true, `Inspecting ${clean} on Solana Mainnet...`);
+  setLoading(true, `Inspecting ${clean}${mockMode ? " (Mock Mode)" : " on Solana Mainnet"}...`);
   try {
-    renderReport(await apiGet(`/api/inspect?mint=${encodeURIComponent(clean)}`));
+    const q = `/api/inspect?mint=${encodeURIComponent(clean)}${mockMode ? "&mock=1" : ""}`;
+    renderReport(await apiGet(q));
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scan New Tokens (v0.6.0 Launchpad Radar)
+// ---------------------------------------------------------------------------------------------
+
+function renderScanResults(data) {
+  const rows = Array.isArray(data.results) ? data.results : [];
+  const tbodyRows = rows.length > 0
+    ? rows.map((row) => {
+        const inspectBtn = h("button", { type: "button", class: "btn-tiny" }, "Check ->");
+        inspectBtn.addEventListener("click", () => {
+          $("mintInput").value = row.mint;
+          setMode("single");
+          runInspection(row.mint);
+        });
+        const sigBadges = [
+          h("span", { class: `sig-count-pill ${row.counts.alert > 0 ? "sig-alert" : "sig-pass"}` }, `${row.counts.alert} alert`),
+          " ",
+          h("span", { class: "sig-count-pill sig-observation" }, `${row.counts.observation} obs`),
+          " ",
+          h("span", { class: "sig-count-pill sig-pass" }, `${row.counts.pass} pass`)
+        ];
+        return h(
+          "tr",
+          null,
+          h("td", null, h("strong", null, row.symbol), h("div", { class: "sub-line mono" }, `${row.name.slice(0, 24)} · ${shortAddr(row.mint)}`)),
+          h("td", null, h("span", { class: "badge" }, row.platformLabel)),
+          h("td", null, sigBadges),
+          h("td", { class: "mono" }, fmtUsd(row.liquidityUsd)),
+          h("td", { class: "mono" }, fmtUsd(row.volume24hUsd)),
+          h("td", { class: "mono" }, typeof row.traderTop5VolumePct24h === "number" ? `${row.traderTop5VolumePct24h.toFixed(1)}%` : "—"),
+          h("td", null, row.alerts.length > 0 ? h("span", { class: "neg" }, row.alerts.join(" · ")) : h("span", { class: "pos" }, "No alerts")),
+          h("td", null, inspectBtn)
+        );
+      })
+    : [h("tr", null, h("td", { colSpan: 8, class: "muted" }, data.error || "No tokens matched the selected filters. Try lowering Min Liquidity or switching to Mock Mode."))];
+
+  const card = h(
+    "section",
+    { class: "card" },
+    h(
+      "div",
+      { class: "card-head" },
+      h("div", null, h("h2", null, `Launchpad Radar (${data.totalMatched} matched)`), h("p", { class: "card-subtitle" }, data.source)),
+      h("span", { class: "badge" }, data.mode)
+    ),
+    h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "data-table compact" },
+        h(
+          "thead",
+          null,
+          h(
+            "tr",
+            null,
+            h("th", null, "Token"),
+            h("th", null, "Launchpad"),
+            h("th", null, "9-Rule Signals"),
+            h("th", null, "Liquidity"),
+            h("th", null, "24h Vol"),
+            h("th", null, "Top-5 Traders"),
+            h("th", null, "Active Alerts"),
+            h("th", null, "Action")
+          )
+        ),
+        h("tbody", null, tbodyRows)
+      )
+    ),
+    actionButtons(null, () => data, `solscope-scan-${Date.now()}.json`)
+  );
+
+  hasResult.scan = true;
+  $("scanResult").replaceChildren(card);
+  if (currentMode === "scan") $("scanResult").classList.remove("hidden");
+}
+
+async function runScan() {
+  const platform = $("scanPlatform")?.value || "all";
+  const minLiquidity = $("scanMinLiq")?.value || "5000";
+  const minVolume24h = $("scanMinVol")?.value || "10000";
+  const limit = $("scanLimit")?.value || "20";
+  setLoading(true, `Scanning newest Solana tokens (${platform})${mockMode ? " [Mock]" : ""}...`);
+  try {
+    const q = `/api/scan?platform=${encodeURIComponent(platform)}&minLiquidity=${encodeURIComponent(minLiquidity)}&minVolume24h=${encodeURIComponent(minVolume24h)}&limit=${encodeURIComponent(limit)}${mockMode ? "&mock=1" : ""}`;
+    renderScanResults(await apiGet(q));
   } catch (err) {
     showError(err.message);
   } finally {
@@ -900,6 +1200,9 @@ function downloadCurrentReport() {
 }
 
 async function init() {
+  updateMockToggleUi();
+  refreshNetworkPulse();
+
   try {
     const data = await apiGet("/api/presets");
     presetsList = Array.isArray(data.presets) ? data.presets : [];
@@ -926,14 +1229,40 @@ async function init() {
   }
 
   $("runPolicyGateBtn")?.addEventListener("click", () => runPolicyGate());
+  $("excludePoolsToggle")?.addEventListener("change", () => { if (currentReport) renderHoldersPanel(currentReport); });
+  $("excludeCexToggle")?.addEventListener("change", () => { if (currentReport) renderHoldersPanel(currentReport); });
+
+  $("mockModeToggle")?.addEventListener("click", () => {
+    mockMode = !mockMode;
+    updateMockToggleUi();
+    refreshNetworkPulse();
+    if (currentMode === "scan") runScan();
+    else if (currentMode === "single") runInspection($("mintInput").value || "BONK");
+  });
+
+  $("copyLazorKitBtn")?.addEventListener("click", async () => {
+    if (!currentReport) return;
+    flashButton($("copyLazorKitBtn"), await copyText(JSON.stringify(currentReport.lazorkitGuard || {}, null, 2)), "Copy LazorKit JSON");
+  });
+  $("copyMcpBtn")?.addEventListener("click", async () => {
+    const cfg = JSON.stringify({ mcpServers: { solscope: { command: "node", args: ["bin/solscope.js", "mcp"] } } }, null, 2);
+    flashButton($("copyMcpBtn"), await copyText(cfg), "Copy MCP Config");
+  });
 
   for (const [mode, view] of Object.entries(MODE_VIEWS)) {
-    $(view.tab).addEventListener("click", () => setMode(mode));
+    $(view.tab)?.addEventListener("click", () => {
+      setMode(mode);
+      if (mode === "scan" && !hasResult.scan) runScan();
+    });
   }
 
   $("inspectForm").addEventListener("submit", (e) => {
     e.preventDefault();
     runInspection($("mintInput").value);
+  });
+  $("scanForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    runScan();
   });
   $("compareForm").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -955,61 +1284,16 @@ async function init() {
   $("downloadJsonBtn").addEventListener("click", downloadCurrentReport);
   $("exportJsonBtn").addEventListener("click", downloadCurrentReport);
 
-  // Auto-load RAY on startup (or ?mint=... from URL query) so the dashboard pops immediately
-  const urlMint = new URLSearchParams(window.location.search).get("mint");
-  const initial = urlMint || "RAY";
-  $("mintInput").value = initial;
-  runInspection(initial);
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlMode = urlParams.get("mode");
+  if (urlMode === "scan") {
+    setMode("scan");
+    runScan();
+  } else {
+    const initial = urlParams.get("mint") || (mockMode ? "SOLC" : "RAY");
+    $("mintInput").value = initial;
+    runInspection(initial);
+  }
 }
 
 init();
-
-
-function renderV05GuardPanel(report) {
-  const ins = report?.marketInsights;
-  const guard = report?.lazorkitGuard;
-  const verdictEl = document.getElementById("v05VerdictLabel");
-  const summaryEl = document.getElementById("v05PlainSummary");
-  const badgeEl = document.getElementById("v05DecisionBadge");
-  const capEl = document.getElementById("v05SafeCap");
-  const washEl = document.getElementById("v05WashStatus");
-  const vlEl = document.getElementById("v05VolLiq");
-  const tvlEl = document.getElementById("v05OrganicTvl");
-  const evEl = document.getElementById("v05EvidenceList");
-  if (!verdictEl) return;
-
-  verdictEl.textContent = ins?.verdictLabel || "ANALYSIS READY";
-  summaryEl.textContent = ins?.plainSummary || "";
-  const dec = guard?.decision || "UNKNOWN";
-  badgeEl.textContent = dec;
-  badgeEl.className = "v05-decision-badge " + (dec === "BLOCK" ? "decision-block" : dec === "LIMIT" ? "decision-limit" : "");
-  capEl.textContent = "Max Safe: $" + Number(guard?.maxSafeTradeUsd || 0).toLocaleString();
-  washEl.textContent = ins?.washVolume?.status || "UNKNOWN";
-  vlEl.textContent = (ins?.washVolume?.volToLiqRatio ?? 0) + "x";
-  tvlEl.textContent = "$" + Number(ins?.washVolume?.organicLiquidityUsd || 0).toLocaleString();
-
-  if (evEl) {
-    evEl.replaceChildren();
-    for (const item of (ins?.evidence || [])) {
-      const li = document.createElement("li");
-      li.textContent = `[${String(item.severity || "info").toUpperCase()}] ${item.text}`;
-      evEl.appendChild(li);
-    }
-  }
-  const copyGuard = document.getElementById("copyLazorKitBtn");
-  if (copyGuard) {
-    copyGuard.onclick = () => {
-      navigator.clipboard?.writeText(JSON.stringify(guard || {}, null, 2));
-      copyGuard.textContent = "Copied!";
-      setTimeout(() => { copyGuard.textContent = "Copy LazorKit JSON"; }, 1400);
-    };
-  }
-  const copyMcp = document.getElementById("copyMcpBtn");
-  if (copyMcp) {
-    copyMcp.onclick = () => {
-      navigator.clipboard?.writeText(JSON.stringify({ mcpServers: { solscope: { command: "node", args: ["bin/solscope.js", "mcp"] } } }, null, 2));
-      copyMcp.textContent = "Copied!";
-      setTimeout(() => { copyMcp.textContent = "Copy MCP Config"; }, 1400);
-    };
-  }
-}

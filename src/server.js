@@ -1,8 +1,9 @@
-// Zero-dependency local HTTP server for SolScope Dashboard + JSON API.
+// Zero-dependency local HTTP server for SolScope Dashboard + JSON API (v0.6.0).
 // Default: http://127.0.0.1:8797
 //
-// Hardening (v0.2.0):
+// Hardening:
 //  - clients can never choose the RPC URL (SSRF) — only the SOLANA_RPC_URL server env can
+//  - SOLSCAN_API_KEY lives strictly in server-side env, never exposed to browsers
 //  - request bodies are capped while streaming (413) and must be application/json
 //  - every mint / program parameter is Base58-validated before any outbound request
 //  - static files are confined to PUBLIC_DIR and served with a strict Content-Security-Policy
@@ -15,6 +16,7 @@ import { isValidSolanaAddress } from "./base58.js";
 import { BatchInputError, compareReports, isValidMintInput, MAX_BATCH_MINTS, runBatch } from "./compare-engine.js";
 import { inspectToken } from "./inspector.js";
 import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
+import { renderRiskBadgeSvg } from "./lp-verifier.js";
 import { compactReportForMcp } from "./mcp-server.js";
 import { buildMicroscopeAlert } from "./microscope-adapter.js";
 import {
@@ -32,18 +34,19 @@ import {
 import { PRESETS } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
 import { getMintAddress } from "./report-utils.js";
-import { renderRiskBadgeSvg } from "./lp-verifier.js";
+import { fetchNetworkPulse, scanTokens } from "./solscan-client.js";
 import { VERSION } from "./version.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = resolve(__dirname, "..", "public");
 
 export const BODY_LIMITS = Object.freeze({ batch: 16 * 1024, policy: 256 * 1024 });
-// After rejecting an oversized upload we discard (never buffer) up to this many further bytes so the
-// client can still read the 413, then the socket is cut.
 const MAX_DISCARD_BYTES = 1024 * 1024;
 
 const RPC_DISABLED_MESSAGE = "Custom RPC URL is disabled on HTTP routes; set SOLANA_RPC_URL server env instead";
+
+const VALID_SCAN_PLATFORMS = new Set(["all", "pumpfun", "raydium_launchlab", "meteora", "moonshot", "letsbonk"]);
+const VALID_HISTORY_WINDOWS = new Set(["1D", "7D", "30D"]);
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -115,11 +118,6 @@ function discardRemainingBody(req) {
   req.resume();
 }
 
-/**
- * Read and parse a JSON request body with a hard byte cap enforced while streaming.
- * Rejects with HttpError 413 as soon as the declared or received size exceeds `limitBytes`
- * (buffering stops immediately), 415 for a non-JSON content type, and 400 for malformed JSON.
- */
 export function readJsonBody(req, limitBytes) {
   return new Promise((resolveBody, reject) => {
     const tooLarge = () => new HttpError(413, `Payload Too Large: request body exceeds ${limitBytes} bytes`);
@@ -198,12 +196,14 @@ function requireMethod(req, allowed) {
 }
 
 /**
- * Create the SolScope HTTP server. `overrides` lets tests inject offline `inspectToken` / `inspectProgram` stubs.
- * @param {{ inspectToken?: Function, inspectProgram?: Function }} [overrides]
+ * Create the SolScope HTTP server. `overrides` lets tests inject offline stubs.
+ * @param {{ inspectToken?: Function, inspectProgram?: Function, scanTokens?: Function, fetchNetworkPulse?: Function }} [overrides]
  */
 export function createSolScopeServer(overrides = {}) {
   const inspect = overrides.inspectToken || inspectToken;
   const inspectProg = overrides.inspectProgram || inspectProgram;
+  const scan = overrides.scanTokens || scanTokens;
+  const getPulse = overrides.fetchNetworkPulse || fetchNetworkPulse;
 
   const routes = {
     "/api/health": async (req, res) =>
@@ -216,6 +216,52 @@ export function createSolScopeServer(overrides = {}) {
         timestamp: new Date().toISOString()
       }),
 
+    "/api/network-pulse": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      assertNoClientRpc(url.searchParams);
+      const mock = url.searchParams.get("mock") === "1";
+      try {
+        return sendJson(res, 200, await getPulse({ mock }));
+      } catch (err) {
+        throw new HttpError(502, err.message);
+      }
+    },
+
+    "/api/scan": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      assertNoClientRpc(url.searchParams);
+      const platform = (url.searchParams.get("platform") || "all").toLowerCase().trim();
+      if (!VALID_SCAN_PLATFORMS.has(platform)) {
+        throw new HttpError(400, `Invalid platform "${platform.slice(0, 32)}". Use: ${[...VALID_SCAN_PLATFORMS].join(", ")}`);
+      }
+      const minLiquidity = Number(url.searchParams.get("minLiquidity") ?? 5000);
+      const maxLiquidityRaw = url.searchParams.get("maxLiquidity");
+      const minVolume24h = Number(url.searchParams.get("minVolume24h") ?? 10000);
+      const maxVolume24hRaw = url.searchParams.get("maxVolume24h");
+      const limit = Number(url.searchParams.get("limit") ?? 20);
+      const mock = url.searchParams.get("mock") === "1";
+      if (!Number.isFinite(minLiquidity) || minLiquidity < 0) throw new HttpError(400, "minLiquidity must be >= 0");
+      if (!Number.isFinite(minVolume24h) || minVolume24h < 0) throw new HttpError(400, "minVolume24h must be >= 0");
+      if (!Number.isFinite(limit) || limit < 1 || limit > 30) throw new HttpError(400, "limit must be between 1 and 30");
+      try {
+        return sendJson(
+          res,
+          200,
+          await scan({
+            platform,
+            minLiquidity,
+            maxLiquidity: maxLiquidityRaw !== null && maxLiquidityRaw !== "" ? Number(maxLiquidityRaw) : null,
+            minVolume24h,
+            maxVolume24h: maxVolume24hRaw !== null && maxVolume24hRaw !== "" ? Number(maxVolume24hRaw) : null,
+            limit,
+            mock
+          })
+        );
+      } catch (err) {
+        throw new HttpError(502, err.message);
+      }
+    },
+
     "/api/brief": async (req, res, url) => {
       requireMethod(req, ["GET", "HEAD"]);
       assertNoClientRpc(url.searchParams);
@@ -224,7 +270,7 @@ export function createSolScopeServer(overrides = {}) {
       if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
       const tradeUsd = Number(url.searchParams.get("amountUsd") || 1000);
       try {
-        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0" });
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
         return sendJson(res, 200, compactReportForMcp(report, tradeUsd));
       } catch (err) {
         throw new HttpError(upstreamStatus(err), err.message);
@@ -241,7 +287,7 @@ export function createSolScopeServer(overrides = {}) {
       const action = url.searchParams.get("action") || "swap";
       const preset = url.searchParams.get("preset") || "agent-wallet";
       try {
-        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0" });
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
         return sendJson(res, 200, evaluateLazorKitGuard(report, { amountUsd, action, preset }));
       } catch (err) {
         throw new HttpError(upstreamStatus(err), err.message);
@@ -255,7 +301,7 @@ export function createSolScopeServer(overrides = {}) {
       if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
       if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
       try {
-        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0" });
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
         return sendJson(res, 200, buildMicroscopeAlert(report));
       } catch (err) {
         throw new HttpError(upstreamStatus(err), err.message);
@@ -275,11 +321,17 @@ export function createSolScopeServer(overrides = {}) {
         throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
       }
       assertNoClientRpc(url.searchParams);
-      if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      const mock = url.searchParams.get("mock") === "1";
+      if (!mock && !isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
       const fresh = url.searchParams.get("fresh") === "1";
       const enableLiveQuotes = url.searchParams.get("quotes") !== "0";
+      const hwRaw = url.searchParams.get("historyWindow");
+      const historyWindow = hwRaw && VALID_HISTORY_WINDOWS.has(hwRaw.toUpperCase()) ? hwRaw.toUpperCase() : undefined;
       try {
-        return sendJson(res, 200, await inspect(mint, { fresh, enableLiveQuotes }));
+        const inspectOpts = { fresh, enableLiveQuotes };
+        if (mock) inspectOpts.mock = true;
+        if (historyWindow) inspectOpts.historyWindow = historyWindow;
+        return sendJson(res, 200, await inspect(mint, inspectOpts));
       } catch (err) {
         throw new HttpError(upstreamStatus(err), err.message);
       }
@@ -380,7 +432,6 @@ export function createSolScopeServer(overrides = {}) {
 
       let report;
       if (hasReport) {
-        // Offline evaluation: zero outbound requests.
         const r = body.report;
         const validShape =
           typeof r === "object" && !Array.isArray(r) && r.mint && typeof r.mint === "object" && r.risk && typeof r.risk === "object";
@@ -409,10 +460,8 @@ export function createSolScopeServer(overrides = {}) {
 
   const server = createServer(async (req, res) => {
     try {
-      // Fixed base: the Host header is attacker-controlled and must never influence URL parsing.
       const url = new URL(req.url || "/", "http://localhost");
       const pathname = url.pathname;
-
 
       if (pathname.startsWith("/api/badge/") && pathname.endsWith(".svg")) {
         if (req.method !== "GET" && req.method !== "HEAD") {
@@ -425,14 +474,14 @@ export function createSolScopeServer(overrides = {}) {
           return res.end(req.method === "HEAD" ? "" : errSvg);
         }
         try {
-          const report = await inspectToken(rawMint, { rpcUrl: defaultRpcUrl });
-          const symbol = report.mint?.symbol || report.mint?.name || rawMint.slice(0, 6);
+          const report = await inspect(rawMint, { enableLiveQuotes: false });
+          const symbol = report.identity?.symbol || report.mint?.symbol || rawMint.slice(0, 6);
           const score = report.risk?.score ?? 0;
-          const band = report.risk?.band || "UNKNOWN";
+          const band = report.risk?.tier || report.risk?.band || "UNKNOWN";
           const svg = renderRiskBadgeSvg({ symbol, score, band, version: VERSION });
           res.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=120", "X-Content-Type-Options": "nosniff" });
           return res.end(req.method === "HEAD" ? "" : svg);
-        } catch (err) {
+        } catch {
           const errSvg = renderRiskBadgeSvg({ symbol: rawMint.slice(0, 8), score: 0, band: "UNAVAILABLE", version: VERSION });
           res.writeHead(502, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
           return res.end(req.method === "HEAD" ? "" : errSvg);
@@ -462,13 +511,11 @@ export function createSolScopeServer(overrides = {}) {
     }
   });
 
-  // Bound how long a client may take to deliver headers / a full request (slowloris protection).
   server.headersTimeout = 10_000;
   server.requestTimeout = 30_000;
   return server;
 }
 
-// Start directly when executed as main module
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isMain) {
   const host = process.env.HOST || "127.0.0.1";
@@ -485,9 +532,9 @@ if (isMain) {
       }
     });
     server.listen(port, host, () => {
-      console.log(`SolScope Dashboard running at http://${host}:${port}`);
-      console.log(`API: http://${host}:${port}/api/inspect?mint=RAY`);
-      console.log("Zero API keys required. Press Ctrl+C to stop.");
+      console.log(`SolScope v${VERSION} Dashboard running at http://${host}:${port}`);
+      console.log(`API: http://${host}:${port}/api/inspect?mint=RAY  |  Scanner: /api/scan`);
+      console.log("Zero API keys required (optional SOLSCAN_API_KEY enables Pro API v2 hybrid enrichment).");
     });
   };
 

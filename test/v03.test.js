@@ -213,7 +213,7 @@ function makeStubReport({
 } = {}) {
   const report = {
     schemaVersion: "1.0.0",
-    toolVersion: "0.5.0",
+    toolVersion: "0.6.0",
     identity: { mint, symbol, name: `${symbol} Token` },
     mint: {
       mint,
@@ -956,7 +956,7 @@ test("github-action: runGithubAction offline tests (single mint, SARIF, batch, p
     assert.equal(logs[0], "::add-mask::https://rpc.example.com/?api-key=secret123");
     const sarif = JSON.parse(await readFile(sarifFile, "utf8"));
     assert.equal(sarif.version, "2.1.0");
-    assert.equal(sarif.runs[0].tool.driver.version, "0.5.0");
+    assert.equal(sarif.runs[0].tool.driver.version, "0.6.0");
     assert.match(await readFile(outFile, "utf8"), /exit-code=0\npassed=true\nviolation-count=0/);
     assert.match(await readFile(sumFile, "utf8"), /## SolScope — PYUSD/);
 
@@ -990,7 +990,7 @@ test("ui-contract: static check of pinned v0.3 DOM IDs and zero unsafe HTML sink
   const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
   const js = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
 
-  assert.match(html, /v0\.5 · AI Agent Firewall/);
+  assert.match(html, /v0\.6 · Solscan Hybrid Signals/);
   for (const id of [
     "effectiveTop10Pill",
     "readinessCard",

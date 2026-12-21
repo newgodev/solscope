@@ -35,6 +35,7 @@ import { PRESETS } from "../src/presets.js";
 import { inspectProgram } from "../src/program-inspector.js";
 import { getMintAddress } from "../src/report-utils.js";
 import { RISK_FACTOR_IDS } from "../src/risk-engine.js";
+import { scanTokens } from "../src/solscan-client.js";
 import { VERSION } from "../src/version.js";
 
 const C = {
@@ -70,6 +71,7 @@ ${C.bold}Usage:${C.reset}
   solscope program <PROGRAM_ID> [options]                 Loader + upgrade authority of any program
   solscope diff <before.json> <after.json | --live>       Regression diff of two JSON snapshots
   solscope guard <mint> [--amount 1000] [--action swap] [--json]  LazorKit AI-Agent Guardrail
+  solscope scan [--platform pumpfun|meteora|all] [--min-liq 5000] [--mock]  Launchpad new-token radar
   solscope mcp                                                    Token-frugal MCP stdio server
   solscope <mint> --brief | --microscope                          Compact LLM JSON / Microscope alert
   solscope init-policy [preset] [--json]                  Print a starter policy preset (${POLICY_PRESET_NAMES.join(" | ")})
@@ -95,6 +97,7 @@ ${C.bold}Diff:${C.reset}
 ${C.bold}General:${C.reset}
   --rpc <url>         Use custom Solana RPC URL (enables direct getTokenLargestAccounts)
   --no-quotes         Skip live Jupiter round-trip quotes (faster, analytical model only)
+  --mock              Run deterministic offline fixtures through the same rules (no network/key)
   --presets           List built-in verified Solana mainnet presets
   -h, --help          Show this help message
 
@@ -212,6 +215,19 @@ function renderPretty(r) {
       console.log(
         `  Integration Readiness: ${C.cyan}${r.integrationReadiness.status}${C.reset} (${r.integrationReadiness.itemCount} checklist item${r.integrationReadiness.itemCount === 1 ? "" : "s"})`
       );
+    }
+  }
+
+  if (r.signals && Array.isArray(r.signals.items)) {
+    const sc = r.signals.counts || {};
+    console.log(
+      `\n${C.bold}  5-State Risk Signals${C.reset}  ${C.red}${sc.alert || 0} alert${C.reset} · ${C.yellow}${sc.observation || 0} obs${C.reset} · ${C.green}${sc.pass || 0} pass${C.reset} · ${C.dim}${sc.unavailable || 0} unavail · ${sc.notApplicable || 0} n/a${C.reset}`
+    );
+    for (const s of r.signals.items) {
+      if (s.state === "alert" || s.state === "observation") {
+        const col = s.state === "alert" ? C.red : C.yellow;
+        console.log(`  [${col}${s.state.toUpperCase().padEnd(11)}${C.reset}] ${C.bold}${s.title}${C.reset} — ${C.dim}${s.detail}${C.reset}`);
+      }
     }
   }
 
@@ -360,7 +376,8 @@ async function runInspect(opts) {
   const report = await inspectToken(opts.targets[0], {
     rpcUrl: opts.rpcUrl,
     enableLiveQuotes: opts.enableLiveQuotes,
-    fresh: true
+    fresh: true,
+    mock: opts.mock
   });
   const result = policy ? evaluatePolicy(report, policy) : null;
 
@@ -466,6 +483,36 @@ async function runGuard(opts) {
   return guard.allow ? 0 : 2;
 }
 
+async function runScan(opts) {
+  const res = await scanTokens({
+    platform: opts.platform,
+    minLiquidity: opts.minLiquidity,
+    minVolume24h: opts.minVolume24h,
+    limit: opts.limit,
+    mock: opts.mock
+  });
+  if (opts.format === "json") {
+    console.log(JSON.stringify(res, null, 2));
+    return res.ok ? 0 : 1;
+  }
+  console.log(`\n${C.bold}${C.cyan}SolScope Launchpad Radar${C.reset}  ${C.dim}(${res.source})${C.reset}`);
+  console.log(`  Matched: ${res.totalMatched} token(s) | platform=${res.filters.platform} minLiq=${res.filters.minLiquidity} minVol24h=${res.filters.minVolume24h}\n`);
+  if (!res.results || res.results.length === 0) {
+    console.log(`  ${C.dim}No tokens matched the current scan filters.${C.reset}\n`);
+    return res.ok ? 0 : 1;
+  }
+  console.log(`  ${"Symbol".padEnd(10)} ${"Platform".padEnd(17)} ${"Liquidity".padEnd(11)} ${"24h Vol".padEnd(11)} ${"Signals".padEnd(16)} Alerts`);
+  for (const r of res.results) {
+    const sig = `${r.counts.alert}A / ${r.counts.observation}O / ${r.counts.pass}P`;
+    const alertTxt = r.alerts.length > 0 ? `${C.red}${r.alerts.join("; ")}${C.reset}` : `${C.green}None${C.reset}`;
+    console.log(
+      `  ${String(r.symbol).slice(0, 9).padEnd(10)} ${String(r.platformLabel).slice(0, 16).padEnd(17)} ${formatUsd(r.liquidityUsd).padEnd(11)} ${formatUsd(r.volume24hUsd).padEnd(11)} ${sig.padEnd(16)} ${alertTxt}`
+    );
+  }
+  console.log("");
+  return res.ok ? 0 : 1;
+}
+
 async function runMcp() {
   startMcpStdioServer();
   // Keep stdin open until EOF
@@ -515,6 +562,7 @@ async function main() {
     diff: runDiff,
     "init-policy": runInitPolicy,
     guard: runGuard,
+    scan: runScan,
     mcp: runMcp
   };
   try {

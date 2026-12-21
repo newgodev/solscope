@@ -1,5 +1,6 @@
 // Zero-API-key public Solana market & indexed holder clients:
-// - DexScreener public Solana DEX pairs API
+// - DexScreener public Solana DEX pairs API (incl. 5m/1h/24h txns & price deltas)
+// - DexScreener public Solana boosted/latest token discovery + 30-mint batch endpoint
 // - Raydium v3 public pools API (CLMM/CPMM/Standard pool types + exact LP fee rates)
 // - Jupiter Lite Tokens v2 public API (verification, organic score, holder count, audit %)
 // - RugCheck public API (indexed top-20 holders fallback when public RPC blocks getTokenLargestAccounts)
@@ -7,7 +8,7 @@
 
 const DEFAULT_HEADERS = {
   Accept: "application/json",
-  "User-Agent": "SolScope/0.1.0 (Solana Build Station Inspector)"
+  "User-Agent": "SolScope/0.6.0 (Solana Build Station Inspector)"
 };
 
 async function fetchJsonSafe(url, timeoutMs = 8000, maxRetries = 1) {
@@ -47,6 +48,49 @@ async function fetchJsonSafe(url, timeoutMs = 8000, maxRetries = 1) {
   return lastErr;
 }
 
+function mapDexPair(p, mint) {
+  const isBase = p.baseToken?.address === mint;
+  const counter = isBase ? p.quoteToken : p.baseToken;
+  const target = isBase ? p.baseToken : p.quoteToken;
+  const liqUsd = Number(p.liquidity?.usd || 0);
+  const vol24hUsd = Number(p.volume?.h24 || 0);
+  const vol5mUsd = Number(p.volume?.m5);
+  const priceUsd = isBase ? Number(p.priceUsd || 0) : null;
+  const buys24h = Number(p.txns?.h24?.buys || 0);
+  const sells24h = Number(p.txns?.h24?.sells || 0);
+  const buys5m = p.txns?.m5?.buys !== undefined ? Number(p.txns.m5.buys) : null;
+  const sells5m = p.txns?.m5?.sells !== undefined ? Number(p.txns.m5.sells) : null;
+  const priceChange5m = p.priceChange?.m5 !== undefined ? Number(p.priceChange.m5) : null;
+  const priceChange1h = p.priceChange?.h1 !== undefined ? Number(p.priceChange.h1) : null;
+  return {
+    source: "dexscreener",
+    dexId: p.dexId || "unknown",
+    labels: Array.isArray(p.labels) ? p.labels : [],
+    pairAddress: p.pairAddress,
+    url: p.url || `https://dexscreener.com/solana/${p.pairAddress}`,
+    baseSymbol: target?.symbol || "",
+    baseName: target?.name || "",
+    quoteSymbol: counter?.symbol || "",
+    quoteAddress: counter?.address || "",
+    priceUsd: Number.isFinite(priceUsd) && priceUsd > 0 ? priceUsd : null,
+    liquidityUsd: Number.isFinite(liqUsd) ? liqUsd : 0,
+    volume24hUsd: Number.isFinite(vol24hUsd) ? vol24hUsd : 0,
+    volume5mUsd: Number.isFinite(vol5mUsd) ? vol5mUsd : null,
+    fdvUsd: Number.isFinite(Number(p.fdv)) ? Number(p.fdv) : null,
+    marketCapUsd: Number.isFinite(Number(p.marketCap)) ? Number(p.marketCap) : null,
+    priceChange24h: Number.isFinite(Number(p.priceChange?.h24)) ? Number(p.priceChange.h24) : null,
+    priceChange1h: Number.isFinite(priceChange1h) ? priceChange1h : null,
+    priceChange5m: Number.isFinite(priceChange5m) ? priceChange5m : null,
+    buys24h,
+    sells24h,
+    buys5m: Number.isFinite(buys5m) ? buys5m : null,
+    sells5m: Number.isFinite(sells5m) ? sells5m : null,
+    pairCreatedAt: p.pairCreatedAt || null,
+    poolType: Array.isArray(p.labels) && p.labels.length > 0 ? p.labels.join("/") : "AMM",
+    feeRateBps: null
+  };
+}
+
 /**
  * Fetch Solana DEX pairs from DexScreener public API.
  */
@@ -61,41 +105,115 @@ export async function fetchDexScreenerPools(mint) {
 
   const solanaPairs = res.data.pairs
     .filter((p) => p.chainId === "solana")
-    .map((p) => {
-      const isBase = p.baseToken?.address === mint;
-      const counter = isBase ? p.quoteToken : p.baseToken;
-      const target = isBase ? p.baseToken : p.quoteToken;
-      const liqUsd = Number(p.liquidity?.usd || 0);
-      const vol24hUsd = Number(p.volume?.h24 || 0);
-      const priceUsd = isBase ? Number(p.priceUsd || 0) : null;
-      const buys24h = Number(p.txns?.h24?.buys || 0);
-      const sells24h = Number(p.txns?.h24?.sells || 0);
-      return {
-        source: "dexscreener",
-        dexId: p.dexId || "unknown",
-        labels: Array.isArray(p.labels) ? p.labels : [],
-        pairAddress: p.pairAddress,
-        url: p.url || `https://dexscreener.com/solana/${p.pairAddress}`,
-        baseSymbol: target?.symbol || "",
-        baseName: target?.name || "",
-        quoteSymbol: counter?.symbol || "",
-        quoteAddress: counter?.address || "",
-        priceUsd: Number.isFinite(priceUsd) && priceUsd > 0 ? priceUsd : null,
-        liquidityUsd: Number.isFinite(liqUsd) ? liqUsd : 0,
-        volume24hUsd: Number.isFinite(vol24hUsd) ? vol24hUsd : 0,
-        fdvUsd: Number.isFinite(Number(p.fdv)) ? Number(p.fdv) : null,
-        marketCapUsd: Number.isFinite(Number(p.marketCap)) ? Number(p.marketCap) : null,
-        priceChange24h: Number.isFinite(Number(p.priceChange?.h24)) ? Number(p.priceChange.h24) : null,
-        buys24h,
-        sells24h,
-        pairCreatedAt: p.pairCreatedAt || null,
-        poolType: Array.isArray(p.labels) && p.labels.length > 0 ? p.labels.join("/") : "AMM",
-        feeRateBps: null
-      };
-    })
+    .map((p) => mapDexPair(p, mint))
     .sort((a, b) => b.liquidityUsd - a.liquidityUsd);
 
   return { ok: true, pools: solanaPairs, latencyMs: res.latencyMs };
+}
+
+/**
+ * Discover active/newly-profiled Solana tokens via DexScreener zero-key public feeds,
+ * then batch-enrich up to 30 mints in a single /tokens/v1/solana/ call.
+ */
+export async function fetchDexScreenerRecentSolanaTokens(limit = 25) {
+  const [boostsRes, profilesRes] = await Promise.all([
+    fetchJsonSafe("https://api.dexscreener.com/token-boosts/latest/v1", 8000, 0),
+    fetchJsonSafe("https://api.dexscreener.com/token-profiles/latest/v1", 8000, 0)
+  ]);
+
+  const seen = new Set();
+  const candidates = [];
+  const collect = (arr) => {
+    if (!Array.isArray(arr)) return;
+    for (const item of arr) {
+      if (item?.chainId !== "solana" || !item?.tokenAddress) continue;
+      const addr = String(item.tokenAddress).trim();
+      if (!addr || seen.has(addr)) continue;
+      seen.add(addr);
+      candidates.push({ mint: addr, icon: item.icon || null });
+      if (candidates.length >= Math.min(30, Math.max(10, limit + 10))) break;
+    }
+  };
+  collect(boostsRes.data);
+  collect(profilesRes.data);
+
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      tokens: [],
+      endpoints: ["/token-boosts/latest/v1", "/token-profiles/latest/v1"],
+      error: boostsRes.error || profilesRes.error || "No Solana tokens returned"
+    };
+  }
+
+  const iconByMint = new Map(candidates.map((c) => [c.mint, c.icon]));
+  const batchMints = candidates.slice(0, 30).map((c) => c.mint).join(",");
+  const pairsRes = await fetchJsonSafe(
+    `https://api.dexscreener.com/tokens/v1/solana/${encodeURIComponent(batchMints)}`,
+    9000,
+    1
+  );
+  if (!pairsRes.ok || !Array.isArray(pairsRes.data)) {
+    return {
+      ok: false,
+      tokens: [],
+      endpoints: ["/token-boosts/latest/v1", "/token-profiles/latest/v1", "/tokens/v1/solana/:mints"],
+      error: pairsRes.error || "Batch pair lookup failed"
+    };
+  }
+
+  // Group pairs by base token address
+  const grouped = new Map();
+  for (const p of pairsRes.data) {
+    if (p?.chainId !== "solana" || !p?.baseToken?.address) continue;
+    const mint = p.baseToken.address;
+    const mapped = mapDexPair(p, mint);
+    const list = grouped.get(mint) || [];
+    list.push(mapped);
+    grouped.set(mint, list);
+  }
+
+  const tokens = [];
+  for (const [mint, list] of grouped.entries()) {
+    list.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+    const top = list[0];
+    const totalLiq = list.reduce((s, x) => s + x.liquidityUsd, 0);
+    const totalVol = list.reduce((s, x) => s + x.volume24hUsd, 0);
+    let earliestMs = Infinity;
+    for (const x of list) {
+      if (typeof x.pairCreatedAt === "number" && x.pairCreatedAt > 1_500_000_000) {
+        const ms = x.pairCreatedAt > 1e12 ? x.pairCreatedAt : x.pairCreatedAt * 1000;
+        if (ms < earliestMs) earliestMs = ms;
+      }
+    }
+    tokens.push({
+      mint,
+      symbol: top.baseSymbol || mint.slice(0, 6),
+      name: top.baseName || top.baseSymbol || "Unknown Token",
+      icon: iconByMint.get(mint) || null,
+      platform: top.dexId,
+      priceUsd: top.priceUsd,
+      liquidityUsd: totalLiq,
+      volume24hUsd: totalVol,
+      marketCapUsd: top.marketCapUsd ?? top.fdvUsd ?? null,
+      priceChange24h: top.priceChange24h,
+      priceChange5m: top.priceChange5m,
+      buys5m: top.buys5m,
+      sells5m: top.sells5m,
+      firstListingMs: Number.isFinite(earliestMs) ? earliestMs : null,
+      poolCount: list.length
+    });
+  }
+
+  return {
+    ok: true,
+    tokens,
+    endpoints: [
+      "dexscreener:/token-boosts/latest/v1",
+      "dexscreener:/token-profiles/latest/v1",
+      "dexscreener:/tokens/v1/solana/:batch"
+    ]
+  };
 }
 
 /**
@@ -190,7 +308,6 @@ export async function fetchRugCheckHolders(mint) {
   const holders = rawHolders.slice(0, 20).map((h) => ({
     address: h.address,
     owner: h.owner || null,
-    // Ensure safe integer string for BigInt math (RugCheck returns integer numbers; Math.trunc guards floats)
     amountRaw:
       typeof h.amount === "string"
         ? h.amount
@@ -215,10 +332,6 @@ export async function fetchRugCheckHolders(mint) {
 
 /**
  * Fetch a live executable swap quote from Jupiter Lite v1 (zero API key!).
- * @param {string} inputMint
- * @param {string} outputMint
- * @param {string | bigint} amountRaw
- * @param {number} [slippageBps=100]
  */
 export async function fetchJupiterQuote(inputMint, outputMint, amountRaw, slippageBps = 100) {
   const url =

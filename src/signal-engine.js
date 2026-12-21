@@ -1,0 +1,937 @@
+// SolScope v0.6.0 — 5-State Transparent Signal Engine ("Signals, not just a score")
+// Inspired by Superteam Vietnam x Solscan Build Station architecture:
+//   - Every rule returns one of 5 explicit states:
+//       "alert" | "observation" | "pass" | "unavailable" | "not_applicable"
+//   - Missing or failed upstream data is NEVER treated as 0 or safe.
+//   - Pure, zero-dependency, deterministic functions shared across CLI, API, MCP, and Web UI.
+
+export const SIGNAL_STATES = Object.freeze([
+  "alert",
+  "observation",
+  "pass",
+  "unavailable",
+  "not_applicable"
+]);
+
+export const SIGNAL_THRESHOLDS = Object.freeze({
+  maxSingleHolderPct: 20,
+  minLiquidityUsd: 10_000,
+  minLiqToMcapRatio: 0.1,
+  liqToMcapSmallCapCeilingUsd: 1_000_000,
+  maxTop5TradersVolumePct24h: 50,
+  dump5mSellToBuyRatio: 2.5,
+  dump5mPriceDropPct: -50,
+  newTokenObservationHours: 24,
+  holdersDropAlertPct: -10,
+  volumeCollapseRatio: 0.25,
+  supplyMoveAlertPct: 1,
+  priceDrawdownAlertPct: -70,
+  minClusterFunders: 2
+});
+
+const REGULATED_STABLES = new Set([
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"  // USDG
+]);
+
+// Invisible / zero-width / bidi RTL override / C0-C1 control characters & deceptive verification badges
+const INVISIBLE_OR_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0]/g;
+const FAKE_BADGE_RE = /[\u2713\u2714\u2705\u2611]/g;
+
+const POOL_DEX_LABEL_RE = /\b(pool|amm|clmm|cpmm|dlmm|vault|liquidity|lp|raydium|orca|whirlpool|meteora|fluxbeam|pump\.?fun|pumpfun|lifinity|phoenix|openbook|serum|dex|market|bonding)\b/i;
+const CEX_LABEL_RE = /\b(binance|coinbase|kraken|okx|bybit|kucoin|gate\.?io|huobi|htx|bitget|mexc|crypto\.com|upbit|bithumb|bitfinex|robinhood|cex|exchange|hot wallet|cold wallet)\b/i;
+const TEAM_BLOCK_RE = /\b(team|founder|dev|creator|insider|marketing)\b/i;
+
+function round2(n) {
+  return typeof n === "number" && Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+
+function fmtUsdShort(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "N/A";
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}K`;
+  return `$${Math.round(n)}`;
+}
+
+/**
+ * Inspect token name & symbol for hidden Unicode, zero-width spaces, RTL overrides, or fake checkmarks.
+ */
+export function detectSuspiciousNameChars(name, symbol) {
+  const findings = [];
+  const check = (field, raw) => {
+    if (typeof raw !== "string" || raw.length === 0) return;
+    const invisMatches = raw.match(INVISIBLE_OR_BIDI_RE) || [];
+    if (invisMatches.length > 0) {
+      const codes = [...new Set(invisMatches.map((ch) => `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`))];
+      findings.push({ field, kind: "invisible-or-bidi", count: invisMatches.length, codePoints: codes });
+    }
+    const badgeMatches = raw.match(FAKE_BADGE_RE) || [];
+    if (badgeMatches.length > 0) {
+      const codes = [...new Set(badgeMatches.map((ch) => `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`))];
+      findings.push({ field, kind: "fake-badge", count: badgeMatches.length, codePoints: codes });
+    }
+  };
+  check("name", name);
+  check("symbol", symbol);
+  return {
+    suspicious: findings.length > 0,
+    findings
+  };
+}
+
+/**
+ * Classify whether a holder row is a recognized DEX/Pool account or CEX custody account.
+ * Unlabelled accounts always return false for both (fail-closed, never excluded).
+ */
+export function classifyHolderExclusionTags(holder) {
+  const label = String(holder?.accountLabel || holder?.knownLabel || "");
+  const tags = Array.isArray(holder?.accountTags) ? holder.accountTags.map((t) => String(t).toLowerCase()) : [];
+  const ownerType = String(holder?.ownerType || "");
+  const isTeamTagged = TEAM_BLOCK_RE.test(label) || tags.some((t) => TEAM_BLOCK_RE.test(t));
+
+  const isCex =
+    !isTeamTagged &&
+    (tags.some((t) => t.includes("cex") || t.includes("exchange")) || CEX_LABEL_RE.test(label));
+
+  const isPoolOrDex =
+    !isTeamTagged &&
+    !isCex &&
+    (ownerType === "verified-protocol-pda" ||
+      tags.some((t) => t.includes("pool") || t.includes("dex") || t.includes("amm") || t.includes("liquidity")) ||
+      POOL_DEX_LABEL_RE.test(label));
+
+  return { isPoolOrDex, isCex };
+}
+
+/**
+ * Pure zero-request holder concentration recalculation when toggling Exclude Pools/DEX or Exclude CEX.
+ */
+export function recomputeHoldersWithFilters(topHolders, { excludePools = true, excludeCex = false } = {}) {
+  const list = Array.isArray(topHolders) ? topHolders : [];
+  let includedTop10Pct = 0;
+  let excludedPoolPct = 0;
+  let excludedCexPct = 0;
+  let excludedPoolCount = 0;
+  let excludedCexCount = 0;
+  let largestIncludedHolder = null;
+
+  const rows = list.map((h) => {
+    const { isPoolOrDex, isCex } =
+      typeof h.isPoolOrDex === "boolean" && typeof h.isCex === "boolean"
+        ? { isPoolOrDex: h.isPoolOrDex, isCex: h.isCex }
+        : classifyHolderExclusionTags(h);
+    const pct = typeof h.pct === "number" && Number.isFinite(h.pct) ? h.pct : 0;
+    const excludedByPool = excludePools && isPoolOrDex;
+    const excludedByCex = excludeCex && isCex;
+    const excluded = excludedByPool || excludedByCex;
+
+    if (excludedByPool) {
+      excludedPoolPct += pct;
+      excludedPoolCount += 1;
+    } else if (excludedByCex) {
+      excludedCexPct += pct;
+      excludedCexCount += 1;
+    } else {
+      includedTop10Pct += pct;
+      if (!largestIncludedHolder || pct > largestIncludedHolder.pct) {
+        largestIncludedHolder = {
+          rank: h.rank,
+          address: h.address,
+          owner: h.owner || null,
+          pct: round2(pct),
+          label: h.accountLabel || h.knownLabel || null,
+          ownerType: h.ownerType || "unknown"
+        };
+      }
+    }
+
+    return {
+      ...h,
+      isPoolOrDex,
+      isCex,
+      excluded,
+      excludedReason: excludedByPool ? "pool/dex" : excludedByCex ? "cex" : null
+    };
+  });
+
+  return {
+    excludePools,
+    excludeCex,
+    includedTop10Pct: round2(Math.min(100, includedTop10Pct)),
+    excludedPoolPct: round2(excludedPoolPct),
+    excludedCexPct: round2(excludedCexPct),
+    excludedPoolCount,
+    excludedCexCount,
+    largestIncludedHolder,
+    rows
+  };
+}
+
+/**
+ * Deduplicate Solscan Token DeFi Activities (aggregator swaps split into multiple rows with same trans_id)
+ * keeping the single largest USD row per trans_id, then rank top traders over the window.
+ */
+export function aggregateTopTraders1h(activities, maxTraders = 10) {
+  if (!Array.isArray(activities) || activities.length === 0) {
+    return {
+      totalSwaps: 0,
+      uniqueTraders: 0,
+      totalVolumeUsd: 0,
+      coverageMinutes: null,
+      truncatedAtLimit: false,
+      traders: []
+    };
+  }
+
+  // Deduplicate by trans_id -> keep largest USD value per transaction (aggregator split protection)
+  const byTx = new Map();
+  let minTs = Infinity;
+  let maxTs = -Infinity;
+
+  for (const act of activities) {
+    if (!act || typeof act !== "object") continue;
+    const txId = String(act.trans_id || act.tx_hash || "");
+    const val = Number(act.value ?? act.amount_usd ?? 0);
+    const usd = Number.isFinite(val) && val > 0 ? val : 0;
+    const bt = Number(act.block_time || 0);
+    if (Number.isFinite(bt) && bt > 0) {
+      if (bt < minTs) minTs = bt;
+      if (bt > maxTs) maxTs = bt;
+    }
+    if (!txId) continue;
+    const existing = byTx.get(txId);
+    if (!existing || usd > existing.usd) {
+      const side = String(act.side || act.trade_type || "").toLowerCase();
+      byTx.set(txId, {
+        transId: txId,
+        trader: String(act.from_address || act.signer || "unknown"),
+        usd,
+        side: side === "buy" || side === "sell" ? side : "swap",
+        blockTime: bt || null
+      });
+    }
+  }
+
+  const traderMap = new Map();
+  let totalVolumeUsd = 0;
+  for (const row of byTx.values()) {
+    totalVolumeUsd += row.usd;
+    const prev = traderMap.get(row.trader) || {
+      address: row.trader,
+      swaps: 0,
+      buyUsd: 0,
+      sellUsd: 0,
+      volumeUsd: 0
+    };
+    prev.swaps += 1;
+    prev.volumeUsd += row.usd;
+    if (row.side === "buy") prev.buyUsd += row.usd;
+    else if (row.side === "sell") prev.sellUsd += row.usd;
+    traderMap.set(row.trader, prev);
+  }
+
+  const traders = [...traderMap.values()]
+    .sort((a, b) => b.volumeUsd - a.volumeUsd)
+    .slice(0, maxTraders)
+    .map((t) => ({
+      address: t.address,
+      swaps: t.swaps,
+      buyUsd: round2(t.buyUsd),
+      sellUsd: round2(t.sellUsd),
+      volumeUsd: round2(t.volumeUsd),
+      sharePct: totalVolumeUsd > 0 ? round2((t.volumeUsd / totalVolumeUsd) * 100) : 0
+    }));
+
+  const coverageMinutes =
+    Number.isFinite(minTs) && Number.isFinite(maxTs) && maxTs >= minTs
+      ? Math.max(1, Math.round((maxTs - minTs) / 60))
+      : null;
+
+  return {
+    totalSwaps: byTx.size,
+    uniqueTraders: traderMap.size,
+    totalVolumeUsd: round2(totalVolumeUsd),
+    coverageMinutes,
+    truncatedAtLimit: activities.length >= 200,
+    traders
+  };
+}
+
+/**
+ * Detect launchpad platform from Solscan platform field, mint suffix, or DexScreener DEX ID.
+ */
+export function detectLaunchpadPlatform({ mint, pools, solscanPlatform }) {
+  const raw = String(solscanPlatform || "").trim().toLowerCase();
+  if (raw) {
+    if (raw.includes("pump")) return { id: "pumpfun", label: "Pump.fun", source: "solscan" };
+    if (raw.includes("raydium") && raw.includes("launch")) return { id: "raydium_launchlab", label: "Raydium LaunchLab", source: "solscan" };
+    if (raw.includes("meteora")) return { id: "meteora", label: "Meteora", source: "solscan" };
+    if (raw.includes("moonshot")) return { id: "moonshot", label: "Moonshot", source: "solscan" };
+    if (raw.includes("bonk")) return { id: "letsbonk", label: "LetsBonk", source: "solscan" };
+    return { id: raw, label: solscanPlatform, source: "solscan" };
+  }
+  const m = String(mint || "");
+  if (m.endsWith("pump")) return { id: "pumpfun", label: "Pump.fun", source: "mint-suffix" };
+  if (m.endsWith("bonk")) return { id: "letsbonk", label: "LetsBonk", source: "mint-suffix" };
+  const topPools = Array.isArray(pools?.topPools) ? pools.topPools : [];
+  for (const p of topPools) {
+    const d = String(p?.dexId || "").toLowerCase();
+    if (d === "pumpswap" || d === "pumpfun") return { id: "pumpfun", label: "Pump.fun", source: "dexscreener" };
+    if (d === "launchlab") return { id: "raydium_launchlab", label: "Raydium LaunchLab", source: "dexscreener" };
+    if (d === "moonshot") return { id: "moonshot", label: "Moonshot", source: "dexscreener" };
+  }
+  return null;
+}
+
+/**
+ * Detect insider funding clusters across top non-pool holders using Solscan funded_by or RugCheck insider flags.
+ */
+export function detectFundingClusters(topHolders) {
+  const list = Array.isArray(topHolders) ? topHolders : [];
+  const funderMap = new Map();
+  const insiderHolders = [];
+
+  for (const h of list) {
+    const { isPoolOrDex, isCex } = classifyHolderExclusionTags(h);
+    if (isPoolOrDex || isCex) continue;
+    if (h.insider) insiderHolders.push(h.address);
+    const funder = h.fundedBy ? String(h.fundedBy).trim() : "";
+    if (funder) {
+      const arr = funderMap.get(funder) || [];
+      arr.push({ address: h.address, owner: h.owner || null, pct: Number(h.pct || 0) });
+      funderMap.set(funder, arr);
+    }
+  }
+
+  const clusters = [];
+  for (const [funder, members] of funderMap.entries()) {
+    if (members.length >= SIGNAL_THRESHOLDS.minClusterFunders) {
+      clusters.push({
+        funder,
+        holderCount: members.length,
+        combinedPct: round2(members.reduce((s, m) => s + m.pct, 0)),
+        members: members.map((m) => m.address)
+      });
+    }
+  }
+  clusters.sort((a, b) => b.combinedPct - a.combinedPct);
+
+  return {
+    hasFunderData: list.some((h) => Boolean(h.fundedBy)),
+    clusters,
+    insiderCount: insiderHolders.length,
+    insiderHolders
+  };
+}
+
+/**
+ * Resolve earliest listing timestamp (in ms) from Solscan first_listing_time or DexScreener pairCreatedAt.
+ */
+export function resolveFirstListingMs({ pools, solscanStat }) {
+  const ssSec = Number(solscanStat?.firstListingTime);
+  if (Number.isFinite(ssSec) && ssSec > 1_500_000_000) {
+    return ssSec > 1e12 ? ssSec : ssSec * 1000;
+  }
+  let earliest = Infinity;
+  for (const p of pools?.topPools || []) {
+    const t = Number(p?.pairCreatedAt);
+    if (Number.isFinite(t) && t > 1_500_000_000) {
+      const ms = t > 1e12 ? t : t * 1000;
+      if (ms < earliest) earliest = ms;
+    }
+  }
+  return Number.isFinite(earliest) ? earliest : null;
+}
+
+/**
+ * Build the complete 14-rule 5-state Signal Matrix for a SolScope token inspection report.
+ */
+export function evaluateTokenSignals({
+  identity,
+  mintInfo,
+  holders,
+  pools,
+  solscan = null,
+  nowMs = Date.now(),
+  excludePools = true,
+  excludeCex = false
+}) {
+  const items = [];
+  const push = (id, category, state, title, detail, meta = {}) => {
+    items.push({
+      id,
+      category,
+      state,
+      title,
+      detail,
+      value: meta.value ?? null,
+      unit: meta.unit ?? null,
+      window: meta.window ?? null,
+      threshold: meta.threshold ?? null,
+      source: meta.source ?? "on-chain"
+    });
+  };
+
+  const isStable = REGULATED_STABLES.has(mintInfo?.mint);
+  const stat = solscan?.statistic || null;
+  const hist = solscan?.history || null;
+
+  // 1. Mint Authority
+  if (mintInfo == null || mintInfo.mintAuthority === undefined) {
+    push("mint-authority", "permissions", "unavailable", "Mint authority unknown", "On-chain mint account could not be decoded.", {
+      source: "solana-rpc"
+    });
+  } else if (mintInfo.mintAuthority) {
+    push(
+      "mint-authority",
+      "permissions",
+      isStable ? "observation" : "alert",
+      isStable ? "Mint authority enabled (regulated issuer)" : "Mint authority enabled",
+      `Authority ${String(mintInfo.mintAuthority).slice(0, 8)}... can mint additional supply.`,
+      { value: mintInfo.mintAuthority, threshold: "revoked (null)", source: "solana-rpc" }
+    );
+  } else {
+    push("mint-authority", "permissions", "pass", "Mint authority revoked", "On-chain mint_authority is null (fixed supply).", {
+      value: "revoked",
+      threshold: "revoked (null)",
+      source: "solana-rpc"
+    });
+  }
+
+  // 2. Freeze Authority
+  if (mintInfo == null || mintInfo.freezeAuthority === undefined) {
+    push("freeze-authority", "permissions", "unavailable", "Freeze authority unknown", "On-chain freeze authority could not be verified.", {
+      source: "solana-rpc"
+    });
+  } else if (mintInfo.freezeAuthority) {
+    push(
+      "freeze-authority",
+      "permissions",
+      isStable ? "observation" : "alert",
+      isStable ? "Freeze authority enabled (regulated issuer)" : "Freeze authority enabled",
+      `Authority ${String(mintInfo.freezeAuthority).slice(0, 8)}... can freeze holder accounts.`,
+      { value: mintInfo.freezeAuthority, threshold: "revoked (null)", source: "solana-rpc" }
+    );
+  } else {
+    push("freeze-authority", "permissions", "pass", "Freeze authority revoked", "On-chain freeze_authority is null.", {
+      value: "revoked",
+      threshold: "revoked (null)",
+      source: "solana-rpc"
+    });
+  }
+
+  // 3. Name / Symbol Unicode Spoofing
+  const nameVal = identity?.name;
+  const symVal = identity?.symbol;
+  if (!nameVal && !symVal) {
+    push("name-spoofing", "metadata", "unavailable", "Token name/symbol missing", "Neither on-chain metadata nor indexed symbol was returned.", {
+      source: "metadata"
+    });
+  } else {
+    const spoof = detectSuspiciousNameChars(nameVal || "", symVal || "");
+    if (spoof.suspicious) {
+      const desc = spoof.findings
+        .map((f) => `${f.field}: ${f.kind} (${f.codePoints.join(", ")})`)
+        .join("; ");
+      push(
+        "name-spoofing",
+        "metadata",
+        "alert",
+        "Hidden or deceptive characters in name/symbol",
+        `Suspicious Unicode detected (${desc}). Often used to impersonate verified assets.`,
+        { value: spoof.findings.length, unit: "findings", threshold: "0 hidden/RTL/fake-badge chars", source: "metadata" }
+      );
+    } else {
+      push("name-spoofing", "metadata", "pass", "No hidden characters in name", "Name and symbol contain only visible, non-deceptive characters.", {
+        value: 0,
+        unit: "findings",
+        threshold: "0 hidden/RTL/fake-badge chars",
+        source: "metadata"
+      });
+    }
+  }
+
+  // 4. Largest Non-Excluded Holder (20% threshold after Pool/DEX & optional CEX exclusion)
+  if (mintInfo?.isNativeWrappedSol) {
+    push("top-holder", "ownership", "not_applicable", "Top holder check not applicable", "Wrapped SOL stores supply=0 dynamically by protocol design.", {
+      source: "solana-rpc"
+    });
+  } else if (Array.isArray(holders?.topHolders) && holders.topHolders.length > 0) {
+    const filtered = recomputeHoldersWithFilters(holders.topHolders, { excludePools, excludeCex });
+    const largest = filtered.largestIncludedHolder;
+    if (!largest) {
+      push("top-holder", "ownership", "pass", "All top holders are excluded pools/exchanges", "No unlabelled or EOA holder remains in the top list after filters.", {
+        value: 0,
+        unit: "%",
+        threshold: `<=${SIGNAL_THRESHOLDS.maxSingleHolderPct}%`,
+        source: holders.source || "holders"
+      });
+    } else if (largest.pct > SIGNAL_THRESHOLDS.maxSingleHolderPct) {
+      push(
+        "top-holder",
+        "ownership",
+        "alert",
+        `Largest non-pool holder controls ${largest.pct}%`,
+        `Holder ${largest.address.slice(0, 6)}...${largest.address.slice(-4)} owns ${largest.pct}% of supply after excluding ${filtered.excludedPoolCount} pool/DEX account(s) (${filtered.excludedPoolPct}%). Unlabelled wallets stay included.`,
+        {
+          value: largest.pct,
+          unit: "%",
+          threshold: `<=${SIGNAL_THRESHOLDS.maxSingleHolderPct}%`,
+          source: holders.source || "holders"
+        }
+      );
+    } else {
+      push(
+        "top-holder",
+        "ownership",
+        "pass",
+        `Top holder below threshold (${largest.pct}%)`,
+        `Largest non-excluded holder owns ${largest.pct}% of supply (excluded ${filtered.excludedPoolCount} pool/DEX totaling ${filtered.excludedPoolPct}%).`,
+        {
+          value: largest.pct,
+          unit: "%",
+          threshold: `<=${SIGNAL_THRESHOLDS.maxSingleHolderPct}%`,
+          source: holders.source || "holders"
+        }
+      );
+    }
+  } else {
+    push("top-holder", "ownership", "unavailable", "Per-holder distribution unavailable", holders?.rpcNote || "Top holder list not returned by RPC or indexers.", {
+      threshold: `<=${SIGNAL_THRESHOLDS.maxSingleHolderPct}%`,
+      source: holders?.source || "unavailable"
+    });
+  }
+
+  // 5. Liquidity Absolute & MCap Ratio (< $10K, or < 10% of MCap under $1M)
+  const totalLiq = typeof stat?.liquidityUsd === "number" ? Math.max(stat.liquidityUsd, pools?.totalLiquidityUsd || 0) : pools?.totalLiquidityUsd;
+  const mcapUsd = identity?.mcapUsd ?? stat?.marketCapUsd ?? null;
+  if (typeof totalLiq !== "number" || !Number.isFinite(totalLiq)) {
+    push("liquidity", "liquidity", "unavailable", "Liquidity unavailable", "DEX pool liquidity could not be fetched.", {
+      threshold: `>=$${SIGNAL_THRESHOLDS.minLiquidityUsd.toLocaleString()} and >=10% of MCap (<$1M)`,
+      source: "dexscreener"
+    });
+  } else {
+    const liqRatio = typeof mcapUsd === "number" && mcapUsd > 0 ? totalLiq / mcapUsd : null;
+    const thinAbs = totalLiq < SIGNAL_THRESHOLDS.minLiquidityUsd;
+    const thinRatio =
+      typeof mcapUsd === "number" &&
+      mcapUsd > 0 &&
+      mcapUsd < SIGNAL_THRESHOLDS.liqToMcapSmallCapCeilingUsd &&
+      liqRatio !== null &&
+      liqRatio < SIGNAL_THRESHOLDS.minLiqToMcapRatio;
+    if (thinAbs || thinRatio) {
+      const reason = thinAbs
+        ? `Liquidity ${fmtUsdShort(totalLiq)} is below the ${fmtUsdShort(SIGNAL_THRESHOLDS.minLiquidityUsd)} floor`
+        : `Liquidity ${fmtUsdShort(totalLiq)} is only ${(liqRatio * 100).toFixed(1)}% of ${fmtUsdShort(mcapUsd)} market cap (<10% rule for sub-$1M tokens)`;
+      push("liquidity", "liquidity", "alert", "Thin liquidity", `${reason}.`, {
+        value: Math.round(totalLiq),
+        unit: "USD",
+        threshold: `>=$10K & >=10% MCap (<$1M)`,
+        source: stat ? "solscan+dexscreener" : "dexscreener"
+      });
+    } else {
+      const ratioTxt = liqRatio !== null ? ` (${(liqRatio * 100).toFixed(1)}% of ${fmtUsdShort(mcapUsd)} MCap)` : "";
+      push("liquidity", "liquidity", "pass", "Liquidity above threshold", `Total DEX liquidity ${fmtUsdShort(totalLiq)}${ratioTxt} meets safety floor.`, {
+        value: Math.round(totalLiq),
+        unit: "USD",
+        threshold: `>=$10K & >=10% MCap (<$1M)`,
+        source: stat ? "solscan+dexscreener" : "dexscreener"
+      });
+    }
+  }
+
+  // 6. Top 5 Traders Share of 24h Volume (> 50%)
+  const top5Pct = typeof stat?.traderTop5VolumePct24h === "number" ? round2(stat.traderTop5VolumePct24h) : null;
+  if (top5Pct === null) {
+    push(
+      "top-traders",
+      "trading",
+      "unavailable",
+      "Top-5 trader share unavailable",
+      "Requires Solscan Pro API (/token/statistic trader_top_5_volume_pct_24h); never assumed safe when missing.",
+      { window: "24h", threshold: `<=${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%`, source: "solscan-optional" }
+    );
+  } else if (top5Pct > SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h) {
+    push(
+      "top-traders",
+      "trading",
+      "alert",
+      `24h volume concentrated in few wallets (${top5Pct}%)`,
+      `Top 5 traders generated ${top5Pct}% of 24h trading volume (threshold ${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%). Strong wash-trading or insider-bot signal.`,
+      { value: top5Pct, unit: "%", window: "24h", threshold: `<=${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%`, source: "solscan" }
+    );
+  } else {
+    push(
+      "top-traders",
+      "trading",
+      "pass",
+      `24h volume spread across traders (${top5Pct}%)`,
+      `Top 5 traders accounted for ${top5Pct}% of 24h volume (below ${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}% alert threshold).`,
+      { value: top5Pct, unit: "%", window: "24h", threshold: `<=${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%`, source: "solscan" }
+    );
+  }
+
+  // 7. 5-Minute Active Dump Check (5m sells > 2.5x buys AND 5m price change < -50%)
+  const topPool = pools?.topPools?.[0] || null;
+  const buy5m = typeof stat?.buyVolume5m === "number" ? stat.buyVolume5m : typeof topPool?.buys5m === "number" ? topPool.buys5m : null;
+  const sell5m = typeof stat?.sellVolume5m === "number" ? stat.sellVolume5m : typeof topPool?.sells5m === "number" ? topPool.sells5m : null;
+  const price5m = typeof stat?.price5mChangePct === "number" ? stat.price5mChangePct : typeof topPool?.priceChange5m === "number" ? topPool.priceChange5m : null;
+  const dumpSource = typeof stat?.sellVolume5m === "number" ? "solscan" : "dexscreener";
+
+  if (buy5m === null || sell5m === null || price5m === null) {
+    push("dump-5m", "trading", "unavailable", "5-minute sell pressure unavailable", "5m buy/sell flow or 5m price delta not available for this mint.", {
+      window: "5m",
+      threshold: "sells > 2.5x buys & price < -50%",
+      source: dumpSource
+    });
+  } else {
+    const ratio = buy5m > 0 ? sell5m / buy5m : sell5m > 0 ? Infinity : 0;
+    const isDump = ratio > SIGNAL_THRESHOLDS.dump5mSellToBuyRatio && price5m < SIGNAL_THRESHOLDS.dump5mPriceDropPct;
+    const ratioLabel = Number.isFinite(ratio) ? `${ratio.toFixed(1)}x` : "all sells";
+    if (isDump) {
+      push(
+        "dump-5m",
+        "trading",
+        "alert",
+        `Active 5m dump detected (${price5m.toFixed(1)}%)`,
+        `Last 5m sells (${sell5m}) exceeded 2.5x buys (${buy5m}, ${ratioLabel}) while price fell ${price5m.toFixed(1)}%.`,
+        { value: round2(price5m), unit: "%", window: "5m", threshold: "sells > 2.5x buys & price < -50%", source: dumpSource }
+      );
+    } else {
+      push(
+        "dump-5m",
+        "trading",
+        "pass",
+        "No extreme 5m dump",
+        `Last 5m sells vs buys: ${sell5m} / ${buy5m} (${ratioLabel}), 5m price change ${price5m >= 0 ? "+" : ""}${price5m.toFixed(1)}%.`,
+        { value: round2(price5m), unit: "%", window: "5m", threshold: "sells > 2.5x buys & price < -50%", source: dumpSource }
+      );
+    }
+  }
+
+  // 8. Token Age (< 24h observation)
+  const firstListingMs = resolveFirstListingMs({ pools, solscanStat: stat });
+  const ageHours = firstListingMs !== null ? Math.max(0, (nowMs - firstListingMs) / 3_600_000) : null;
+  if (ageHours === null) {
+    push("token-age", "lifecycle", "unavailable", "Listing age unavailable", "Neither Solscan first_listing_time nor DexScreener pairCreatedAt was present.", {
+      threshold: ">=24h",
+      source: "dexscreener"
+    });
+  } else if (ageHours < SIGNAL_THRESHOLDS.newTokenObservationHours) {
+    push(
+      "token-age",
+      "lifecycle",
+      "observation",
+      `Recently listed (${ageHours < 1 ? "<1h" : `${Math.round(ageHours)}h`} old)`,
+      `First indexed pool appeared ${ageHours.toFixed(1)} hours ago (<24h); early tokens carry elevated rug & volatility risk.`,
+      { value: round2(ageHours), unit: "hours", threshold: ">=24h", source: stat?.firstListingTime ? "solscan" : "dexscreener" }
+    );
+  } else {
+    const days = Math.floor(ageHours / 24);
+    push(
+      "token-age",
+      "lifecycle",
+      "pass",
+      `Listed ${days} day${days === 1 ? "" : "s"} ago`,
+      `Token has traded on-chain for ${days} day(s), beyond the 24-hour new-launch window.`,
+      { value: days, unit: "days", threshold: ">=24h", source: stat?.firstListingTime ? "solscan" : "dexscreener" }
+    );
+  }
+
+  // 9. Launchpad Platform Origin
+  const platform = detectLaunchpadPlatform({ mint: mintInfo?.mint, pools, solscanPlatform: stat?.platform });
+  if (platform) {
+    push(
+      "launchpad-platform",
+      "lifecycle",
+      "observation",
+      `Launched on ${platform.label}`,
+      `Launchpad tokens (${platform.label}) often experience rapid early rotation; verify creator wallet and liquidity migration.`,
+      { value: platform.id, source: platform.source }
+    );
+  } else {
+    push("launchpad-platform", "lifecycle", "pass", "Non-launchpad / established deployment", "No bonding-curve launchpad origin flagged.", {
+      value: "standard",
+      source: "on-chain"
+    });
+  }
+
+  // 10. Funding Cluster / Insider Detection
+  const funding = detectFundingClusters(holders?.topHolders || []);
+  if (funding.clusters.length > 0) {
+    const topC = funding.clusters[0];
+    push(
+      "funding-cluster",
+      "ownership",
+      "alert",
+      `Shared funder cluster (${topC.holderCount} top holders = ${topC.combinedPct}%)`,
+      `${topC.holderCount} top non-pool holders share funder ${topC.funder.slice(0, 6)}...${topC.funder.slice(-4)}, combining for ${topC.combinedPct}% of supply (coordinated sybil/insider risk).`,
+      { value: topC.combinedPct, unit: "%", threshold: "<2 holders per funder", source: "solscan" }
+    );
+  } else if (funding.insiderCount > 0) {
+    push(
+      "funding-cluster",
+      "ownership",
+      "alert",
+      `${funding.insiderCount} insider-flagged top holder(s)`,
+      `Indexed holder telemetry flagged ${funding.insiderCount} top holder account(s) as insiders.`,
+      { value: funding.insiderCount, unit: "wallets", threshold: "0 insiders", source: "rugcheck" }
+    );
+  } else if (funding.hasFunderData) {
+    push("funding-cluster", "ownership", "pass", "No shared funder cluster detected", "Top non-pool holders have distinct funding sources.", {
+      value: 0,
+      unit: "clusters",
+      threshold: "<2 holders per funder",
+      source: "solscan"
+    });
+  } else {
+    push(
+      "funding-cluster",
+      "ownership",
+      "unavailable",
+      "Funder-graph clustering unavailable",
+      "Requires Solscan /account/metadata/multi (funded_by) to detect coordinated multi-wallet insiders.",
+      { threshold: "<2 holders per funder", source: "solscan-optional" }
+    );
+  }
+
+  // 11-14. Historical Trend Signals (1D / 7D / 30D)
+  const histWindow = hist?.window || (ageHours !== null && ageHours >= 720 ? "30D" : ageHours !== null && ageHours >= 168 ? "7D" : ageHours !== null && ageHours >= 24 ? "1D" : null);
+  const tooYoungFor7d = ageHours !== null && ageHours < 168;
+  const tooYoungFor1d = ageHours !== null && ageHours < 24;
+
+  // 11. Holders Trend (7D/30D)
+  if (tooYoungFor7d) {
+    push("holders-trend", "history", "not_applicable", "Holder count trend not applicable", "Token is under 7 days old; 7D/30D holder retention requires >=7 days of history.", {
+      window: "7D/30D",
+      threshold: ">-10%",
+      source: "history"
+    });
+  } else if (typeof hist?.holdersChangePct === "number") {
+    const ch = round2(hist.holdersChangePct);
+    const alert = ch < SIGNAL_THRESHOLDS.holdersDropAlertPct;
+    push(
+      "holders-trend",
+      "history",
+      alert ? "alert" : "pass",
+      alert ? `Holder count dropped ${ch}% (${histWindow})` : `Holder count stable (${ch >= 0 ? "+" : ""}${ch}% over ${histWindow})`,
+      `Holders moved from ${Number(hist.holdersStart || 0).toLocaleString()} to ${Number(hist.holdersEnd || 0).toLocaleString()} over ${histWindow}.`,
+      { value: ch, unit: "%", window: histWindow, threshold: ">-10%", source: "solscan" }
+    );
+  } else {
+    push("holders-trend", "history", "unavailable", "Holder count trend unavailable", "Enable SOLSCAN_API_KEY (/token/historical-data) or ?mock=1 to evaluate 7D/30D holder retention.", {
+      window: histWindow || "7D/30D",
+      threshold: ">-10%",
+      source: "solscan-optional"
+    });
+  }
+
+  // 12. Volume Trend (recent avg vs earlier avg < 25%)
+  if (tooYoungFor1d) {
+    push("volume-trend", "history", "not_applicable", "Volume trend not applicable", "Token is under 24 hours old; historical volume decay requires >=1 day of candles.", {
+      window: "1D/7D/30D",
+      threshold: ">=25% of earlier avg",
+      source: "history"
+    });
+  } else if (typeof hist?.volumeRecentToEarlierRatio === "number") {
+    const pct = round2(hist.volumeRecentToEarlierRatio * 100);
+    const alert = hist.volumeRecentToEarlierRatio < SIGNAL_THRESHOLDS.volumeCollapseRatio;
+    push(
+      "volume-trend",
+      "history",
+      alert ? "alert" : "pass",
+      alert ? `Trading volume collapsed (${pct}% of earlier avg)` : `Trading volume steady (${pct}% of earlier avg)`,
+      `Recent average daily volume ${fmtUsdShort(hist.volumeRecentAvgUsd)} vs earlier average ${fmtUsdShort(hist.volumeEarlierAvgUsd)} (${histWindow}).`,
+      { value: pct, unit: "%", window: histWindow, threshold: ">=25%", source: "solscan" }
+    );
+  } else {
+    push("volume-trend", "history", "unavailable", "Historical volume trend unavailable", "Enable SOLSCAN_API_KEY (/token/historical-data + /token/price-ohlcv) or ?mock=1 to evaluate volume decay.", {
+      window: histWindow || "7D/30D",
+      threshold: ">=25%",
+      source: "solscan-optional"
+    });
+  }
+
+  // 13. Supply Trend (supply moved > 1% in 7D/30D)
+  if (tooYoungFor7d) {
+    push("supply-trend", "history", "not_applicable", "Supply trend not applicable", "Token is under 7 days old; supply drift requires >=7 days of history.", {
+      window: "7D/30D",
+      threshold: "<=1% change",
+      source: "history"
+    });
+  } else if (typeof hist?.supplyChangePct === "number") {
+    const ch = round2(hist.supplyChangePct);
+    const alert = Math.abs(ch) > SIGNAL_THRESHOLDS.supplyMoveAlertPct;
+    const state = alert ? (ch > 0 ? "alert" : "observation") : "pass";
+    push(
+      "supply-trend",
+      "history",
+      state,
+      alert ? `Supply ${ch > 0 ? "expanded" : "decreased"} ${ch >= 0 ? "+" : ""}${ch}% (${histWindow})` : `Supply stable (${ch >= 0 ? "+" : ""}${ch}% over ${histWindow})`,
+      `Total token supply changed by ${ch >= 0 ? "+" : ""}${ch}% across the ${histWindow} window (threshold +/-1%).`,
+      { value: ch, unit: "%", window: histWindow, threshold: "<=1%", source: "solscan" }
+    );
+  } else {
+    push("supply-trend", "history", "unavailable", "Historical supply trend unavailable", "Enable SOLSCAN_API_KEY (/token/historical-data) or ?mock=1 to track 7D/30D mint/burn drift.", {
+      window: histWindow || "7D/30D",
+      threshold: "<=1%",
+      source: "solscan-optional"
+    });
+  }
+
+  // 14. Price Drawdown Trend (latest close > 70% below highest close in window)
+  if (tooYoungFor1d) {
+    push("price-trend", "history", "not_applicable", "Price drawdown trend not applicable", "Token is under 24 hours old; candle drawdown requires >=1 day of OHLCV history.", {
+      window: "1D/7D/30D",
+      threshold: ">-70% from high",
+      source: "history"
+    });
+  } else if (typeof hist?.priceDrawdownPct === "number") {
+    const dd = round2(hist.priceDrawdownPct);
+    const alert = dd < SIGNAL_THRESHOLDS.priceDrawdownAlertPct;
+    push(
+      "price-trend",
+      "history",
+      alert ? "alert" : "pass",
+      alert ? `Severe price drawdown (${dd}% from ${histWindow} high)` : `Price drawdown within threshold (${dd}% from ${histWindow} high)`,
+      `Latest close is ${Math.abs(dd).toFixed(1)}% below the ${histWindow} peak close (alert threshold -70%).`,
+      { value: dd, unit: "%", window: histWindow, threshold: ">-70%", source: "solscan" }
+    );
+  } else {
+    push("price-trend", "history", "unavailable", "Price drawdown trend unavailable", "Enable SOLSCAN_API_KEY (/token/price-ohlcv) or ?mock=1 to track 1D/7D/30D drawdown.", {
+      window: histWindow || "7D/30D",
+      threshold: ">-70%",
+      source: "solscan-optional"
+    });
+  }
+
+  const counts = { alert: 0, observation: 0, pass: 0, unavailable: 0, notApplicable: 0 };
+  for (const it of items) {
+    if (it.state === "alert") counts.alert += 1;
+    else if (it.state === "observation") counts.observation += 1;
+    else if (it.state === "pass") counts.pass += 1;
+    else if (it.state === "unavailable") counts.unavailable += 1;
+    else counts.notApplicable += 1;
+  }
+
+  return {
+    schema: "solscope.signals.v1",
+    philosophy: "Signals, not just a score: missing data is marked unavailable and never counted as 0 or safe.",
+    counts,
+    completedCount: counts.alert + counts.observation + counts.pass,
+    totalCount: items.length,
+    ageHours: ageHours !== null ? round2(ageHours) : null,
+    platform,
+    fundingClusters: funding,
+    items
+  };
+}
+
+/**
+ * Compact 9-rule scanner evaluation for bulk new-token screening (Launchpad Radar Tab).
+ */
+export function evaluateScanCandidate(c, nowMs = Date.now()) {
+  const alerts = [];
+  const observations = [];
+  let passed = 0;
+  let unavailable = 0;
+
+  // 1. Mint authority
+  if (c.mintAuthority === undefined) unavailable += 1;
+  else if (c.mintAuthority) alerts.push("Mint authority active");
+  else passed += 1;
+
+  // 2. Freeze authority
+  if (c.freezeAuthority === undefined) unavailable += 1;
+  else if (c.freezeAuthority) alerts.push("Freeze authority active");
+  else passed += 1;
+
+  // 3. Name spoofing
+  const spoof = detectSuspiciousNameChars(c.name || "", c.symbol || "");
+  if (!c.name && !c.symbol) unavailable += 1;
+  else if (spoof.suspicious) alerts.push("Hidden/spoof chars in name");
+  else passed += 1;
+
+  // 4. Liquidity floor & ratio
+  const liq = Number(c.liquidityUsd);
+  const mcap = typeof c.marketCapUsd === "number" && c.marketCapUsd > 0 ? c.marketCapUsd : null;
+  if (!Number.isFinite(liq)) unavailable += 1;
+  else if (liq < SIGNAL_THRESHOLDS.minLiquidityUsd || (mcap && mcap < 1_000_000 && liq / mcap < 0.1)) {
+    alerts.push("Thin liquidity");
+  } else {
+    passed += 1;
+  }
+
+  // 5. Top holder concentration (unverified raw top-1 when from list-v2)
+  if (typeof c.topHolderPct === "number" && Number.isFinite(c.topHolderPct)) {
+    if (c.topHolderPct > SIGNAL_THRESHOLDS.maxSingleHolderPct) alerts.push(`Top holder ${c.topHolderPct.toFixed(1)}%`);
+    else passed += 1;
+  } else {
+    unavailable += 1;
+  }
+
+  // 6. Top 5 traders 24h volume share
+  if (typeof c.traderTop5VolumePct24h === "number" && Number.isFinite(c.traderTop5VolumePct24h)) {
+    if (c.traderTop5VolumePct24h > SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h) {
+      alerts.push(`24h vol concentrated (${c.traderTop5VolumePct24h.toFixed(0)}% in top 5)`);
+    } else {
+      passed += 1;
+    }
+  } else {
+    unavailable += 1;
+  }
+
+  // 7. 5m dump
+  if (typeof c.buys5m === "number" && typeof c.sells5m === "number" && typeof c.priceChange5m === "number") {
+    const ratio = c.buys5m > 0 ? c.sells5m / c.buys5m : c.sells5m > 0 ? Infinity : 0;
+    if (ratio > SIGNAL_THRESHOLDS.dump5mSellToBuyRatio && c.priceChange5m < SIGNAL_THRESHOLDS.dump5mPriceDropPct) {
+      alerts.push(`5m dump (${c.priceChange5m.toFixed(0)}%)`);
+    } else {
+      passed += 1;
+    }
+  } else {
+    unavailable += 1;
+  }
+
+  // 8. Token age
+  if (typeof c.firstListingMs === "number" && Number.isFinite(c.firstListingMs)) {
+    const ageH = (nowMs - c.firstListingMs) / 3_600_000;
+    if (ageH < 24) observations.push(`New (${Math.max(1, Math.round(ageH))}h)`);
+    else passed += 1;
+  } else {
+    unavailable += 1;
+  }
+
+  // 9. Launchpad platform
+  const plat = detectLaunchpadPlatform({ mint: c.mint, solscanPlatform: c.platform });
+  if (plat) observations.push(plat.label);
+  else passed += 1;
+
+  return {
+    mint: c.mint,
+    symbol: c.symbol || c.mint.slice(0, 6),
+    name: c.name || "Unknown Token",
+    icon: c.icon || null,
+    platform: plat?.id || "standard",
+    platformLabel: plat?.label || "DEX",
+    priceUsd: c.priceUsd ?? null,
+    liquidityUsd: Number.isFinite(liq) ? Math.round(liq) : 0,
+    volume24hUsd: Number.isFinite(Number(c.volume24hUsd)) ? Math.round(Number(c.volume24hUsd)) : 0,
+    marketCapUsd: mcap ? Math.round(mcap) : null,
+    topHolderPct: typeof c.topHolderPct === "number" ? round2(c.topHolderPct) : null,
+    traderTop5VolumePct24h: typeof c.traderTop5VolumePct24h === "number" ? round2(c.traderTop5VolumePct24h) : null,
+    priceChange24h: typeof c.priceChange24h === "number" ? round2(c.priceChange24h) : null,
+    counts: {
+      alert: alerts.length,
+      observation: observations.length,
+      pass: passed,
+      unavailable
+    },
+    alerts,
+    observations
+  };
+}

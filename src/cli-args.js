@@ -2,7 +2,7 @@
 
 import { normalizeFactorId, POLICY_PRESET_NAMES, POLICY_PRESETS } from "./policy-engine.js";
 
-export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp"]);
+export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan"]);
 
 const FORMATS_BY_COMMAND = Object.freeze({
   inspect: ["json", "md", "sarif", "annotations", "brief", "microscope"],
@@ -12,10 +12,23 @@ const FORMATS_BY_COMMAND = Object.freeze({
   diff: ["json", "md"],
   "init-policy": ["json"],
   guard: ["json"],
+  scan: ["json"],
   mcp: []
 });
 
-const VALUE_FLAGS = new Set(["--rpc", "--max-risk", "--fail-on", "--policy", "--policy-preset", "--amount", "--action"]);
+const VALUE_FLAGS = new Set([
+  "--rpc",
+  "--max-risk",
+  "--fail-on",
+  "--policy",
+  "--policy-preset",
+  "--amount",
+  "--action",
+  "--platform",
+  "--min-liq",
+  "--min-vol",
+  "--limit"
+]);
 const FORMAT_FLAGS = Object.freeze({
   "--json": "json",
   "--md": "md",
@@ -25,6 +38,7 @@ const FORMAT_FLAGS = Object.freeze({
   "--microscope": "microscope"
 });
 const POLICY_COMMANDS = new Set(["inspect", "batch", "guard"]);
+const SCAN_PLATFORMS = new Set(["all", "pumpfun", "raydium_launchlab", "meteora", "moonshot", "letsbonk"]);
 
 export class CliUsageError extends Error {
   constructor(message, { showUsage = false } = {}) {
@@ -34,15 +48,6 @@ export class CliUsageError extends Error {
   }
 }
 
-/**
- * Parse `process.argv.slice(2)`.
- *
- * v0.1.0 behaviour is preserved: no arguments or `-h/--help` anywhere => help; `--presets` anywhere => presets;
- * `solscope <MINT> [--json] [--rpc URL] [--no-quotes]` => inspect.
- * Unknown flags are rejected so a typo such as `--max-rsik 40` can never silently disable a CI gate.
- *
- * @param {string[]} argv
- */
 export function parseCliArgs(argv) {
   const args = Array.isArray(argv) ? argv.map(String) : [];
   const out = {
@@ -60,6 +65,11 @@ export function parseCliArgs(argv) {
     amountUsd: 1000,
     action: "swap"
   };
+  let mock = false;
+  let platform = "all";
+  let minLiquidity = 5000;
+  let minVolume24h = 10000;
+  let limit = 20;
 
   if (args.length === 0 || args.includes("-h") || args.includes("--help")) {
     return { ...out, command: "help" };
@@ -116,6 +126,24 @@ export function parseCliArgs(argv) {
           throw new CliUsageError("--action must be one of: swap, transfer, approve");
         }
         out.action = value;
+      } else if (arg === "--platform") {
+        const p = value.toLowerCase().trim();
+        if (!SCAN_PLATFORMS.has(p)) {
+          throw new CliUsageError(`--platform must be one of: ${[...SCAN_PLATFORMS].join(", ")}`);
+        }
+        platform = p;
+      } else if (arg === "--min-liq") {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < 0) throw new CliUsageError("--min-liq must be a non-negative USD number");
+        minLiquidity = n;
+      } else if (arg === "--min-vol") {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < 0) throw new CliUsageError("--min-vol must be a non-negative USD number");
+        minVolume24h = n;
+      } else if (arg === "--limit") {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < 1 || n > 30) throw new CliUsageError("--limit must be an integer between 1 and 30");
+        limit = n;
       }
       continue;
     }
@@ -132,6 +160,8 @@ export function parseCliArgs(argv) {
       out.live = true;
     } else if (arg === "--fail-on-regression") {
       out.failOnRegression = true;
+    } else if (arg === "--mock") {
+      mock = true;
     } else if (arg.startsWith("-") && arg.length > 1) {
       throw new CliUsageError(`Unknown option: ${arg}`);
     } else {
@@ -202,6 +232,14 @@ export function parseCliArgs(argv) {
       if (positionals.length !== 1) throw new CliUsageError("guard requires one mint: solscope guard <MINT> [--amount 1000] [--action swap]");
       out.targets = positionals;
       break;
+    case "scan":
+      if (positionals.length > 0) throw new CliUsageError(`Unexpected argument for scan: ${positionals[0]}`);
+      out.targets = [];
+      out.platform = platform;
+      out.minLiquidity = minLiquidity;
+      out.minVolume24h = minVolume24h;
+      out.limit = limit;
+      break;
     case "mcp":
       if (positionals.length > 0) throw new CliUsageError("mcp takes no positional arguments");
       out.targets = [];
@@ -226,5 +264,6 @@ export function parseCliArgs(argv) {
       break;
   }
 
+  if (mock) out.mock = true;
   return out;
 }

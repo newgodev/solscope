@@ -1,14 +1,15 @@
 // Zero-dependency, token-frugal Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio.
-// Designed specifically to minimize LLM context token waste (~85-90% smaller than raw JSON/RPC dumps):
-//   - Default detail="brief" emits a ~180-230 token compact decision packet instead of ~2,500+ tokens.
-//   - Concise tool schemas keep per-turn prompt overhead minimal.
+// Designed specifically to minimize LLM context token waste (~85-95% smaller than raw JSON/RPC dumps):
+//   - Default detail="brief" emits a compact decision packet including 5-state signal counts.
 //   - Batch tool screens up to 10 mints in a single round-trip.
+//   - v0.6.0 adds solscope_scan_tokens for Launchpad new-token radar screening.
 
 import { inspectToken } from "./inspector.js";
 import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
 import { buildMicroscopeAlert, buildProgramMicroscopeAlert } from "./microscope-adapter.js";
 import { inspectProgram } from "./program-inspector.js";
 import { getRoundTripBps } from "./report-utils.js";
+import { scanTokens } from "./solscan-client.js";
 import { VERSION } from "./version.js";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
@@ -17,7 +18,7 @@ export const MCP_TOOLS = Object.freeze([
   {
     name: "solscope_check_token",
     description:
-      "Audit a Solana SPL/Token-2022 mint (authorities, TLV extensions, 1-hop PDA holders, wash volume, exit slippage). Defaults to token-frugal brief mode (~85% fewer tokens).",
+      "Audit a Solana SPL/Token-2022 mint (authorities, TLV extensions, 1-hop PDA holders, 14-rule 5-state signals, wash volume, exit slippage). Defaults to token-frugal brief mode (~85-95% fewer tokens).",
     inputSchema: {
       type: "object",
       properties: {
@@ -25,9 +26,10 @@ export const MCP_TOOLS = Object.freeze([
         detail: {
           type: "string",
           enum: ["brief", "full"],
-          description: "Output density. Default 'brief' saves ~85% tokens; use 'full' only for deep forensics."
+          description: "Output density. Default 'brief' saves ~85-95% tokens; use 'full' only for deep forensics."
         },
-        tradeUsd: { type: "number", description: "Optional trade size in USD for LazorKit cap check (default 1000)." }
+        tradeUsd: { type: "number", description: "Optional trade size in USD for LazorKit cap check (default 1000)." },
+        mock: { type: "boolean", description: "Use deterministic offline fixture mode without external network calls." }
       },
       required: ["mint"]
     }
@@ -82,11 +84,30 @@ export const MCP_TOOLS = Object.freeze([
       },
       required: ["mints"]
     }
+  },
+  {
+    name: "solscope_scan_tokens",
+    description:
+      "Scan newest Solana launchpad/DEX tokens (Pump.fun, Raydium LaunchLab, Meteora) filtered by liquidity & 24h volume with 9-rule risk signal triage.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        platform: {
+          type: "string",
+          enum: ["all", "pumpfun", "raydium_launchlab", "meteora", "moonshot", "letsbonk"],
+          description: "Launchpad filter (default all)."
+        },
+        minLiquidity: { type: "number", description: "Minimum USD liquidity (default 5000)." },
+        minVolume24h: { type: "number", description: "Minimum 24h USD volume (default 10000)." },
+        limit: { type: "number", description: "Max tokens to return (1..30, default 10)." },
+        mock: { type: "boolean", description: "Use deterministic offline fixtures." }
+      }
+    }
   }
 ]);
 
 /**
- * Strip verbose raw arrays & telemetry to produce a ~180-230 token LLM-ready summary packet.
+ * Strip verbose raw arrays & telemetry to produce a ~190-240 token LLM-ready summary packet.
  */
 export function compactReportForMcp(report, tradeUsd = 1000) {
   const guard = evaluateLazorKitGuard(report, { amountUsd: tradeUsd, preset: "agent-wallet" });
@@ -98,6 +119,8 @@ export function compactReportForMcp(report, tradeUsd = 1000) {
     .filter(Boolean);
   const rt1k = getRoundTripBps(report, 1000);
   const rtBps = rt1k ? rt1k.bps : null;
+  const sigCounts = report?.signals?.counts || null;
+  const topSignalAlert = (report?.signals?.items || []).find((s) => s.state === "alert")?.id || null;
 
   return {
     m: report?.mint?.mint || "unknown",
@@ -117,9 +140,13 @@ export function compactReportForMcp(report, tradeUsd = 1000) {
       vol24h: report?.pools?.totalVolume24hUsd ?? 0,
       wash: report?.marketInsights?.washVolume?.status || "UNKNOWN",
       volLiqX: report?.marketInsights?.washVolume?.volToLiqRatio ?? 0,
+      top5TradersPct: report?.marketInsights?.washVolume?.traderTop5VolumePct24h ?? null,
       rt1kBps: rtBps !== null ? Math.round(rtBps) : null,
       top10Pct: report?.holders?.effectiveTop10Pct ?? report?.holders?.top10Pct ?? null
     },
+    sig: sigCounts
+      ? { a: sigCounts.alert, o: sigCounts.observation, p: sigCounts.pass, u: sigCounts.unavailable, top: topSignalAlert }
+      : null,
     guard: {
       decision: guard.decision,
       allow: guard.allow,
@@ -130,13 +157,10 @@ export function compactReportForMcp(report, tradeUsd = 1000) {
   };
 }
 
-/**
- * Handle a single MCP JSON-RPC 2.0 request object (purely testable without spawning stdio).
- * Dependency-injectable `deps` lets unit tests run completely offline.
- */
 export async function handleMcpRequest(msg, deps = {}) {
   const inspectFn = deps.inspectToken || inspectToken;
   const programFn = deps.inspectProgram || inspectProgram;
+  const scanFn = deps.scanTokens || scanTokens;
 
   if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return {
@@ -146,7 +170,6 @@ export async function handleMcpRequest(msg, deps = {}) {
     };
   }
 
-  // Notifications carry no `id` and expect no response.
   if (msg.id === undefined) {
     return null;
   }
@@ -176,7 +199,7 @@ export async function handleMcpRequest(msg, deps = {}) {
 
         if (name === "solscope_check_token") {
           if (!args.mint) throw new Error("Missing required argument: mint");
-          const report = await inspectFn(String(args.mint), { enableLiveQuotes: true });
+          const report = await inspectFn(String(args.mint), { enableLiveQuotes: true, mock: Boolean(args.mock) });
           const detail = args.detail === "full" ? "full" : "brief";
           const payload =
             detail === "full"
@@ -263,6 +286,38 @@ export async function handleMcpRequest(msg, deps = {}) {
           };
         }
 
+        if (name === "solscope_scan_tokens") {
+          const scan = await scanFn({
+            platform: args.platform || "all",
+            minLiquidity: args.minLiquidity ?? 5000,
+            minVolume24h: args.minVolume24h ?? 10000,
+            limit: Math.min(30, Math.max(1, Number(args.limit ?? 10) || 10)),
+            mock: Boolean(args.mock)
+          });
+          const compact = {
+            mode: scan.mode,
+            matched: scan.totalMatched,
+            rows: (scan.results || []).map((r) => ({
+              m: r.mint,
+              sym: r.symbol,
+              plat: r.platform,
+              liqUsd: r.liquidityUsd,
+              vol24h: r.volume24hUsd,
+              top5Pct: r.traderTop5VolumePct24h,
+              alerts: r.counts.alert,
+              pass: r.counts.pass,
+              topAlert: r.alerts[0] || null
+            }))
+          };
+          return {
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify(compact) }]
+            }
+          };
+        }
+
         return {
           jsonrpc: "2.0",
           id: msg.id,
@@ -289,9 +344,6 @@ export async function handleMcpRequest(msg, deps = {}) {
   }
 }
 
-/**
- * Start the stdio MCP server (supports standard newline-delimited JSON-RPC AND Content-Length frames).
- */
 export function startMcpStdioServer(deps = {}) {
   const input = deps.input || process.stdin;
   const output = deps.output || process.stdout;

@@ -1,7 +1,8 @@
-// Main SolScope inspection orchestrator:
-// Combines direct Solana Mainnet RPC raw-byte mint/Token-2022 decoding, 3-tier holder concentration
-// (RPC live -> RugCheck indexed top-20 -> Jupiter Audit), DexScreener + Raydium v3 pool liquidity,
-// Constant-Product vs Live Jupiter Round-Trip slippage, and deterministic 0-100 Execution Risk scoring.
+// Main SolScope inspection orchestrator (v0.6.0):
+// Combines direct Solana Mainnet RPC raw-byte mint/Token-2022 decoding, 1-hop Ed25519 PDA
+// holder classification, optional Solscan Pro API v2 enrichment (top-5 traders, 1h swaps,
+// CEX/DEX tags, funded_by clusters, 1D/7D/30D trends), DexScreener + Raydium v3 + Jupiter
+// quotes, deterministic 0-100 Execution Risk scoring, AND 14-rule 5-State Risk Signals.
 
 import { isValidSolanaAddress } from "./base58.js";
 import { addCommas, computeExactSharePct, formatTokenAmount, toBigIntAmount } from "./bigint-math.js";
@@ -27,7 +28,9 @@ import {
   fetchMintAccountRaw,
   fetchMultipleAccountsRaw
 } from "./rpc-client.js";
+import { classifyHolderExclusionTags, evaluateTokenSignals } from "./signal-engine.js";
 import { buildSlippageReport } from "./slippage.js";
+import { fetchSolscanTokenBundle, hasSolscanApiKey } from "./solscan-client.js";
 import {
   classifyHolderOwner,
   decodeExtraAccountMetaList,
@@ -39,10 +42,6 @@ const CACHE_TTL_MS = 30_000;
 const CACHE_MAX_ENTRIES = 200;
 const reportCache = new Map();
 
-/**
- * Best-effort upgradeability check of a Token-2022 TransferHook program. Never rejects:
- * an RPC failure yields an "unverified" record (immutable: null) so the token inspection still completes.
- */
 async function inspectHookProgramSafe(programId, opts) {
   try {
     return await inspectProgram(programId, { rpcUrl: opts.rpcUrl });
@@ -62,9 +61,6 @@ async function inspectHookProgramSafe(programId, opts) {
   }
 }
 
-/**
- * Best-effort binary inspection of a Token-2022 TransferHook ExtraAccountMetaList PDA. Never rejects.
- */
 async function inspectExtraAccountMetaListSafe(mint, hookProgramId, opts) {
   let derived;
   try {
@@ -140,18 +136,13 @@ function emptyHolderClassificationSummary(unknownCount = 0) {
   };
 }
 
-/**
- * Enrich top-10 holders (Tier 1 rpc-live and Tier 2 rugcheck-indexed) using batched raw account
- * decoding + 1-hop PDA controller verification and pure-BigInt effective concentration math.
- */
-async function enrichHoldersWithPdaClassification(holders, mintInfo, opts) {
+async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solscanAcctMeta = null) {
   if (!holders || !Array.isArray(holders.topHolders) || holders.topHolders.length === 0) {
     return { ...holders, ...emptyHolderClassificationSummary(0) };
   }
 
   const top10 = holders.topHolders.slice(0, 10).map((h) => ({ ...h, accountFrozen: null }));
 
-  // Step A: decode raw SPL/Token-2022 token accounts for any holder missing h.owner
   const missingOwnerIdxs = [];
   for (let i = 0; i < top10.length; i++) {
     if (!top10[i].owner && top10[i].address) missingOwnerIdxs.push(i);
@@ -169,13 +160,12 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts) {
           top10[idx].owner = decoded.owner;
           top10[idx].accountFrozen = Boolean(decoded.isFrozen);
         } catch {
-          // Leave owner null / accountFrozen null on malformed account
+          // Leave owner null on malformed account
         }
       }
     }
   }
 
-  // Step B: 1-hop owner account fetch for unique off-curve PDA owners
   const offCurveOwners = [];
   const offCurveSet = new Set();
   for (const h of top10) {
@@ -195,14 +185,27 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts) {
     }
   }
 
-  // Classify each holder in top10
   for (const h of top10) {
+    const ssMeta = solscanAcctMeta?.get(h.owner) || solscanAcctMeta?.get(h.address) || null;
+    if (ssMeta) {
+      h.accountLabel = ssMeta.accountLabel || h.knownLabel || null;
+      h.accountTags = ssMeta.accountTags || [];
+      h.fundedBy = ssMeta.fundedBy || null;
+      if (!h.knownLabel && ssMeta.accountLabel) h.knownLabel = ssMeta.accountLabel;
+    } else {
+      h.accountLabel = h.knownLabel || null;
+      h.accountTags = h.accountTags || [];
+      h.fundedBy = h.fundedBy || null;
+    }
     const cls = classifyHolderOwner({
       owner: h.owner,
       knownLabel: h.knownLabel,
       ownerAccount: h.owner ? (ownerAccountMap.get(h.owner) ?? null) : null
     });
     Object.assign(h, cls);
+    const excl = classifyHolderExclusionTags(h);
+    h.isPoolOrDex = excl.isPoolOrDex;
+    h.isCex = excl.isCex;
   }
 
   const totalSupplyBig = toBigIntAmount(mintInfo.supplyRaw);
@@ -295,14 +298,7 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts) {
   };
 }
 
-/**
- * Resolve top-10 holder concentration with exact BigInt percentage against on-chain mint.supply.
- * Priority:
- *  1) Direct Solana RPC getTokenLargestAccounts (preferred when user supplies custom RPC or public allows)
- *  2) RugCheck indexed top-20 holders (recomputed with exact BigInt against live on-chain mint.supply!)
- *  3) Jupiter Tokens v2 audit.topHoldersPercentage summary (for ultra-large stablecoins like USDC/PYUSD)
- */
-function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta }) {
+function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta, solscanHolders }) {
   if (mintInfo.isNativeWrappedSol || mintInfo.supplyRaw === "0") {
     return {
       source: "native-sol",
@@ -317,7 +313,6 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta 
 
   const totalSupplyBig = toBigIntAmount(mintInfo.supplyRaw);
 
-  // Tier 1: Direct RPC getTokenLargestAccounts
   if (rpcLargest.ok && rpcLargest.accounts.length > 0) {
     const top10Raw = rpcLargest.accounts.slice(0, 10);
     let sumTop10 = 0n;
@@ -350,14 +345,54 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta 
     };
   }
 
-  // Tier 2: RugCheck indexed top-20 holders, recomputed with exact BigInt against live on-chain mint.supply!
+  // Optional Solscan /token/holders tier when SOLSCAN_API_KEY is active and public RPC throttles
+  if (Array.isArray(solscanHolders) && solscanHolders.length > 0) {
+    const top10Raw = solscanHolders.slice(0, 10);
+    let sumTop10 = 0n;
+    const topHolders = top10Raw.map((h, i) => {
+      const amtBig = toBigIntAmount(String(h.amount ?? "0"));
+      sumTop10 += amtBig;
+      const share =
+        amtBig <= totalSupplyBig && amtBig > 0n
+          ? computeExactSharePct(amtBig, totalSupplyBig)
+          : { pctNumber: Number(h.percentage || 0), pctFormatted: `${Number(h.percentage || 0).toFixed(2)}%` };
+      return {
+        rank: i + 1,
+        address: h.address || h.token_account || h.owner,
+        owner: h.owner || null,
+        amountRaw: amtBig.toString(),
+        amountDisplay: addCommas(formatTokenAmount(amtBig, mintInfo.decimals, Math.min(mintInfo.decimals, 2))),
+        pct: share.pctNumber,
+        pctFormatted: share.pctFormatted,
+        knownLabel: null,
+        insider: false
+      };
+    });
+    const totalShare =
+      sumTop10 <= totalSupplyBig && sumTop10 > 0n
+        ? computeExactSharePct(sumTop10, totalSupplyBig)
+        : {
+            pctNumber: Math.min(100, topHolders.reduce((acc, h) => acc + h.pct, 0)),
+            pctFormatted: `${Math.min(100, topHolders.reduce((acc, h) => acc + h.pct, 0)).toFixed(2)}%`
+          };
+    return {
+      source: "solscan-indexed",
+      sourceLabel: "Solscan Pro API v2 Holders + Exact On-Chain Supply BigInt",
+      rpcNote: null,
+      totalHolders: jupiterMeta?.holderCount ?? rugCheck.totalHolders ?? null,
+      top10Pct: totalShare.pctNumber,
+      top10PctFormatted: totalShare.pctFormatted,
+      top1Pct: topHolders[0]?.pct ?? 0,
+      topHolders
+    };
+  }
+
   if (rugCheck.ok && rugCheck.holders.length > 0) {
     const top10Raw = rugCheck.holders.slice(0, 10);
     let sumTop10 = 0n;
     const topHolders = top10Raw.map((h, i) => {
       const amtBig = toBigIntAmount(h.amountRaw);
       sumTop10 += amtBig;
-      // Recompute exact percentage using live RPC mint.supply BigInt (falls back to RugCheck pct only if supply < amt)
       const share =
         amtBig <= totalSupplyBig
           ? computeExactSharePct(amtBig, totalSupplyBig)
@@ -384,7 +419,7 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta 
     return {
       source: "rugcheck-indexed",
       sourceLabel: "Indexed Fallback: RugCheck + Exact On-Chain Supply BigInt",
-      rpcNote: `Public RPC getTokenLargestAccounts throttled/blocked (${rpcLargest.reason}); set SOLANA_RPC_URL for direct RPC scan.`,
+      rpcNote: `Public RPC getTokenLargestAccounts throttled/blocked (${rpcLargest.reason}); set SOLANA_RPC_URL or SOLSCAN_API_KEY for direct scan.`,
       totalHolders: jupiterMeta?.holderCount ?? rugCheck.totalHolders ?? null,
       top10Pct: totalShare.pctNumber,
       top10PctFormatted: totalShare.pctFormatted,
@@ -394,12 +429,11 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta 
     };
   }
 
-  // Tier 3: Jupiter Tokens v2 Audit Percentage
   if (typeof jupiterMeta?.topHoldersPctAudit === "number") {
     return {
       source: "jupiter-audit",
       sourceLabel: "Indexed Fallback: Jupiter Tokens v2 Audit Summary",
-      rpcNote: `Public RPC getTokenLargestAccounts throttled/blocked (${rpcLargest.reason}); set SOLANA_RPC_URL for per-account breakdown.`,
+      rpcNote: `Public RPC getTokenLargestAccounts throttled/blocked (${rpcLargest.reason}); set SOLANA_RPC_URL or SOLSCAN_API_KEY for per-account breakdown.`,
       totalHolders: jupiterMeta.holderCount ?? null,
       top10Pct: jupiterMeta.topHoldersPctAudit,
       top10PctFormatted: `${jupiterMeta.topHoldersPctAudit.toFixed(2)}%`,
@@ -411,7 +445,7 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta 
   return {
     source: "unavailable",
     sourceLabel: "Unavailable on unauthenticated public RPC",
-    rpcNote: `Public RPC getTokenLargestAccounts failed (${rpcLargest.reason}). Provide SOLANA_RPC_URL to enable.`,
+    rpcNote: `Public RPC getTokenLargestAccounts failed (${rpcLargest.reason}). Provide SOLANA_RPC_URL or SOLSCAN_API_KEY to enable.`,
     totalHolders: jupiterMeta?.holderCount ?? null,
     top10Pct: null,
     top10PctFormatted: "N/A",
@@ -421,17 +455,288 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta 
 }
 
 /**
+ * Build a deterministic offline mock inspection report (?mock=1) that runs through the EXACT
+ * SAME risk, 5-state signal, integration-readiness, wash-volume, and LazorKit guardrail rules.
+ */
+export function buildMockInspectionReport(mintOrSymbol) {
+  const { mint } = resolveMintInput(mintOrSymbol);
+  const key = String(mintOrSymbol || "").trim();
+  const upper = key.toUpperCase();
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  const isWashDemo = key.includes("7xWashBotDemo") || upper === "SOLC";
+  const isSpoofDemo = key.includes("5xSpoofDemo");
+  const isPumpClean = key.includes("9xPumpCleanDemo") || upper === "GOONM";
+  const isPyusd = upper === "PYUSD" || mint === "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo";
+
+  const resolvedMint = isValidSolanaAddress(mint)
+    ? mint
+    : isWashDemo
+      ? "7xWashBotDemo11111111111111111111111111pump"
+      : isSpoofDemo
+        ? "5xSpoofDemo11111111111111111111111111111111"
+        : isPumpClean
+          ? "9xPumpCleanDemo111111111111111111111111pump"
+          : "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+
+  const identity = isWashDemo
+    ? { mint: resolvedMint, symbol: "SOLC", name: "Solana WashBot Demo", icon: null, isVerified: false, organicScore: 14.2, priceUsd: 0.0012, mcapUsd: 120_000, fdvUsd: 120_000, priceChange24h: -68.5 }
+    : isSpoofDemo
+      ? { mint: resolvedMint, symbol: "USD\u202EC", name: "USD Coin \u2705\u200B", icon: null, isVerified: false, organicScore: 8.0, priceUsd: 0.998, mcapUsd: 450_000, fdvUsd: 450_000, priceChange24h: -19.2 }
+      : isPumpClean
+        ? { mint: resolvedMint, symbol: "GOONM", name: "Goonman Demo", icon: null, isVerified: false, organicScore: 68.4, priceUsd: 0.0000406, mcapUsd: 40_629, fdvUsd: 40_629, priceChange24h: 21.4 }
+        : isPyusd
+          ? { mint: resolvedMint, symbol: "PYUSD", name: "PayPal USD", icon: null, isVerified: true, organicScore: 95.0, priceUsd: 1.0, mcapUsd: 690_000_000, fdvUsd: 690_000_000, priceChange24h: 0.01 }
+          : { mint: resolvedMint, symbol: "BONK", name: "Bonk", icon: null, isVerified: true, organicScore: 96.4, priceUsd: 0.0000184, mcapUsd: 1_420_000_000, fdvUsd: 1_420_000_000, priceChange24h: 3.8 };
+
+  const mintInfo = {
+    mint: resolvedMint,
+    address: resolvedMint,
+    programId: isPyusd ? "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" : "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    tokenStandard: isPyusd ? "Token-2022" : "SPL Token",
+    isToken2022: isPyusd,
+    isNativeWrappedSol: false,
+    accountBytes: isPyusd ? 866 : 82,
+    decimals: isPyusd ? 6 : 5,
+    supplyRaw: "100000000000000",
+    supplyExact: "1000000000",
+    supplyDisplay: "1,000,000,000",
+    isInitialized: true,
+    mintAuthority: isSpoofDemo ? "SpoofAuth1111111111111111111111111111111111" : isPyusd ? "PaxosMint1111111111111111111111111111111111" : null,
+    freezeAuthority: isSpoofDemo ? "SpoofAuth1111111111111111111111111111111111" : isPyusd ? "PaxosFrz11111111111111111111111111111111111" : null,
+    extensions: isPyusd ? [{ typeId: 12, name: "PermanentDelegate", byteLength: 32, data: { delegate: "PaxosDel11111111111111111111111111111111111" } }] : [],
+    extensionSummary: {
+      names: isPyusd ? ["PermanentDelegate"] : [],
+      hasActiveTransferFee: false,
+      transferFeeBps: 0,
+      permanentDelegate: isPyusd ? "PaxosDel11111111111111111111111111111111111" : null,
+      transferHookProgram: null,
+      defaultAccountState: null,
+      isNonTransferable: false,
+      isPaused: false,
+      mintCloseAuthority: null
+    }
+  };
+
+  const sharedFunder = "FunderCluster999999999999999999999999999999";
+  const rawHolders = isWashDemo
+    ? [
+        { rank: 1, address: "PoolVault1111111111111111111111111111111111", owner: "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1", amountRaw: "20000000000000", amountDisplay: "200,000,000", pct: 20.0, pctFormatted: "20.00%", ownerType: "verified-protocol-pda", pdaControllerLabel: "Pump.fun AMM Pool", knownLabel: "Pump.fun AMM Pool", accountLabel: "Pump.fun AMM Pool", accountTags: ["pool", "dex"], fundedBy: null, insider: false },
+        { rank: 2, address: "WashWhaleA111111111111111111111111111111111", owner: "WashWhaleA111111111111111111111111111111111", amountRaw: "38400000000000", amountDisplay: "384,000,000", pct: 38.4, pctFormatted: "38.40%", ownerType: "eoa-wallet", knownLabel: null, accountLabel: null, accountTags: [], fundedBy: sharedFunder, insider: true },
+        { rank: 3, address: "WashWhaleB111111111111111111111111111111111", owner: "WashWhaleB111111111111111111111111111111111", amountRaw: "19200000000000", amountDisplay: "192,000,000", pct: 19.2, pctFormatted: "19.20%", ownerType: "eoa-wallet", knownLabel: null, accountLabel: null, accountTags: [], fundedBy: sharedFunder, insider: true },
+        { rank: 4, address: "WashWhaleC111111111111111111111111111111111", owner: "WashWhaleC111111111111111111111111111111111", amountRaw: "8400000000000", amountDisplay: "84,000,000", pct: 8.4, pctFormatted: "8.40%", ownerType: "eoa-wallet", knownLabel: null, accountLabel: null, accountTags: [], fundedBy: sharedFunder, insider: false }
+      ]
+    : [
+        { rank: 1, address: "PoolVault1111111111111111111111111111111111", owner: "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1", amountRaw: "17400000000000", amountDisplay: "174,000,000", pct: 17.4, pctFormatted: "17.40%", ownerType: "verified-protocol-pda", pdaControllerLabel: "Raydium / Pump AMM", knownLabel: "Raydium AMM Pool", accountLabel: "Raydium AMM Pool", accountTags: ["pool", "dex"], fundedBy: null, insider: false },
+        { rank: 2, address: "BinanceHot111111111111111111111111111111111", owner: "BinanceHot111111111111111111111111111111111", amountRaw: "12600000000000", amountDisplay: "126,000,000", pct: 12.6, pctFormatted: "12.60%", ownerType: "eoa-wallet", knownLabel: "Binance Hot Wallet", accountLabel: "Binance Hot Wallet", accountTags: ["cex", "exchange"], fundedBy: null, insider: false },
+        { rank: 3, address: "HolderEoa1111111111111111111111111111111111", owner: "HolderEoa1111111111111111111111111111111111", amountRaw: "4100000000000", amountDisplay: "41,000,000", pct: 4.1, pctFormatted: "4.10%", ownerType: "eoa-wallet", knownLabel: "FOMO Trader", accountLabel: "FOMO Trader", accountTags: ["fomo"], fundedBy: "DistinctFunderA1111111111111111111111111111", insider: false },
+        { rank: 4, address: "HolderEoa2222222222222222222222222222222222", owner: "HolderEoa2222222222222222222222222222222222", amountRaw: "3200000000000", amountDisplay: "32,000,000", pct: 3.2, pctFormatted: "3.20%", ownerType: "eoa-wallet", knownLabel: null, accountLabel: null, accountTags: [], fundedBy: "DistinctFunderB2222222222222222222222222222", insider: false }
+      ];
+
+  const topHolders = rawHolders.map((h) => ({ ...h, ...classifyHolderExclusionTags(h) }));
+  const top10Pct = Math.round(topHolders.reduce((s, h) => s + h.pct, 0) * 100) / 100;
+  const poolPct = Math.round(topHolders.filter((h) => h.isPoolOrDex).reduce((s, h) => s + h.pct, 0) * 100) / 100;
+  const effPct = Math.round((top10Pct - poolPct) * 100) / 100;
+
+  const holders = {
+    source: "mock-fixture",
+    sourceLabel: "Offline Mock Fixture (Solscan Pro API v2 + 1-Hop PDA)",
+    rpcNote: "Mock demo mode (?mock=1) — running the exact same SolScope rule & signal engine with zero outbound calls.",
+    totalHolders: isWashDemo ? 142 : isPumpClean ? 436 : 925_000,
+    top10Pct,
+    top10PctFormatted: `${top10Pct.toFixed(2)}%`,
+    top1Pct: topHolders[0].pct,
+    effectiveTop10Pct: effPct,
+    effectiveTop10PctFormatted: `${effPct.toFixed(2)}%`,
+    verifiedProtocolVaultCount: 1,
+    verifiedProtocolVaultPct: poolPct,
+    verifiedProtocolVaultPctFormatted: `${poolPct.toFixed(2)}%`,
+    eoaWalletCount: topHolders.length - 1,
+    distinctOwnerCount: topHolders.length,
+    topOwnerPct: topHolders[0].pct,
+    topOwnerPctFormatted: topHolders[0].pctFormatted,
+    topHolders
+  };
+
+  const pools = isWashDemo
+    ? {
+        poolCount: 1,
+        totalLiquidityUsd: 8_200,
+        totalVolume24hUsd: 210_000,
+        topPoolLiquidityUsd: 8_200,
+        topPoolDex: "pumpswap",
+        topPools: [{ source: "mock", dexId: "pumpswap", poolType: "CPMM", pairAddress: "MockPoolWash111", url: "https://dexscreener.com", baseSymbol: "SOLC", quoteSymbol: "SOL", priceUsd: 0.0012, liquidityUsd: 8_200, volume24hUsd: 210_000, buys24h: 190, sells24h: 34, buys5m: 12, sells5m: 41, priceChange5m: -54.2, priceChange24h: -68.5, pairCreatedAt: Date.now() - 5 * 3600 * 1000, feeRateBps: 25 }]
+      }
+    : isPumpClean
+      ? {
+          poolCount: 2,
+          totalLiquidityUsd: 12_435,
+          totalVolume24hUsd: 48_920,
+          topPoolLiquidityUsd: 10_200,
+          topPoolDex: "pumpswap",
+          topPools: [{ source: "mock", dexId: "pumpswap", poolType: "CPMM", pairAddress: "MockPoolPump111", url: "https://dexscreener.com", baseSymbol: "GOONM", quoteSymbol: "SOL", priceUsd: 0.0000406, liquidityUsd: 12_435, volume24hUsd: 48_920, buys24h: 320, sells24h: 295, buys5m: 34, sells5m: 38, priceChange5m: -13.3, priceChange24h: 21.4, pairCreatedAt: Date.now() - 2 * 3600 * 1000, feeRateBps: 25 }]
+        }
+      : {
+          poolCount: 5,
+          totalLiquidityUsd: 4_850_000,
+          totalVolume24hUsd: 24_900_000,
+          topPoolLiquidityUsd: 2_100_000,
+          topPoolDex: "raydium",
+          topPools: [{ source: "mock", dexId: "raydium", poolType: "Concentrated", pairAddress: "MockPoolBonk111", url: "https://dexscreener.com", baseSymbol: identity.symbol, quoteSymbol: "SOL", priceUsd: identity.priceUsd, liquidityUsd: 2_100_000, volume24hUsd: 11_400_000, buys24h: 4820, sells24h: 4510, buys5m: 64, sells5m: 58, priceChange5m: 0.4, priceChange24h: identity.priceChange24h, pairCreatedAt: Date.now() - 365 * 86400 * 1000, feeRateBps: 25 }]
+        };
+
+  const slippage = {
+    topPoolLiquidityUsd: pools.topPoolLiquidityUsd,
+    lpFeeBpsUsed: 25,
+    transferFeeBpsUsed: 0,
+    effective10kRoundTripBps: isWashDemo ? 2480 : isPumpClean ? 1650 : 28.4,
+    rows: [
+      { tradeUsd: 100, constantProduct: { available: true, oneWayImpactBps: isWashDemo ? 120 : 1.2, roundTripModelBps: isWashDemo ? 290 : 52.4, roundTripLossUsd: isWashDemo ? 2.9 : 0.52 }, jupiterLive: { available: true, roundTripBps: isWashDemo ? 310 : 12.1, roundTripLossUsd: isWashDemo ? 3.1 : 0.12, quoteSymbol: "USDC", buyRoute: ["Raydium CLMM"] }, modelVsLiveDeltaBps: isWashDemo ? 20 : -40.3 },
+      { tradeUsd: 1000, constantProduct: { available: true, oneWayImpactBps: isWashDemo ? 1080 : 9.5, roundTripModelBps: isWashDemo ? 2210 : 69.0, roundTripLossUsd: isWashDemo ? 221.0 : 6.9 }, jupiterLive: { available: true, roundTripBps: isWashDemo ? 2350 : 18.4, roundTripLossUsd: isWashDemo ? 235.0 : 1.84, quoteSymbol: "USDC", buyRoute: ["Raydium CLMM", "Whirlpool"] }, modelVsLiveDeltaBps: isWashDemo ? 140 : -50.6 },
+      { tradeUsd: 10000, constantProduct: { available: true, oneWayImpactBps: isWashDemo ? 5500 : 95.0, roundTripModelBps: isWashDemo ? 11050 : 240.0, roundTripLossUsd: isWashDemo ? 11050 : 240 }, jupiterLive: { available: true, roundTripBps: isWashDemo ? 2480 : 28.4, roundTripLossUsd: isWashDemo ? 2480 : 28.4, quoteSymbol: "USDC", buyRoute: ["Raydium CLMM", "Meteora DLMM"] }, modelVsLiveDeltaBps: isWashDemo ? -8570 : -211.6 }
+    ]
+  };
+
+  const solscan = {
+    enabled: true,
+    mode: "mock-demo",
+    endpointsCalled: [
+      "mock:/v2.0/token/meta",
+      "mock:/v2.0/token/statistic",
+      "mock:/v2.0/token/holders",
+      "mock:/v2.0/account/metadata/multi",
+      "mock:/v2.0/token/defi/activities",
+      "mock:/v2.0/token/historical-data",
+      "mock:/v2.0/token/price-ohlcv"
+    ],
+    statistic: {
+      liquidityUsd: pools.totalLiquidityUsd,
+      marketCapUsd: identity.mcapUsd,
+      numPool: pools.poolCount,
+      buyVolume5m: pools.topPools[0].buys5m,
+      sellVolume5m: pools.topPools[0].sells5m,
+      price5mChangePct: pools.topPools[0].priceChange5m,
+      traderTop5VolumePct24h: isWashDemo ? 99.42 : isSpoofDemo ? 88.1 : isPumpClean ? 7.7 : 24.91,
+      holderTop1BalancePct: topHolders[0].pct,
+      firstListingTime: Math.floor(pools.topPools[0].pairCreatedAt / 1000),
+      updatedTime: nowSec,
+      platform: isWashDemo || isPumpClean ? "pumpfun" : isSpoofDemo ? "raydium_launchlab" : null
+    },
+    topTraders1h: {
+      totalSwaps: isWashDemo ? 186 : 199,
+      uniqueTraders: isWashDemo ? 9 : 142,
+      totalVolumeUsd: isWashDemo ? 41_200 : 128_450,
+      coverageMinutes: isWashDemo ? 58 : 7,
+      truncatedAtLimit: !isWashDemo,
+      traders: isWashDemo
+        ? [
+            { address: "WashBot111111111111111111111111111111111111", swaps: 64, buyUsd: 9800, sellUsd: 9950, volumeUsd: 19750, sharePct: 47.94 },
+            { address: "WashBot222222222222222222222222222222222222", swaps: 52, buyUsd: 7200, sellUsd: 7100, volumeUsd: 14300, sharePct: 34.71 },
+            { address: "WashBot333333333333333333333333333333333333", swaps: 38, buyUsd: 3100, sellUsd: 3050, volumeUsd: 6150, sharePct: 14.93 }
+          ]
+        : [
+            { address: "TraderA111111111111111111111111111111111111", swaps: 4, buyUsd: 5420, sellUsd: 4890, volumeUsd: 10310, sharePct: 8.03 },
+            { address: "TraderB222222222222222222222222222222222222", swaps: 3, buyUsd: 3910, sellUsd: 3120, volumeUsd: 7030, sharePct: 5.47 },
+            { address: "TraderC333333333333333333333333333333333333", swaps: 2, buyUsd: 2650, sellUsd: 2800, volumeUsd: 5450, sharePct: 4.24 }
+          ]
+    },
+    history:
+      isWashDemo || isPumpClean || isSpoofDemo
+        ? null
+        : {
+            window: "30D",
+            holdersStart: 882_000,
+            holdersEnd: 925_000,
+            holdersChangePct: 4.88,
+            supplyChangePct: 0.0,
+            volumeEarlierAvgUsd: 21_500_000,
+            volumeRecentAvgUsd: 24_900_000,
+            volumeRecentToEarlierRatio: 1.16,
+            priceDrawdownPct: -18.4,
+            candleCount: 30,
+            historyDaysCount: 30
+          }
+  };
+
+  const risk = computeExecutionRisk({
+    transferHookProgram: null,
+    mintInfo,
+    holders,
+    pools,
+    slippage,
+    jupiterMeta: { isVerified: identity.isVerified }
+  });
+
+  const signals = evaluateTokenSignals({ identity, mintInfo, holders, pools, solscan });
+
+  const report = {
+    schemaVersion: "1.0.0",
+    toolVersion: VERSION,
+    inspectedAt: new Date().toISOString(),
+    elapsedMs: 4,
+    fromCache: false,
+    mockMode: true,
+    identity,
+    mint: mintInfo,
+    transferHookProgram: null,
+    holders,
+    pools,
+    slippage,
+    risk,
+    signals,
+    solscan: {
+      enabled: true,
+      mode: "mock-demo",
+      statistic: solscan.statistic,
+      topTraders1h: solscan.topTraders1h,
+      history: solscan.history
+    },
+    telemetry: {
+      rpcEndpoint: "mock://offline-fixture",
+      rpcSlot: 389412880,
+      rpcMintLatencyMs: 1,
+      dexScreenerOk: true,
+      dexScreenerLatencyMs: 1,
+      raydiumOk: true,
+      jupiterMetaOk: true,
+      rugCheckOk: true,
+      solscanEnabled: true,
+      dataMode: "mock-demo",
+      endpointsCalled: solscan.endpointsCalled
+    }
+  };
+  report.integrationReadiness = buildIntegrationReadiness(report);
+  report.marketInsights = buildMarketInsights({
+    identity,
+    mintInfo,
+    holders,
+    pools,
+    slippage,
+    risk,
+    solscan,
+    signals
+  });
+  report.lazorkitGuard = evaluateLazorKitGuard(report, { amountUsd: 1000, action: "swap", preset: "agent-wallet" });
+  report.microscopeAlert = buildMicroscopeAlert(report);
+  return report;
+}
+
+/**
  * Inspect any Solana mainnet SPL Token or Token-2022 mint.
  * @param {string} mintOrSymbol
- * @param {{ rpcUrl?: string, enableLiveQuotes?: boolean, fresh?: boolean }} [opts]
+ * @param {{ rpcUrl?: string, enableLiveQuotes?: boolean, fresh?: boolean, mock?: boolean, historyWindow?: string }} [opts]
  */
 export async function inspectToken(mintOrSymbol, opts = {}) {
+  if (opts.mock) {
+    return buildMockInspectionReport(mintOrSymbol);
+  }
+
   const { mint, preset } = resolveMintInput(mintOrSymbol);
   if (!isValidSolanaAddress(mint)) {
     throw new Error(`Invalid Solana mint address or preset symbol: "${mintOrSymbol}"`);
   }
 
-  const cacheKey = `${mint}|${opts.rpcUrl || ""}|${opts.enableLiveQuotes !== false}`;
+  const cacheKey = `${mint}|${opts.rpcUrl || ""}|${opts.enableLiveQuotes !== false}|${opts.historyWindow || ""}|${hasSolscanApiKey()}`;
   if (!opts.fresh) {
     const cached = reportCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
@@ -440,24 +745,31 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   }
 
   const t0 = Date.now();
+  const endpointsCalled = [
+    "rpc:getAccountInfo",
+    "rpc:getTokenLargestAccounts",
+    "dexscreener:/latest/dex/tokens/:mint",
+    "raydium:/pools/info/mint",
+    "jupiter:/tokens/v2/search",
+    "rugcheck:/v1/tokens/:mint/report"
+  ];
 
-  // Stage 1: Fire RPC Mint decode + Largest Accounts + DexScreener + Raydium + Jupiter Meta + RugCheck concurrently
-  const [rawMint, rpcLargest, dexRes, raydiumRes, jupMetaRes, rugRes] = await Promise.all([
+  const [rawMint, rpcLargest, dexRes, raydiumRes, jupMetaRes, rugRes, solscanBundle] = await Promise.all([
     fetchMintAccountRaw(mint, { rpcUrl: opts.rpcUrl }),
     fetchLargestAccountsRpc(mint, { rpcUrl: opts.rpcUrl }),
     fetchDexScreenerPools(mint),
     fetchRaydiumPools(mint),
     fetchJupiterTokenMeta(mint),
-    fetchRugCheckHolders(mint)
+    fetchRugCheckHolders(mint),
+    fetchSolscanTokenBundle(mint, { historyWindow: opts.historyWindow })
   ]);
 
-  // Decode raw base64 SPL / Token-2022 bytes
+  if (solscanBundle.enabled && solscanBundle.endpointsCalled.length > 0) {
+    endpointsCalled.push(...solscanBundle.endpointsCalled);
+  }
+
   const mintInfo = decodeMintAccount(mint, rawMint.base64, rawMint.owner);
 
-  // Stage 2 concurrent tasks:
-  // - TransferHook program upgradeability + ExtraAccountMetaList PDA (only when hookProgramId != null)
-  // - Live epoch lookup (ONLY for Token-2022 mints carrying TransferFeeConfig; 0 extra RPC for SPL tokens)
-  // - 1-hop PDA controller enrichment on top-10 holders (Tier 1 rpc-live & Tier 2 rugcheck-indexed)
   const hookProgramId = mintInfo.isToken2022 ? mintInfo.extensionSummary.transferHookProgram : null;
   const hookPromise = hookProgramId ? inspectHookProgramSafe(hookProgramId, opts) : Promise.resolve(null);
   const extraMetaPromise = hookProgramId
@@ -468,17 +780,17 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     ? mintInfo.extensions.find((e) => e.name === "TransferFeeConfig")
     : null;
   const epochPromise = transferFeeExt ? fetchEpochInfo({ rpcUrl: opts.rpcUrl }) : Promise.resolve(null);
+  if (transferFeeExt) endpointsCalled.push("rpc:getEpochInfo");
 
-  // Holder concentration (3-tier provenance) + concurrent 1-hop PDA controller enrichment
   const baseHolders = buildHolderConcentration({
     mintInfo,
     rpcLargest,
     rugCheck: rugRes,
-    jupiterMeta: jupMetaRes.token
+    jupiterMeta: jupMetaRes.token,
+    solscanHolders: solscanBundle.holders
   });
-  const holdersPromise = enrichHoldersWithPdaClassification(baseHolders, mintInfo, opts);
+  const holdersPromise = enrichHoldersWithPdaClassification(baseHolders, mintInfo, opts, solscanBundle.accountMeta);
 
-  // Merge DexScreener pools with Raydium v3 feeRate & poolType enrichment
   const enrichedPools = dexRes.pools.map((p) => {
     const ray = raydiumRes.byId.get(p.pairAddress);
     if (ray) {
@@ -496,7 +808,6 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   const totalVolume24hUsd = enrichedPools.reduce((sum, p) => sum + (p.volume24hUsd || 0), 0);
   const topPool = topPools[0] || null;
 
-  // Resolve live epoch BEFORE slippage so TransferFeeConfig uses the true epoch-active bps
   const currentEpoch = await epochPromise;
   if (currentEpoch != null && transferFeeExt?.data) {
     const schedule = evaluateTransferFeeSchedule(transferFeeExt.data, currentEpoch);
@@ -508,7 +819,6 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     }
   }
 
-  // Estimate SOL USD price (needed only when quoting USDC against WSOL)
   let solUsdPrice = 150;
   if (mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v") {
     const wsolMeta = await fetchJupiterTokenMeta(WSOL_MINT);
@@ -521,7 +831,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     }
   }
 
-  // Stage 2: Build Constant-Product + Live Jupiter Round-Trip Slippage Report
+  if (opts.enableLiveQuotes !== false) endpointsCalled.push("jupiter:/swap/v1/quote");
   const slippage = await buildSlippageReport({
     mint,
     topPoolLiquidityUsd: topPool?.liquidityUsd || 0,
@@ -531,7 +841,6 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     enableLiveQuotes: opts.enableLiveQuotes !== false
   });
 
-  // Resolve clean display identity (Token-2022 inline metadata -> Jupiter -> DexScreener -> Preset)
   const inlineMeta = mintInfo.extensionSummary.inlineMetadata;
   const dexTop = topPools.find((p) => p.baseSymbol);
   const resolvedPrice = jupMetaRes.token?.usdPrice ?? topPool?.priceUsd ?? null;
@@ -543,21 +852,23 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     mint,
     symbol:
       jupMetaRes.token?.symbol ||
+      solscanBundle.meta?.symbol ||
       inlineMeta?.symbol ||
       dexTop?.baseSymbol ||
       preset?.symbol ||
       mint.slice(0, 6),
     name:
       jupMetaRes.token?.name ||
+      solscanBundle.meta?.name ||
       inlineMeta?.name ||
       dexTop?.baseName ||
       preset?.name ||
       "Unknown Solana Token",
-    icon: jupMetaRes.token?.icon || null,
+    icon: jupMetaRes.token?.icon || solscanBundle.meta?.icon || null,
     isVerified: jupMetaRes.token?.isVerified ?? (preset ? true : false),
     organicScore: jupMetaRes.token?.organicScore ?? null,
     priceUsd: resolvedPrice,
-    mcapUsd: jupMetaRes.token?.mcapUsd ?? onChainFdv ?? topPool?.marketCapUsd ?? null,
+    mcapUsd: jupMetaRes.token?.mcapUsd ?? solscanBundle.statistic?.marketCapUsd ?? onChainFdv ?? topPool?.marketCapUsd ?? null,
     fdvUsd: jupMetaRes.token?.fdvUsd ?? onChainFdv ?? topPool?.fdvUsd ?? null,
     priceChange24h: topPool?.priceChange24h ?? null
   };
@@ -580,7 +891,6 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     ? { ...rawHookProgram, extraAccountMetaList }
     : null;
 
-  // Stage 3: Deterministic 0-100 Execution Risk Score
   const risk = computeExecutionRisk({
     transferHookProgram,
     mintInfo,
@@ -590,12 +900,21 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     jupiterMeta: jupMetaRes.token
   });
 
+  const signals = evaluateTokenSignals({
+    identity,
+    mintInfo,
+    holders,
+    pools: poolsSummary,
+    solscan: solscanBundle
+  });
+
   const report = {
     schemaVersion: "1.0.0",
     toolVersion: VERSION,
     inspectedAt: new Date().toISOString(),
     elapsedMs: Date.now() - t0,
     fromCache: false,
+    mockMode: false,
     identity,
     mint: mintInfo,
     transferHookProgram,
@@ -603,6 +922,14 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     pools: poolsSummary,
     slippage,
     risk,
+    signals,
+    solscan: {
+      enabled: solscanBundle.enabled,
+      mode: solscanBundle.mode,
+      statistic: solscanBundle.statistic,
+      topTraders1h: solscanBundle.topTraders1h,
+      history: solscanBundle.history
+    },
     telemetry: {
       rpcEndpoint: rawMint.endpoint,
       rpcSlot: rawMint.slot,
@@ -611,7 +938,10 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
       dexScreenerLatencyMs: dexRes.latencyMs,
       raydiumOk: raydiumRes.ok,
       jupiterMetaOk: jupMetaRes.ok,
-      rugCheckOk: rugRes.ok
+      rugCheckOk: rugRes.ok,
+      solscanEnabled: solscanBundle.enabled,
+      dataMode: solscanBundle.mode,
+      endpointsCalled: [...new Set(endpointsCalled)]
     }
   };
   report.integrationReadiness = buildIntegrationReadiness(report);
@@ -621,12 +951,13 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     holders,
     pools: poolsSummary,
     slippage,
-    risk
+    risk,
+    solscan: solscanBundle,
+    signals
   });
   report.lazorkitGuard = evaluateLazorKitGuard(report, { amountUsd: 1000, action: "swap", preset: "agent-wallet" });
   report.microscopeAlert = buildMicroscopeAlert(report);
 
-  // Bounded cache: evict oldest entries so a long-running server cannot grow without limit.
   while (reportCache.size >= CACHE_MAX_ENTRIES) {
     reportCache.delete(reportCache.keys().next().value);
   }

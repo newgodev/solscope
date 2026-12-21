@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SolScope — Solana Token Risk, Token-2022 &amp; Slippage Inspector</title>
+  <title>SolScope — Solana Token Risk Signals, Token-2022 &amp; Launchpad Radar</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -27,16 +27,17 @@
         </svg>
       </div>
       <div>
-        <div class="brand-title">SolScope <span class="version-pill">v0.5 · AI Agent Firewall</span></div>
-        <div class="brand-sub">Live Solana Mainnet Risk, Token-2022 TLV &amp; Multi-Size Slippage Inspector</div>
+        <div class="brand-title">SolScope <span class="version-pill">v0.6 · Solscan Hybrid Signals</span></div>
+        <div class="brand-sub">Live Solana Mainnet Risk Signals, Token-2022 TLV, Launchpad Radar &amp; Multi-Size Slippage</div>
       </div>
     </div>
 
     <div class="topbar-right">
       <div class="status-pill" id="networkStatus">
         <span class="pulse-dot"></span>
-        <span>Mainnet-Beta · Zero API Key</span>
+        <span id="networkPulseText">Mainnet-Beta · Zero API Key</span>
       </div>
+      <button class="btn-ghost" id="mockModeToggle" type="button" title="Toggle offline ?mock=1 fixture mode (runs exact same rules with zero API keys)">Mode: Live</button>
       <button class="btn-ghost" id="exportJsonBtn" disabled title="Download raw JSON inspection report">Export JSON</button>
     </div>
   </header>
@@ -44,6 +45,7 @@
   <main class="container">
     <nav class="mode-tabs" role="tablist" aria-label="Inspector mode">
       <button type="button" class="mode-tab active" id="tabSingle" role="tab" aria-selected="true" data-mode="single">Single Inspect</button>
+      <button type="button" class="mode-tab" id="tabScan" role="tab" aria-selected="false" data-mode="scan">Scan New Tokens</button>
       <button type="button" class="mode-tab" id="tabCompare" role="tab" aria-selected="false" data-mode="compare">Compare 2 Tokens</button>
       <button type="button" class="mode-tab" id="tabProgram" role="tab" aria-selected="false" data-mode="program">Program Inspector</button>
     </nav>
@@ -51,7 +53,7 @@
     <section class="search-panel card" id="singleSearchPanel">
       <form id="inspectForm" class="search-form" autocomplete="off">
         <div class="input-wrap">
-          <span class="input-icon">⌕</span>
+          <span class="input-icon">◎</span>
           <input
             id="mintInput"
             type="text"
@@ -67,6 +69,36 @@
         <span class="presets-label">1-Click Presets:</span>
         <div id="presetButtons" class="preset-pills"></div>
       </div>
+    </section>
+
+    <section class="search-panel card hidden" id="scanSearchPanel">
+      <form id="scanForm" class="scan-form" autocomplete="off">
+        <div class="scan-field">
+          <label for="scanPlatform">Launchpad</label>
+          <select id="scanPlatform" class="policy-select">
+            <option value="all">Any launchpad / DEX</option>
+            <option value="pumpfun">Pump.fun</option>
+            <option value="raydium_launchlab">Raydium LaunchLab</option>
+            <option value="meteora">Meteora</option>
+            <option value="moonshot">Moonshot</option>
+            <option value="letsbonk">LetsBonk</option>
+          </select>
+        </div>
+        <div class="scan-field">
+          <label for="scanMinLiq">Min Liquidity (USD)</label>
+          <input id="scanMinLiq" class="text-input compact-input" type="number" min="0" step="1000" value="5000" />
+        </div>
+        <div class="scan-field">
+          <label for="scanMinVol">Min 24h Vol (USD)</label>
+          <input id="scanMinVol" class="text-input compact-input" type="number" min="0" step="1000" value="10000" />
+        </div>
+        <div class="scan-field">
+          <label for="scanLimit">Limit</label>
+          <input id="scanLimit" class="text-input compact-input" type="number" min="1" max="30" value="20" />
+        </div>
+        <button type="submit" class="btn-primary" id="scanBtn">Scan New Tokens</button>
+      </form>
+      <div class="panel-hint">Screens newest Solana tokens in 2 calls via Solscan Pro API v2 (when SOLSCAN_API_KEY is set) or live DexScreener discovery (zero API key), evaluating 9 risk signals per token.</div>
     </section>
 
     <section class="search-panel card hidden" id="compareSearchPanel">
@@ -92,7 +124,7 @@
       <div class="loading-text">
         <div class="loading-title" id="loadingTitle">Querying Solana Mainnet...</div>
         <div class="loading-steps" id="loadingSub">
-          Decoding raw mint &amp; Token-2022 TLV bytes → Aggregating DEX pools → Quoting live Jupiter $100 / $1K / $10K round trips
+          Decoding raw mint &amp; Token-2022 TLV bytes · Evaluating 14 transparent risk signals · Quoting live Jupiter round trips
         </div>
       </div>
     </section>
@@ -100,7 +132,7 @@
     <section id="errorBanner" class="error-banner card hidden" role="alert"></section>
 
     <div id="dashboard" class="dashboard hidden">
-      <!-- v0.5.0 Plain-English Verdict + Wash Volume + LazorKit AI-Agent Guardrail -->
+      <!-- Plain-English Verdict + Wash Volume + LazorKit AI-Agent Guardrail -->
       <section class="card v05-guard-panel" id="v05GuardPanel">
         <div class="v05-guard-top">
           <div>
@@ -117,8 +149,9 @@
         <div class="v05-metrics-strip">
           <div class="v05-pill"><span>Wash Volume:</span> <strong id="v05WashStatus">—</strong></div>
           <div class="v05-pill"><span>24h Vol/Liq:</span> <strong id="v05VolLiq">—</strong></div>
+          <div class="v05-pill"><span>Top-5 Traders:</span> <strong id="v06Top5Traders">—</strong></div>
           <div class="v05-pill"><span>Organic TVL:</span> <strong id="v05OrganicTvl">—</strong></div>
-          <div class="v05-pill"><span>MCP Brief:</span> <strong>~85% fewer tokens</strong></div>
+          <div class="v05-pill"><span>Data Mode:</span> <strong id="v06DataMode">—</strong></div>
           <button type="button" class="btn-tiny" id="copyLazorKitBtn">Copy LazorKit JSON</button>
           <button type="button" class="btn-tiny" id="copyMcpBtn">Copy MCP Config</button>
         </div>
@@ -227,6 +260,18 @@
         </article>
       </section>
 
+      <!-- v0.6.0 5-State Risk Signals Matrix (Signals, not just a score) -->
+      <section class="card signals-card" id="signalsPanel">
+        <div class="card-head">
+          <div>
+            <h2>5-State Risk Signals Matrix</h2>
+            <p class="card-subtitle">Every signal shows evidence, threshold, window &amp; source — missing data is marked Unavailable, never counted as 0 or safe</p>
+          </div>
+          <div class="signals-counts" id="signalsCounts"></div>
+        </div>
+        <div class="signals-grid" id="signalsGrid"></div>
+      </section>
+
       <!-- Multi-Size Slippage Comparison -->
       <section class="card slippage-card">
         <div class="card-head">
@@ -270,7 +315,7 @@
         <div id="readinessBody" class="readiness-body"></div>
       </section>
 
-      <!-- Bottom Split: Holder Concentration + Active Solana DEX Pools -->
+      <!-- Bottom Split: Holder Concentration (with zero-request toggles) + Active Solana DEX Pools -->
       <section class="split-grid">
         <article class="card">
           <div class="card-head">
@@ -279,6 +324,18 @@
               <p class="card-subtitle" id="holderProvenance">—</p>
             </div>
             <div class="big-stat" id="top10BigStat">—</div>
+          </div>
+
+          <div class="holder-filter-bar" id="holderFilterBar">
+            <label class="toggle-chip">
+              <input type="checkbox" id="excludePoolsToggle" checked />
+              <span>Exclude pools &amp; DEX accounts</span>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="excludeCexToggle" />
+              <span>Exclude exchanges (CEX)</span>
+            </label>
+            <span class="dim small-note-inline">0 extra API calls</span>
           </div>
 
           <div id="effectiveTop10Pill" class="effective-top10-pill">Effective Top-10: N/A</div>
@@ -312,9 +369,48 @@
         </article>
       </section>
 
+      <!-- v0.6.0 Top Traders (Last 1h) & Historical Trend Windows -->
+      <section class="split-grid" id="tradersHistorySection">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Top Traders (Last 1h · Deduplicated Swaps)</h2>
+              <p class="card-subtitle" id="topTradersSubtitle">Solscan /token/defi/activities with trans_id aggregator deduplication</p>
+            </div>
+            <span class="badge" id="topTradersBadge">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th>Wallet</th>
+                  <th>Swaps</th>
+                  <th>Buy / Sell</th>
+                  <th>Volume</th>
+                  <th>Share</th>
+                </tr>
+              </thead>
+              <tbody id="topTradersBody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Historical Trends (1D / 7D / 30D)</h2>
+              <p class="card-subtitle" id="historySubtitle">Holder retention, volume decay, supply drift &amp; drawdown</p>
+            </div>
+            <span class="badge" id="historyWindowBadge">—</span>
+          </div>
+          <div id="historyTrendsBody" class="history-trends-grid"></div>
+        </article>
+      </section>
+
       <footer class="telemetry-bar" id="telemetryBar"></footer>
     </div>
 
+    <div id="scanResult" class="dashboard hidden"></div>
     <div id="compareResult" class="dashboard hidden"></div>
     <div id="programResult" class="dashboard hidden"></div>
   </main>

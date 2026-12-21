@@ -4,6 +4,18 @@
 
 Built for **Superteam Vietnam — Build Station: Winter Challenge** (`Dec 2026 – Jan 2027`).
 
+## What's New in v0.6.0 — Solscan Pro API v2 Hybrid Engine, 5-State Signals & Launchpad Radar
+
+Built on **Superteam Vietnam × Solscan Build Station** on-chain data architecture while preserving SolScope's **zero-dependency, zero-API-key** core:
+
+| Feature | What it does |
+|---|---|
+| **14-Rule 5-State Risk Signals Matrix (`src/signal-engine.js`)** | "Signals, not just a score" — every check emits `alert` / `observation` / `pass` / `unavailable` / `not_applicable` with exact value, window, threshold & source. **Missing data is never counted as `0` or safe.** Adds Unicode/RTL/fake-checkmark name-spoofing detection, 5-minute dump detection (`sells > 2.5x buys` & `-50%`), liquidity/MCap ratio floor, launchpad origin, and shared-funder insider clustering. |
+| **Launchpad New-Token Radar (`solscope scan`, `GET /api/scan`, 4th UI Tab)** | Screens up to 20–30 newest Solana tokens filtered by Launchpad (`Pump.fun`, `Raydium LaunchLab`, `Meteora`, `Moonshot`, `LetsBonk`), liquidity & 24h volume with 9-rule triage. Uses Solscan `/token/list-v2` + `/token/meta/multi` when `SOLSCAN_API_KEY` is set, and automatically falls back to live zero-key DexScreener Solana discovery when unset. |
+| **Optional Solscan Pro API v2 Hybrid Proxy (`src/solscan-client.js`)** | Server-side `SOLSCAN_API_KEY` (never exposed to browser) unlocks Top-5 trader 24h volume share (`trader_top_5_volume_pct_24h`), deduplicated 1h top traders (`trans_id` max-USD aggregator dedup), CEX/DEX holder labels + `funded_by` sybil cluster detection, 1D/7D/30D historical trend signals, and Free Level 1 Network Pulse (`/api/network-pulse`). |
+| **Zero-Request Holder Exclusion Toggles** | Interactive `Exclude pools & DEX accounts` and `Exclude exchanges (CEX)` toggles in the Web UI strike through excluded accounts and recompute Top-1 & Top-10 concentration live with **0 extra API calls** (unlabelled & team wallets stay fail-closed). |
+| **Offline Judge Demo Mode (`?mock=1` / `--mock`) & 5th MCP Tool** | Deterministic fixtures run through the exact same signal/risk/policy rules for instant zero-key demos (including clean Pump.fun launch, 99.4% top-5 wash bot, and RTL-spoofed honeypot), plus `solscope_scan_tokens` MCP tool. |
+
 ## What's New in v0.5.0 — Zero-Dep AI-Agent Firewall, Token-Frugal MCP & LazorKit Guardrail
 
 | Feature | What it does |
@@ -56,7 +68,7 @@ node bin/solscope.js diff before.json --live --fail-on-regression
 
 # Dashboard (default http://127.0.0.1:8797) and tests
 node src/server.js
-npm test                      # 110 offline deterministic tests, zero network
+npm test                      # 136 offline deterministic tests, zero network, zero network
 node test/mainnet-smoke.test.js
 ```
 

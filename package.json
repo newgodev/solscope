@@ -1,40 +1,40 @@
 {
-  "name": "solscope",
-  "version": "0.5.0",
-  "description": "Zero-API-key, zero-dependency Solana Token-2022 & LP Risk Scanner, Wash-Volume Detector, Token-Frugal MCP Server, LazorKit AI-Agent Wallet Guardrail & CI Policy Gate",
-  "type": "module",
-  "license": "MIT",
-  "engines": {
-    "node": ">=20.0.0"
-  },
-  "bin": {
-    "solscope": "./bin/solscope.js"
-  },
-  "scripts": {
-    "start": "node src/server.js",
-    "cli": "node bin/solscope.js",
-    "test": "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js",
-    "test:smoke": "node test/mainnet-smoke.test.js",
-    "mcp": "node bin/solscope.js mcp"
-  },
-  "keywords": [
-    "solana",
-    "spl-token",
-    "token-2022",
-    "defi",
-    "slippage",
-    "jupiter",
-    "dexscreener",
-    "superteam-vietnam",
-    "sarif",
-    "ci",
-    "policy",
-    "github-action",
-    "mcp",
-    "lazorkit",
-    "ai-agent",
-    "microscope",
-    "wash-volume",
-    "guardrail"
-  ]
+    "name":  "solscope",
+    "version":  "0.6.0",
+    "description":  "Zero-API-key (with optional Solscan Pro API v2 Hybrid Engine), zero-dependency Solana Token-2022 Risk Signals, Launchpad Radar, Wash-Volume Forensics, Token-Frugal MCP Server, LazorKit Guardrail \u0026 CI Policy Gate",
+    "type":  "module",
+    "license":  "MIT",
+    "engines":  {
+                    "node":  "\u003e=20.0.0"
+                },
+    "bin":  {
+                "solscope":  "./bin/solscope.js"
+            },
+    "scripts":  {
+                    "start":  "node src/server.js",
+                    "cli":  "node bin/solscope.js",
+                    "test":  "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js test/v06.test.js",
+                    "test:smoke":  "node test/mainnet-smoke.test.js",
+                    "mcp":  "node bin/solscope.js mcp"
+                },
+    "keywords":  [
+                     "solana",
+                     "spl-token",
+                     "token-2022",
+                     "defi",
+                     "slippage",
+                     "jupiter",
+                     "dexscreener",
+                     "superteam-vietnam",
+                     "sarif",
+                     "ci",
+                     "policy",
+                     "github-action",
+                     "mcp",
+                     "lazorkit",
+                     "ai-agent",
+                     "microscope",
+                     "wash-volume",
+                     "guardrail"
+                 ]
 }

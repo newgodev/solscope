@@ -1,6 +1,8 @@
 import { getRoundTripBps } from "./report-utils.js";
 // Wash-volume forensics, multi-pool organic exit depth, explainable evidence bullets,
 // and plain-language safety verdicts (zero external dependencies).
+// v0.6.0: Augmented with Solscan Top-5 trader share (trader_top_5_volume_pct_24h),
+// 5-minute dump detection, name-spoofing alerts, and funding-cluster evidence.
 
 function round2(n) {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
@@ -17,13 +19,18 @@ function fmtUsdShort(v) {
 
 /**
  * Detect suspicious wash trading & liquidity illusions across up to 5 DEX pools.
- * Combines volume-to-liquidity ratio, buy/sell skew, single-pool dominance, and pool count.
+ * Combines volume-to-liquidity ratio, buy/sell skew, single-pool dominance,
+ * plus optional Solscan Top-5 trader 24h volume share when available.
  */
-export function analyzeWashVolume(poolsSummary) {
+export function analyzeWashVolume(poolsSummary, solscanStat = null) {
   const pools = Array.isArray(poolsSummary?.topPools) ? poolsSummary.topPools.slice(0, 5) : [];
   const totalLiq = Number(poolsSummary?.totalLiquidityUsd || 0);
   const totalVol = Number(poolsSummary?.totalVolume24hUsd || 0);
   const topPoolLiq = Number(poolsSummary?.topPoolLiquidityUsd || (pools[0]?.liquidityUsd ?? 0));
+  const traderTop5Pct =
+    typeof solscanStat?.traderTop5VolumePct24h === "number" && Number.isFinite(solscanStat.traderTop5VolumePct24h)
+      ? round2(solscanStat.traderTop5VolumePct24h)
+      : null;
 
   if (totalLiq <= 0 || pools.length === 0) {
     return {
@@ -33,6 +40,7 @@ export function analyzeWashVolume(poolsSummary) {
       volToLiqRatio: 0,
       buySellSkewPct: null,
       topPoolDominancePct: 0,
+      traderTop5VolumePct24h: traderTop5Pct,
       poolsAnalyzed: 0,
       organicLiquidityUsd: 0,
       signals: ["No active Solana DEX liquidity pools detected across DexScreener/Raydium."]
@@ -71,6 +79,17 @@ export function analyzeWashVolume(poolsSummary) {
     signals.push(`High turnover (${volToLiqRatio}x) concentrated in sub-$100K liquidity.`);
   }
 
+  // v0.6.0: Solscan Top-5 trader 24h volume concentration (direct wash-bot forensic proof)
+  if (traderTop5Pct !== null) {
+    if (traderTop5Pct >= 80) {
+      suspicion += 45;
+      signals.push(`Top 5 wallets generated ${traderTop5Pct}% of 24h volume (extreme bot/wash concentration).`);
+    } else if (traderTop5Pct > 50) {
+      suspicion += 25;
+      signals.push(`Top 5 wallets generated ${traderTop5Pct}% of 24h volume (above 50% concentration threshold).`);
+    }
+  }
+
   // One-sided transaction skew (e.g., >88% buys or sells with high volume) flags honeypot or bot cycling.
   if (buySellSkewPct !== null && buySellSkewPct >= 90 && totalTxns >= 40) {
     suspicion += 30;
@@ -95,13 +114,13 @@ export function analyzeWashVolume(poolsSummary) {
   const status =
     suspicion >= 50 ? "SUSPECT_WASH" : suspicion >= 20 ? "ELEVATED" : "CLEAN";
 
-  // Haircut liquidity when wash/concentration signals fire so downstream guardrails stay conservative.
   const haircut = status === "SUSPECT_WASH" ? 0.35 : status === "ELEVATED" ? 0.7 : 1.0;
   const organicLiquidityUsd = Math.round(totalLiq * haircut);
 
   if (signals.length === 0) {
+    const t5Note = traderTop5Pct !== null ? `; top-5 traders ${traderTop5Pct}% of 24h vol` : "";
     signals.push(
-      `Organic multi-pool profile: ${volToLiqRatio}x vol/liq across ${pools.length} DEX pool(s) (${fmtUsdShort(totalLiq)} TVL).`
+      `Organic multi-pool profile: ${volToLiqRatio}x vol/liq across ${pools.length} DEX pool(s) (${fmtUsdShort(totalLiq)} TVL${t5Note}).`
     );
   }
 
@@ -112,6 +131,7 @@ export function analyzeWashVolume(poolsSummary) {
     volToLiqRatio,
     buySellSkewPct,
     topPoolDominancePct,
+    traderTop5VolumePct24h: traderTop5Pct,
     poolsAnalyzed: pools.length,
     organicLiquidityUsd,
     signals
@@ -121,8 +141,8 @@ export function analyzeWashVolume(poolsSummary) {
 /**
  * Build explainable human-readable evidence bullets + plain-language safety verdict.
  */
-export function buildMarketInsights({ identity, mintInfo, holders, pools, slippage, risk }) {
-  const washVolume = analyzeWashVolume(pools);
+export function buildMarketInsights({ identity, mintInfo, holders, pools, slippage, risk, solscan = null, signals = null }) {
+  const washVolume = analyzeWashVolume(pools, solscan?.statistic || null);
   const score = Number(risk?.score ?? 0);
   const tier = String(risk?.tier || "UNKNOWN");
   const symbol = identity?.symbol || mintInfo?.mint?.slice(0, 6) || "TOKEN";
@@ -171,8 +191,8 @@ export function buildMarketInsights({ identity, mintInfo, holders, pools, slippa
   // 3. Explainable Holder Concentration & 1-Hop PDA Classification
   const rawTop10 = holders?.top10Pct;
   const effTop10 = holders?.effectiveTop10Pct;
-  const pdaCount = Number(holders?.classification?.verifiedProtocolPda || 0);
-  const eoaCount = Number(holders?.classification?.eoaWallet || 0);
+  const pdaCount = Number(holders?.verifiedProtocolVaultCount ?? holders?.classification?.verifiedProtocolPda ?? 0);
+  const eoaCount = Number(holders?.eoaWalletCount ?? holders?.classification?.eoaWallet ?? 0);
   if (typeof effTop10 === "number" || typeof rawTop10 === "number") {
     const pct = typeof effTop10 === "number" ? effTop10 : rawTop10;
     const sev = pct >= 70 ? "critical" : pct >= 45 ? "warn" : "ok";
@@ -210,26 +230,41 @@ export function buildMarketInsights({ identity, mintInfo, holders, pools, slippa
     });
   }
 
-  // Plain-language executive verdict (readable in 2 seconds by both humans & LLMs)
+  // 6. v0.6.0 Critical Signal Highlights (name spoofing, 5m dump, funding cluster)
+  const criticalSigIds = new Set(["name-spoofing", "dump-5m", "funding-cluster", "top-traders"]);
+  const highSignalAlerts = (signals?.items || []).filter((s) => s.state === "alert" && criticalSigIds.has(s.id));
+  for (const sig of highSignalAlerts) {
+    evidence.push({
+      category: sig.category,
+      severity: "critical",
+      text: `${sig.title}: ${sig.detail}`
+    });
+  }
+
+  // Plain-language executive verdict
   let verdictLabel;
   let plainSummary;
-  if (score >= 70 || washVolume.status === "NO_LIQUIDITY") {
+  const hasSpoofOrDump = highSignalAlerts.some((s) => s.id === "name-spoofing" || s.id === "dump-5m");
+  if (score >= 70 || washVolume.status === "NO_LIQUIDITY" || hasSpoofOrDump) {
     verdictLabel = "HIGH RISK — AVOID AUTO-EXECUTION";
     const topIssue =
-      dangerExts.length > 0
-        ? `privileged Token-2022 extension(s) (${dangerExts.join(", ")})`
-        : washVolume.status === "NO_LIQUIDITY"
-          ? "no verifiable DEX exit liquidity"
-          : washVolume.suspicious
-            ? `suspect wash volume (${washVolume.volToLiqRatio}x vol/liq)`
-            : `elevated execution risk (${score}/100)`;
+      hasSpoofOrDump
+        ? highSignalAlerts[0].title.toLowerCase()
+        : dangerExts.length > 0
+          ? `privileged Token-2022 extension(s) (${dangerExts.join(", ")})`
+          : washVolume.status === "NO_LIQUIDITY"
+            ? "no verifiable DEX exit liquidity"
+            : washVolume.suspicious
+              ? `suspect wash volume (${washVolume.volToLiqRatio}x vol/liq)`
+              : `elevated execution risk (${score}/100)`;
     plainSummary = `${symbol} scores ${score}/100 (${tier}): ${topIssue}. Block automated agent swaps and require manual review.`;
-  } else if (score >= 35 || washVolume.suspicious || activeAuths.length > 0) {
+  } else if (score >= 35 || washVolume.suspicious || activeAuths.length > 0 || highSignalAlerts.length > 0) {
     verdictLabel = "CAUTION — APPLY TRADE CAPS";
     const caveats = [];
     if (activeAuths.length > 0) caveats.push(activeAuths.join("/") + " active");
     if (dangerExts.length > 0) caveats.push(dangerExts.join(", "));
     if (washVolume.suspicious) caveats.push(`wash-volume signal (${washVolume.volToLiqRatio}x)`);
+    if (highSignalAlerts.length > 0) caveats.push(highSignalAlerts.map((s) => s.id).join(", "));
     if (typeof effTop10 === "number" && effTop10 >= 45) caveats.push(`top-10 ${round2(effTop10)}%`);
     plainSummary = `${symbol} scores ${score}/100 (${tier}) with ${fmtUsdShort(pools?.totalLiquidityUsd)} DEX liquidity; watch ${caveats.join("; ") || "moderate risk factors"}.`;
   } else {

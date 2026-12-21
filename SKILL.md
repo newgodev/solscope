@@ -1,17 +1,17 @@
 ---
 name: solscope-solana-guardrail
-description: Zero-dependency Solana SPL/Token-2022 risk scanner, wash-volume detector, and LazorKit AI-agent wallet guardrail via token-frugal MCP (`solscope mcp`). Use before any AI agent swaps, transfers, or lists a Solana token.
+description: Zero-dependency Solana SPL/Token-2022 risk scanner, 14-rule 5-state signal engine, Launchpad Radar, wash-volume detector, and LazorKit AI-agent wallet guardrail via token-frugal MCP (`solscope mcp`). Supports zero-API-key mode + optional Solscan Pro API v2 hybrid enrichment.
 ---
 
-# SolScope — Token-Frugal Solana Token & LazorKit Agent Guardrail Skill
+# SolScope v0.6.0 — Token-Frugal Solana Token, Solscan Hybrid Signals & LazorKit Agent Guardrail Skill
 
-Use `solscope` whenever an AI coding agent, trading bot, or LazorKit smart-wallet session key needs to verify whether a Solana token mint or program is safe before executing a transaction or listing.
+Use `solscope` whenever an AI coding agent, trading bot, or LazorKit smart-wallet session key needs to verify whether a Solana token mint or program is safe before executing a transaction, or to screen newly listed launchpad tokens.
 
 ## Why Token-Frugal MCP?
 
-- **~85–90% fewer context tokens:** `solscope_check_token` defaults to `detail: "brief"` (~180–230 tokens) instead of dumping raw RPC / DexScreener / holder arrays (~2,500+ tokens).
-- **1-call batching:** `solscope_batch_guard` screens up to 10 mints in a single tool call.
-- **Zero npm dependencies, zero API keys:** Decodes Token-2022 TLV bytes and Ed25519 1-hop PDAs locally with zero supply-chain bloat.
+- **~85–95% fewer context tokens:** `solscope_check_token` defaults to `detail: "brief"` (~190–240 tokens, including 5-state signal counts `sig`) instead of dumping raw RPC / DexScreener / holder arrays (~2,500+ tokens).
+- **1-call batch & launchpad radar:** `solscope_batch_guard` screens up to 10 mints in one call; `solscope_scan_tokens` screens newest Pump.fun / Raydium LaunchLab / Meteora tokens with 9-rule signal triage.
+- **Zero npm dependencies, zero API keys required:** Decodes Token-2022 TLV bytes and Ed25519 1-hop PDAs locally; optionally set `SOLSCAN_API_KEY` server-side to unlock Top-5 trader share, 1h deduplicated swaps, CEX/DEX holder tags, `funded_by` insider clusters, and 1D/7D/30D trends.
 
 ## Quick MCP Setup
 
@@ -26,11 +26,12 @@ Use `solscope` whenever an AI coding agent, trading bot, or LazorKit smart-walle
 }
 ```
 
-## Recommended Workflow for Autonomous Agents (LazorKit / Trading / Listing)
+## Recommended Workflow for Autonomous Agents
 
-1. **Pre-flight Guardrail:** Call `solscope_lazorkit_guard({ mint, amountUsd, action: "swap", preset: "agent-wallet" })`.
-2. **Enforce Deterministic Verdict:**
+1. **Discover & Triage (Optional):** Call `solscope_scan_tokens({ platform: "pumpfun", minLiquidity: 5000, minVolume24h: 10000, limit: 10 })`.
+2. **Pre-flight Guardrail:** Call `solscope_lazorkit_guard({ mint, amountUsd, action: "swap", preset: "agent-wallet" })`.
+3. **Enforce Deterministic Verdict:**
    - `decision === "ALLOW"` -> proceed within `recommendedSessionPolicy.maxAmountUsd` and `maxSlippageBps`.
    - `decision === "LIMIT"` -> clamp trade size to `maxSafeTradeUsd` or escalate to human approval.
    - `decision === "BLOCK"` -> refuse transaction immediately and surface `hardBlockReasons`.
-3. **Only escalate to `detail: "full"`** if a user explicitly asks for raw holder breakdowns or pool-by-pool forensics.
+4. **Only escalate to `detail: "full"`** if a user explicitly asks for raw holder breakdowns, 14-rule signal evidence, or pool-by-pool forensics.
