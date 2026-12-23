@@ -44,6 +44,14 @@ const REGULATED_STABLES = new Set([
   "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"  // USDG
 ]);
 
+const REGULATED_RWA = new Set([
+  "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", // NVDAx
+  "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB", // TSLAx
+  "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W", // SPYx
+  "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp", // AAPLx
+  "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN"  // GOOGLx
+]);
+
 // Invisible / zero-width / bidi RTL override / C0-C1 control characters & deceptive verification badges
 const INVISIBLE_OR_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0]/g;
 const FAKE_BADGE_RE = /[\u2713\u2714\u2705\u2611]/g;
@@ -391,7 +399,7 @@ export function evaluateTokenSignals({
     });
   };
 
-  const isStable = REGULATED_STABLES.has(mintInfo?.mint);
+  const isStable = REGULATED_STABLES.has(mintInfo?.mint) || REGULATED_RWA.has(mintInfo?.mint);
   const isLst = KNOWN_LST_MINTS.has(mintInfo?.mint);
   const stat = solscan?.statistic || null;
   const hist = solscan?.history || null;

@@ -25,6 +25,13 @@ const REGULATED_STABLE_MINTS = new Set([
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
   "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"  // USDT
 ]);
+const REGULATED_RWA_MINTS = new Set([
+  "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", // NVDAx
+  "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB", // TSLAx
+  "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W", // SPYx
+  "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp", // AAPLx
+  "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN"  // GOOGLx
+]);
 const KNOWN_LST_MINTS = new Set([
   "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
   "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
@@ -534,7 +541,7 @@ function buildSignals16(mintInfo, dex, holders, clu, mint) {
   const sig = [];
   const add = (id, state, title, detail, weight = 0) => sig.push({ id, state, title, detail, weight });
   const isKnownLst = KNOWN_LST_MINTS.has(mint);
-  const isRegStable = REGULATED_STABLE_MINTS.has(mint);
+  const isRegStable = REGULATED_STABLE_MINTS.has(mint) || REGULATED_RWA_MINTS.has(mint);
   add("mint-authority", mintInfo.mintAuthority ? "observation" : "pass", mintInfo.mintAuthority ? (isKnownLst ? "Stake-pool withdraw authority (LST)" : isRegStable ? "Mint authority active (regulated issuer)" : "Mint authority active") : "Mint authority revoked", mintInfo.mintAuthority ? (isKnownLst ? `Stake-pool authority ${shortAddr(mintInfo.mintAuthority)} mints LST against staked SOL.` : `Active signer: ${shortAddr(mintInfo.mintAuthority)}`) : "Supply is permanently fixed on-chain.", mintInfo.mintAuthority ? (isKnownLst || isRegStable ? 6 : 14) : 0);
   add("freeze-authority", mintInfo.freezeAuthority ? "observation" : "pass", mintInfo.freezeAuthority ? "Freeze authority active" : "Freeze authority revoked", mintInfo.freezeAuthority ? `Can freeze accounts: ${shortAddr(mintInfo.freezeAuthority)}` : "No account freeze capability.", mintInfo.freezeAuthority ? 12 : 0);
 
@@ -1083,13 +1090,15 @@ function computeUnifiedRisk(input) {
   const factors = [];
   let score = 0;
   const isRegulatedStable = REGULATED_STABLE_MINTS.has(mintInfo.mint);
+  const isRegulatedRwa = REGULATED_RWA_MINTS.has(mintInfo.mint);
+  const isRegulatedIssuer = isRegulatedStable || isRegulatedRwa;
   const isKnownLst = KNOWN_LST_MINTS.has(mintInfo.mint);
   const addFactor = (id, severity, points, title, detail) => { score += points; factors.push({ id, severity, points, title, detail }); };
   const s8 = (a) => `${String(a).slice(0, 8)}...`;
 
   // 1. Mint Authority
   if (mintInfo.mintAuthority) {
-    if (isRegulatedStable) addFactor("mint-authority-regulated", "medium", 8, "Active Mint Authority (Regulated Issuer)", `Mint authority ${s8(mintInfo.mintAuthority)} can mint supply (expected for fiat-backed stablecoins; issuer custody risk).`);
+    if (isRegulatedIssuer) addFactor("mint-authority-regulated", "medium", 8, isRegulatedRwa ? "Active Mint Authority (Regulated RWA Issuer)" : "Active Mint Authority (Regulated Issuer)", isRegulatedRwa ? `Mint authority ${s8(mintInfo.mintAuthority)} can mint/redeem tokenized-equity supply (expected for regulated Backed xStocks RWA; issuer custody risk).` : `Mint authority ${s8(mintInfo.mintAuthority)} can mint supply (expected for fiat-backed stablecoins; issuer custody risk).`);
     else if (isKnownLst) addFactor("mint-authority-regulated", "low", 4, "Stake-Pool Withdraw Authority (Liquid Staking Token)", `Authority ${s8(mintInfo.mintAuthority)} is a known Solana LST stake-pool withdraw authority, not an arbitrary inflation key.`);
     else addFactor("mint-authority-active", "high", 20, "Active Mint Authority", `Authority ${s8(mintInfo.mintAuthority)} can arbitrarily inflate supply at any time.`);
   } else {
@@ -1098,7 +1107,7 @@ function computeUnifiedRisk(input) {
 
   // 2. Freeze Authority
   if (mintInfo.freezeAuthority) {
-    if (isRegulatedStable) addFactor("freeze-authority-regulated", "medium", 7, "Active Freeze Authority (Compliance Control)", `Freeze authority ${s8(mintInfo.freezeAuthority)} can freeze holder token accounts (standard for regulated stablecoins).`);
+    if (isRegulatedIssuer) addFactor("freeze-authority-regulated", "medium", 7, isRegulatedRwa ? "Active Freeze Authority (Regulated RWA Compliance)" : "Active Freeze Authority (Compliance Control)", isRegulatedRwa ? `Freeze authority ${s8(mintInfo.freezeAuthority)} can freeze holder token accounts (standard compliance control for regulated tokenized stocks).` : `Freeze authority ${s8(mintInfo.freezeAuthority)} can freeze holder token accounts (standard for regulated stablecoins).`);
     else addFactor("freeze-authority-active", "high", 15, "Active Freeze Authority", `Authority ${s8(mintInfo.freezeAuthority)} can freeze user token accounts and block exits (honeypot vector).`);
   } else {
     addFactor("freeze-authority-revoked", "info", 0, "Freeze Authority Revoked", "No account can freeze user token balances.");
@@ -1109,7 +1118,7 @@ function computeUnifiedRisk(input) {
   const extensions = Array.isArray(mintInfo.extensions) ? mintInfo.extensions : [];
   if (mintInfo.isToken2022) {
     if (ext.permanentDelegate) {
-      addFactor("t22-permanent-delegate", isRegulatedStable ? "medium" : "critical", isRegulatedStable ? 8 : 18, "Token-2022 Permanent Delegate", `Delegate ${s8(ext.permanentDelegate)} can transfer or burn tokens from any holder account.`);
+      addFactor("t22-permanent-delegate", isRegulatedIssuer ? "medium" : "critical", isRegulatedIssuer ? 8 : 18, isRegulatedRwa ? "Token-2022 Permanent Delegate (Regulated RWA Custody)" : "Token-2022 Permanent Delegate", isRegulatedRwa ? `Delegate ${s8(ext.permanentDelegate)} holds compliance clawback/burn authority for this regulated tokenized stock (not a meme rug honeypot).` : `Delegate ${s8(ext.permanentDelegate)} can transfer or burn tokens from any holder account.`);
     }
     if (ext.hasActiveTransferFee) {
       const bps = ext.transferFeeBps;
@@ -1126,7 +1135,7 @@ function computeUnifiedRisk(input) {
     if (ext.defaultAccountState === "Frozen") addFactor("t22-default-frozen", "high", 15, "Token-2022 DefaultAccountState = Frozen", "Newly created token accounts start frozen until thawed by the freeze authority.");
     if (ext.isNonTransferable) addFactor("t22-non-transferable", "critical", 25, "Token-2022 Non-Transferable (Soulbound)", "Tokens cannot be transferred or sold on secondary DEX markets.");
     if (ext.isPaused) addFactor("t22-paused", "critical", 25, "Token-2022 Mint Currently Paused", "Pausable extension is active and transfers are currently halted.");
-    if (ext.mintCloseAuthority && !isRegulatedStable) addFactor("t22-close-authority", "low", 4, "Token-2022 MintCloseAuthority", `Authority ${s8(ext.mintCloseAuthority)} may close the mint when supply reaches zero.`);
+    if (ext.mintCloseAuthority && !isRegulatedIssuer) addFactor("t22-close-authority", "low", 4, "Token-2022 MintCloseAuthority", `Authority ${s8(ext.mintCloseAuthority)} may close the mint when supply reaches zero.`);
 
     const feeExt = extensions.find((e) => e && e.name === "TransferFeeConfig");
     const feeSchedule = ext.transferFeeSchedule ?? null;
@@ -1134,7 +1143,7 @@ function computeUnifiedRisk(input) {
       addFactor("t22-transfer-fee-pending-increase", "high", 14, `Pending Token-2022 Transfer Fee Increase (to ${feeSchedule.newerBasisPoints} bps at epoch ${feeSchedule.newerEpoch})`, `Scheduled fee increase from ${feeSchedule.olderBasisPoints} bps to ${feeSchedule.newerBasisPoints} bps.`);
     }
     const feeConfigAuth = ext.transferFeeConfigAuthority !== undefined ? ext.transferFeeConfigAuthority : (feeExt && feeExt.data ? feeExt.data.transferFeeConfigAuthority ?? null : null);
-    if (feeConfigAuth != null && !(isRegulatedStable && (ext.transferFeeBps || 0) === 0 && !(feeSchedule && feeSchedule.pendingIncrease === true))) {
+    if (feeConfigAuth != null && !(isRegulatedIssuer && (ext.transferFeeBps || 0) === 0 && !(feeSchedule && feeSchedule.pendingIncrease === true))) {
       addFactor("t22-transfer-fee-mutable", "medium", 6, "Mutable Token-2022 Transfer Fee Authority", `Fee config authority ${s8(feeConfigAuth)} can change transfer fee rates in future epochs.`);
     }
 
@@ -1142,7 +1151,7 @@ function computeUnifiedRisk(input) {
     const scaled = ext.scaledUiAmount || (scaledExt && scaledExt.data && "multiplier" in scaledExt.data ? scaledExt.data : null);
     if (scaled) {
       const eff = effectiveScaledMultiplierUnified(scaled);
-      if (scaled.authority != null) addFactor("t22-scaled-ui-amount", "medium", 10, `Token-2022 Scaled UI Amount (multiplier ${eff}×, live authority)`, `Authority ${s8(scaled.authority)} can change the UI multiplier.`);
+      if (scaled.authority != null) addFactor("t22-scaled-ui-amount", isRegulatedRwa ? "low" : "medium", isRegulatedRwa ? 4 : 10, isRegulatedRwa ? `Token-2022 Scaled UI Amount (${eff}× · Regulated RWA Corporate Actions)` : `Token-2022 Scaled UI Amount (multiplier ${eff}×, live authority)`, `Authority ${s8(scaled.authority)} can change the UI multiplier.`);
       else if (eff !== 1) addFactor("t22-scaled-ui-amount", "low", 4, `Token-2022 Scaled UI Amount (fixed multiplier ${eff}×)`, "Displayed balances differ from raw amounts by a fixed multiplier.");
       if (
         typeof eff === "number" && Number.isFinite(eff) &&
@@ -1161,7 +1170,7 @@ function computeUnifiedRisk(input) {
     if (interest != null) addFactor("t22-interest-bearing", "low", 4, `Token-2022 Interest-Bearing (${(interest.currentRateBps / 100).toFixed(2)}% APR)`, "InterestBearingConfig accrues UI-only interest without minting base units.");
 
     const confPresent = ext.confidentialTransfer != null || extensions.some((e) => e && (e.name === "ConfidentialTransferMint" || e.name === "ConfidentialMintBurn" || e.name === "ConfidentialTransferFeeConfig"));
-    if (confPresent) addFactor("t22-confidential-transfer", isRegulatedStable ? "low" : "medium", isRegulatedStable ? 3 : 6, "Token-2022 Confidential Transfer Extensions", "Mint enables confidential balance/transfer or confidential fee extensions.");
+    if (confPresent) addFactor("t22-confidential-transfer", isRegulatedIssuer ? "low" : "medium", isRegulatedIssuer ? 3 : 6, "Token-2022 Confidential Transfer Extensions", "Mint enables confidential balance/transfer or confidential fee extensions.");
 
     const permBurnExt = extensions.find((e) => e && e.name === "PermissionedBurn");
     const permBurnAuth = ext.permissionedBurnAuthority !== undefined ? ext.permissionedBurnAuthority : (permBurnExt && permBurnExt.data ? permBurnExt.data.authority ?? null : null);
@@ -1212,7 +1221,7 @@ function computeUnifiedRisk(input) {
   else if (clampedScore >= 50) { tier = "HIGH"; color = "#ff7b54"; }
   else if (clampedScore >= 30) { tier = "ELEVATED"; color = "#f7b801"; }
   else if (clampedScore >= 15) { tier = "MODERATE"; color = "#38bdf8"; }
-  return { score: clampedScore, tier, color, isRegulatedStable, activeRiskFlagsCount: factors.filter((f) => f.points > 0).length, factors };
+  return { score: clampedScore, tier, color, isRegulatedStable, isRegulatedRwa, activeRiskFlagsCount: factors.filter((f) => f.points > 0).length, factors };
 }
 
 /** Mirrors src/risk-engine.js deriveExecutionVerdict(): ALLOW / LIMIT / BLOCK + transfer-tax >= 100 bps floor. */
@@ -1222,6 +1231,8 @@ function deriveExecutionVerdict(args) {
   const score = Number(risk && risk.score !== undefined && risk.score !== null ? risk.score : 100);
   const ext = mintInfo.extensionSummary || {};
   const isRegulatedStable = REGULATED_STABLE_MINTS.has(mintInfo.mint);
+  const isRegulatedRwa = REGULATED_RWA_MINTS.has(mintInfo.mint);
+  const isRegulatedIssuer = isRegulatedStable || isRegulatedRwa;
   const activeFeeBps = ext.hasActiveTransferFee ? Number(ext.transferFeeBps || 0) : 0;
   const hardBlocks = [];
   if (walletClusters && walletClusters.verdict === "CABAL_ALERT") hardBlocks.push("cabal-alert");
@@ -1229,7 +1240,7 @@ function deriveExecutionVerdict(args) {
     if (ext.isNonTransferable) hardBlocks.push("t22-non-transferable");
     if (ext.isPaused) hardBlocks.push("t22-paused");
     if (ext.defaultAccountState === "Frozen") hardBlocks.push("t22-default-frozen");
-    if (ext.permanentDelegate && !isRegulatedStable) hardBlocks.push("t22-permanent-delegate");
+    if (ext.permanentDelegate && !isRegulatedIssuer) hardBlocks.push("t22-permanent-delegate");
   }
   const transferTaxFloorApplied = activeFeeBps >= TRANSFER_TAX_FLOOR_BPS && hardBlocks.length === 0 && score < 30;
   const verdict = hardBlocks.length > 0 || score >= 50 ? "BLOCK" : score >= 30 || activeFeeBps >= TRANSFER_TAX_FLOOR_BPS ? "LIMIT" : "ALLOW";
@@ -1243,16 +1254,20 @@ function buildTradeTicketCore(input) {
   const t = inp.tax || {};
   const c = inp.cabal || {};
   const e = inp.exit || {};
-  const isReg = Boolean(inp.isRegulatedStable);
+  const isRegStable = Boolean(inp.isRegulatedStable);
+  const isRegRwa = Boolean(inp.isRegulatedRwa);
+  const isReg = isRegStable || isRegRwa;
   const pct2 = (bps) => (Math.round(Number(bps)) / 100).toFixed(2);
 
   let drain = { status: "ok", value: "NO ACTIVE DRAIN EXT", detail: "No clawback, soulbound, or active pause extension decoded." };
   if (d.isPaused || d.isNonTransferable || d.defaultFrozen) {
     drain = { status: "danger", value: "YES — LOCK / UNSELLABLE", detail: d.isPaused ? "Mint is currently PAUSED on-chain." : d.isNonTransferable ? "NonTransferable (cannot sell on DEX)." : "DefaultAccountState=Frozen." };
   } else if (d.permanentDelegate) {
-    drain = isReg
-      ? { status: "warn", value: "ISSUER-CONTROLLED", detail: "Regulated issuer retains clawback/freeze authority (expected for fiat stables, not a honeypot)." }
-      : { status: "danger", value: "YES — PERMANENT DELEGATE", detail: "Delegate can transfer or burn tokens from any holder without approval." };
+    drain = isRegRwa
+      ? { status: "warn", value: "ISSUER-CONTROLLED (RWA)", detail: "Regulated tokenized-stock issuer retains compliance clawback/freeze authority (not a rug honeypot)." }
+      : isRegStable
+        ? { status: "warn", value: "ISSUER-CONTROLLED", detail: "Regulated issuer retains clawback/freeze authority (expected for fiat stables, not a honeypot)." }
+        : { status: "danger", value: "YES — PERMANENT DELEGATE", detail: "Delegate can transfer or burn tokens from any holder without approval." };
   } else if (d.freezeAuthority) {
     drain = isReg
       ? { status: "warn", value: "ISSUER FREEZE AUTHORITY", detail: "Regulated issuer can freeze token accounts (compliance control)." }
@@ -1267,8 +1282,11 @@ function buildTradeTicketCore(input) {
   else tax = { status: "ok", value: "0% TAX", detail: "Standard 0% protocol transfer fee." };
 
   const fCov = Number(c.walletsWithFunder || 0);
+  const tCov = Number(c.walletsWithTiming || 0);
   const nW = Number(c.analyzedWalletCount || 0);
-  let cabal = { status: "unknown", value: `UNKNOWN (${fCov}/${nW} funder cov.)`, detail: "Cluster telemetry unavailable — cannot rule out coordinated holders (fail-closed). Solscan Pro v2 funded_by expands coverage." };
+  let cabal = tCov >= 2
+    ? { status: "unknown", value: `UNKNOWN (${fCov}/${nW} funder · ${tCov}/${nW} timing)`, detail: `ATA timing checked ${tCov}/${nW} holders (no <=30-slot co-buys), but funder lineage is unverified (${fCov}/${nW}) — fail-closed.` }
+    : { status: "unknown", value: `UNKNOWN (${fCov}/${nW} funder cov.)`, detail: "Cluster telemetry unavailable — cannot rule out coordinated holders (fail-closed). Solscan Pro v2 funded_by expands coverage." };
   if (c.verdict === "CABAL_ALERT") cabal = { status: "danger", value: `YES — CABAL (${Number(c.collapsePct || 0)}% collapse)`, detail: String(c.headline || "Top wallets collapse into a coordinated actor group.") };
   else if (c.verdict === "COORDINATED_OBSERVATION") cabal = { status: "warn", value: "COORDINATED WALLETS", detail: String(c.headline || "Linked wallets observed below the cabal alert threshold.") };
   else if (c.verdict === "INDEPENDENT_PASS" && fCov >= 2) cabal = { status: "ok", value: `NO LINKS (${fCov}/${nW} funders)`, detail: `Covered wallets show no shared funder or <=30-slot co-buy overlap (at most ${Number(c.atMostEffectiveActors ?? nW)} effective actors).` };
@@ -1284,14 +1302,14 @@ function buildTradeTicketCore(input) {
     exitCost = { status: "unknown", value: "UNAVAILABLE", detail: "No Solana DEX pool liquidity returned to model exit slippage." };
   } else {
     const status = eff10 >= 1500 ? "danger" : eff10 >= 500 ? "warn" : "ok";
-    const modelTxt = m10 !== null ? `x*y=k model $1k: ${m1 !== null ? pct2(m1) : "N/A"}% · $10k: ${pct2(m10)}%` : "x*y=k model unavailable";
+    const modelTxt = m10 !== null ? `x*y=k $1k: ${m1 !== null ? pct2(m1) : "N/A"}% / $10k: ${pct2(m10)}%` : "x*y=k n/a";
     if (l10 !== null) {
       const delta = m10 !== null ? Math.round(l10 - m10) / 100 : null;
       const isFixture = e.liveSource === "offline-fixture";
       exitCost = {
         status,
         value: `${isFixture ? "FIXTURE" : "LIVE"} $1k: ${l1 !== null ? pct2(l1) : "N/A"}% · $10k: ${pct2(l10)}%`,
-        detail: `${isFixture ? "Offline fixture round-trip quote (not a live Jupiter response)" : "Live Jupiter CLMM round-trip quote"}. ${modelTxt}${delta !== null ? ` (quote − model = ${delta > 0 ? "+" : ""}${delta.toFixed(2)} pts)` : ""}.`
+        detail: `${isFixture ? "Offline fixture quote" : "Live Jupiter CLMM"} · ${modelTxt}${delta !== null ? ` (Δ ${delta > 0 ? "+" : ""}${delta.toFixed(2)} pts)` : ""}.`
       };
     } else {
       exitCost = {
@@ -1332,6 +1350,7 @@ function ticketInputFromBrowserReport(rep) {
     riskTier: rep.riskTier || "UNKNOWN",
     verdict: rep.guardDecision,
     isRegulatedStable: REGULATED_STABLE_MINTS.has(rep.mint),
+    isRegulatedRwa: REGULATED_RWA_MINTS.has(rep.mint),
     drain: {
       permanentDelegate: um.isToken2022 ? ext.permanentDelegate || null : null,
       isPaused: Boolean(um.isToken2022 && ext.isPaused),
@@ -1344,6 +1363,7 @@ function ticketInputFromBrowserReport(rep) {
       verdict: clu.verdict || "UNAVAILABLE",
       collapsePct: clu.hasTelemetry && n > 0 ? Math.round((Math.round((collapsed / n) * 100) / 100) * 1000) / 10 : 0,
       walletsWithFunder: clu.walletsWithFunder ?? 0,
+      walletsWithTiming: clu.walletsWithTiming ?? 0,
       analyzedWalletCount: n,
       atMostEffectiveActors: clu.atMostEffectiveActors ?? clu.effectiveActorCount ?? null,
       headline: clu.headline || null
@@ -2876,6 +2896,7 @@ function renderTokenReport(rep) {
   lastTokenReport = rep;
   $("tokenEmptyState")?.classList.add("hidden");
   $("tokenResults")?.classList.remove("hidden");
+  if (typeof document !== "undefined" && document.body) document.body.classList.add("results-active");
   renderTradeTicket(rep);
   renderRiskBreakdown(rep);
   renderXray(rep);
@@ -3079,21 +3100,35 @@ async function runLiveMainnetInspect(mint) {
       .slice(0, 12)
       .map((x) => ({
         owner: x.owner || x.address,
+        tokenAccount: x.address && x.address !== x.owner ? x.address : null,
         pct: Number(x.pct || 0),
         fundedBy: null,
         firstSeenSlot: null,
         label: knownMap[x.owner]?.name || KNOWN_WALLET_LABELS[x.owner] || (x.insider ? "Insider" : null)
       }));
 
-    // Deduplicate owners before probing RPC signatures so we don't waste calls on duplicate token accounts
-    const uniqOwners = [...new Set(rawHolders.map((x) => x.owner))].slice(0, 8);
+    // v1.4.1 Zero-Key Cluster Upgrade: probe each holder's mint-specific Token Account (ATA) FIRST!
+    // Active sniper wallets often have 10,000+ lifetime owner txs (deep_history_skipped),
+    // but only 1-10 txs on a newly bought mint's ATA — exposing real <=30-slot co-buy slots with ZERO API keys.
+    const probeTargets = [];
+    const seenOwner = new Set();
+    for (const row of rawHolders) {
+      if (seenOwner.has(row.owner)) continue;
+      seenOwner.add(row.owner);
+      probeTargets.push({ owner: row.owner, target: row.tokenAccount || row.owner });
+      if (probeTargets.length >= 8) break;
+    }
+    const uniqOwners = probeTargets.map((p) => p.owner);
     const slotByOwner = new Map();
     const probeByOwner = new Map();
-    for (let i = 0; i < uniqOwners.length; i += 2) {
+    for (let i = 0; i < probeTargets.length; i += 2) {
       if (seq !== activeInspectSeq) return;
-      await Promise.all(uniqOwners.slice(i, i + 2).map(async (owner) => {
+      await Promise.all(probeTargets.slice(i, i + 2).map(async ({ owner, target }) => {
         try {
-          const sigs = await rpcCall("getSignaturesForAddress", [owner, { limit: 20 }], sig);
+          let sigs = await rpcCall("getSignaturesForAddress", [target, { limit: 20 }], sig);
+          if ((!Array.isArray(sigs) || sigs.length === 0) && target !== owner) {
+            sigs = await rpcCall("getSignaturesForAddress", [owner, { limit: 20 }], sig);
+          }
           if (Array.isArray(sigs) && sigs.length > 0 && sigs.length < 20) slotByOwner.set(owner, sigs[sigs.length - 1].slot);
           else if (Array.isArray(sigs) && sigs.length >= 20) probeByOwner.set(owner, "deep");
         } catch { probeByOwner.set(owner, "throttled"); }
@@ -3579,6 +3614,16 @@ function runCsvAudit() {
   const g = audit.preSignalGating;
   st.textContent = `Audited ${audit.totalAlerts} signal alert(s) and ${Math.min(trParsed.records.length, MAX_TRADES)} trade row(s)${truncated ? " (capped at 5,000 rows)" : ""}${g.invalidTimestampRows ? ` · ${g.invalidTimestampRows} invalid-timestamp row(s) never used for co-buy links` : ""}.`;
   st.className = "status-banner";
+  const isOfflineSample = sigText.trim() === CSV_SAMPLE_SIGNALS.trim() && trText.trim() === CSV_SAMPLE_TRADES.trim();
+  const fb = $("csvFixtureBanner");
+  if (fb) {
+    if (isOfflineSample) {
+      fb.textContent = "SYNTHETIC OFFLINE BENCHMARK (NOT LIVE MAINNET) — 8-alert toy fixture dataset demonstrating Union-Find collapse & 2%/side follower outcome replay. Paste your own real signals.csv + trades.csv above to audit live channels.";
+      fb.className = "status-banner warn";
+    } else {
+      fb.className = "status-banner warn hidden";
+    }
+  }
   $("csvResultCard").classList.remove("hidden");
   $("csvSummarySub").textContent = `${audit.sybilAlertCount} of ${audit.totalAlerts} alerts flagged as coordinated sybil wallet clusters (${audit.strongCoBuyPairs.length} strong Jaccard co-buy pairs) · follower verdict: ${audit.followerOutcomeReplay.verdict}`;
   const b = $("csvVerdictBadge");
@@ -3720,7 +3765,7 @@ async function handleReceipt(kind, action, statusId) {
 function populateCasebook() {
   const rows = [
     ["USDG", "Token-2022 (866B)", "PermanentDelegate ACTIVE; TransferFee 0bps (configured); TransferHook programId=null", "44 ELEV (CLI)", "$29.3M total / $18.4M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
-    ["NVDAx", "Token-2022 (679B)", "PermanentDelegate ACTIVE; Pausable (not paused); DefaultAccountState (Initialized); Hook null", "92 CRIT (CLI)", "$4.1M total / $2.35M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
+    ["NVDAx", "Token-2022 (679B)", "Regulated RWA Custody (PermDelegate + ScaledUi 1.003×); Pausable (not paused); Hook null", "53 HIGH (RWA · CLI/Web)", "$4.63M total / $2.35M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
     ["PYUSD", "Token-2022 (866B)", "8 TLV exts (PermanentDelegate ACTIVE, 0bps TransferFee, TransferHook null, MintClose)", "44 ELEV (CLI)", "$37.65M total", "UNAVAILABLE (fail-closed)", "484979846"],
     ["WHOOPZEE", "Token-2022 (516B)", "3 TLV exts (TransferFeeConfig 300bps ACTIVE, MetadataPointer, TokenMetadata)", "75 CRIT (CLI)", "$8.1K total", "UNAVAILABLE / pool excl.", "484979915"],
     ["BERN", "Token-2022 (278B)", "1 TLV ext (Epoch-aware TransferFeeConfig 269bps ACTIVE since epoch 698)", "49 ELEV (CLI)", "$234.4K total", "UNAVAILABLE (fail-closed)", "484979858"],

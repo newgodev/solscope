@@ -956,7 +956,7 @@ test("github-action: runGithubAction offline tests (single mint, SARIF, batch, p
     assert.equal(logs[0], "::add-mask::https://rpc.example.com/?api-key=secret123");
     const sarif = JSON.parse(await readFile(sarifFile, "utf8"));
     assert.equal(sarif.version, "2.1.0");
-    assert.equal(sarif.runs[0].tool.driver.version, "1.4.0");
+    assert.equal(sarif.runs[0].tool.driver.version, "1.4.1");
     assert.match(await readFile(outFile, "utf8"), /exit-code=0\npassed=true\nviolation-count=0/);
     assert.match(await readFile(sumFile, "utf8"), /## SolScope — PYUSD/);
 

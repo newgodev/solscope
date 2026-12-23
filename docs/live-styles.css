@@ -267,3 +267,36 @@ body.tour-open .wrap { padding-bottom: 170px; }
   .nav-links .btn { flex: 1 1 auto; }
 }
 @media (prefers-reduced-motion: reduce) { .btn, .spend-fill { transition: none; } }
+
+/* v1.4.1 Above-the-Fold 1366x820 Ergonomics + Compact Results Ribbon (mobile 390px safe) */
+.wrap { padding: 14px 18px 56px; }
+header.topbar { margin-bottom: 10px; padding-bottom: 10px; gap: 10px; }
+.brand-title { font-size: 21px; }
+.brand-sub { font-size: 12.5px; margin-top: 3px; line-height: 1.38; }
+.hero-kpis { gap: 8px; margin-bottom: 10px; }
+.kpi-card { padding: 9px 12px; border-radius: 11px; }
+.kpi-v { font-size: 18px; margin-top: 2px; }
+.kpi-s { font-size: 11px; margin-top: 2px; }
+.partner-strip { padding: 7px 12px; margin-bottom: 10px; font-size: 11.5px; line-height: 1.4; }
+.main-tabs { margin-bottom: 10px; gap: 6px; }
+.main-tab { padding: 8px 13px; font-size: 12.5px; }
+#tokenSearchCard { padding: 12px 16px; margin-bottom: 10px; }
+#tokenSearchCard .card-head { margin-bottom: 8px; }
+#tokenSearchCard .input { padding: 8px 12px; font-size: 13px; }
+#tokenSearchCard .chip-bar { margin-top: 7px; gap: 5px; }
+#tokenSearchCard .chip { padding: 4px 9px; font-size: 11.5px; }
+.ticket-card { padding: 14px 16px; margin-bottom: 12px; }
+.status-banner.warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.52); color: #fde68a; font-weight: 600; }
+
+/* When a live/mock token result is active on desktop, slim the top marketing strip so the 3-Second Trade Ticket sits cleanly above the 820px fold! */
+@media (min-width: 900px) {
+  body.results-active .brand-sub { display: none; }
+  body.results-active .hero-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
+  body.results-active .kpi-card { padding: 5px 10px; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  body.results-active .kpi-s { display: none; }
+  body.results-active .kpi-k { font-size: 10px; }
+  body.results-active .kpi-v { font-size: 13.5px; margin-top: 0; }
+  body.results-active .partner-strip { display: none; }
+  body.results-active #tokenSearchCard .card-head { display: none; }
+  body.results-active #tokenSearchCard { padding: 9px 14px; margin-bottom: 8px; }
+}

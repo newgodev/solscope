@@ -8,6 +8,14 @@ const REGULATED_STABLECOIN_MINTS = new Set([
   "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"  // USDG
 ]);
 
+const REGULATED_RWA_MINTS = new Set([
+  "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", // NVDAx (Backed Finance xStocks)
+  "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB", // TSLAx (Backed Finance xStocks)
+  "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W", // SPYx (Backed Finance xStocks)
+  "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp", // AAPLx (Backed Finance xStocks)
+  "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN"  // GOOGLx (Backed Finance xStocks)
+]);
+
 const KNOWN_LST_MINTS = new Set([
   "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
   "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
@@ -88,6 +96,8 @@ export function computeExecutionRisk({
   let score = 0;
 
   const isRegulatedStable = REGULATED_STABLECOIN_MINTS.has(mintInfo.mint);
+  const isRegulatedRwa = REGULATED_RWA_MINTS.has(mintInfo.mint);
+  const isRegulatedIssuer = isRegulatedStable || isRegulatedRwa;
   const isKnownLst = KNOWN_LST_MINTS.has(mintInfo.mint);
   const addFactor = (id, severity, points, title, detail) => {
     score += points;
@@ -96,13 +106,15 @@ export function computeExecutionRisk({
 
   // 1. Mint Authority
   if (mintInfo.mintAuthority) {
-    if (isRegulatedStable) {
+    if (isRegulatedIssuer) {
       addFactor(
         "mint-authority-regulated",
         "medium",
         8,
-        "Active Mint Authority (Regulated Issuer)",
-        `Mint authority ${mintInfo.mintAuthority.slice(0, 8)}... can mint supply. Expected for fiat-backed stablecoins, but still represents issuer custody risk.`
+        isRegulatedRwa ? "Active Mint Authority (Regulated RWA Issuer)" : "Active Mint Authority (Regulated Issuer)",
+        isRegulatedRwa
+          ? `Mint authority ${mintInfo.mintAuthority.slice(0, 8)}... can mint/redeem tokenized-equity supply (expected for regulated Backed xStocks RWA, still carries issuer custody risk).`
+          : `Mint authority ${mintInfo.mintAuthority.slice(0, 8)}... can mint supply. Expected for fiat-backed stablecoins, but still represents issuer custody risk.`
       );
     } else if (isKnownLst) {
       addFactor(
@@ -133,13 +145,15 @@ export function computeExecutionRisk({
 
   // 2. Freeze Authority
   if (mintInfo.freezeAuthority) {
-    if (isRegulatedStable) {
+    if (isRegulatedIssuer) {
       addFactor(
         "freeze-authority-regulated",
         "medium",
         7,
-        "Active Freeze Authority (Compliance Control)",
-        `Freeze authority ${mintInfo.freezeAuthority.slice(0, 8)}... can freeze holder token accounts (standard for regulated stablecoins).`
+        isRegulatedRwa ? "Active Freeze Authority (Regulated RWA Compliance)" : "Active Freeze Authority (Compliance Control)",
+        isRegulatedRwa
+          ? `Freeze authority ${mintInfo.freezeAuthority.slice(0, 8)}... can freeze holder token accounts (standard compliance control for regulated tokenized stocks).`
+          : `Freeze authority ${mintInfo.freezeAuthority.slice(0, 8)}... can freeze holder token accounts (standard for regulated stablecoins).`
       );
     } else {
       addFactor(
@@ -165,13 +179,15 @@ export function computeExecutionRisk({
   const extensions = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
   if (mintInfo.isToken2022) {
     if (ext.permanentDelegate) {
-      const pts = isRegulatedStable ? 8 : 18;
+      const pts = isRegulatedIssuer ? 8 : 18;
       addFactor(
         "t22-permanent-delegate",
-        isRegulatedStable ? "medium" : "critical",
+        isRegulatedIssuer ? "medium" : "critical",
         pts,
-        "Token-2022 Permanent Delegate",
-        `Delegate ${ext.permanentDelegate.slice(0, 8)}... has protocol-level authority to transfer or burn tokens from any holder account.`
+        isRegulatedRwa ? "Token-2022 Permanent Delegate (Regulated RWA Custody)" : "Token-2022 Permanent Delegate",
+        isRegulatedRwa
+          ? `Delegate ${ext.permanentDelegate.slice(0, 8)}... holds compliance clawback/burn authority for this regulated tokenized stock (expected for Backed xStocks, not a meme rug honeypot).`
+          : `Delegate ${ext.permanentDelegate.slice(0, 8)}... has protocol-level authority to transfer or burn tokens from any holder account.`
       );
     }
     if (ext.hasActiveTransferFee) {
@@ -239,7 +255,7 @@ export function computeExecutionRisk({
         "Pausable extension is active and transfers are currently halted."
       );
     }
-    if (ext.mintCloseAuthority && !isRegulatedStable) {
+    if (ext.mintCloseAuthority && !isRegulatedIssuer) {
       addFactor(
         "t22-close-authority",
         "low",
@@ -266,7 +282,7 @@ export function computeExecutionRisk({
         : (feeExt?.data?.transferFeeConfigAuthority ?? null);
     if (
       feeConfigAuth != null &&
-      !(isRegulatedStable && (ext.transferFeeBps || 0) === 0 && feeSchedule?.pendingIncrease !== true)
+      !(isRegulatedIssuer && (ext.transferFeeBps || 0) === 0 && feeSchedule?.pendingIncrease !== true)
     ) {
       addFactor(
         "t22-transfer-fee-mutable",
@@ -284,9 +300,11 @@ export function computeExecutionRisk({
       if (scaled.authority != null) {
         addFactor(
           "t22-scaled-ui-amount",
-          "medium",
-          10,
-          `Token-2022 Scaled UI Amount (multiplier ${effectiveScaledMultiplier(scaled)}×, live authority)`,
+          isRegulatedRwa ? "low" : "medium",
+          isRegulatedRwa ? 4 : 10,
+          isRegulatedRwa
+            ? `Token-2022 Scaled UI Amount (${effectiveScaledMultiplier(scaled)}× · Regulated RWA Corporate Actions)`
+            : `Token-2022 Scaled UI Amount (multiplier ${effectiveScaledMultiplier(scaled)}×, live authority)`,
           `Authority ${String(scaled.authority).slice(0, 8)}... can change the UI multiplier — displayed balances and per-token prices can be rescaled without any transfer (used for splits/dividends on tokenized equities).`
         );
       } else if (effectiveScaledMultiplier(scaled) !== 1) {
@@ -344,8 +362,8 @@ export function computeExecutionRisk({
     if (confPresent) {
       addFactor(
         "t22-confidential-transfer",
-        isRegulatedStable ? "low" : "medium",
-        isRegulatedStable ? 3 : 6,
+        isRegulatedIssuer ? "low" : "medium",
+        isRegulatedIssuer ? 3 : 6,
         "Token-2022 Confidential Transfer Extensions",
         "Mint enables confidential balance/transfer or confidential fee extensions requiring ElGamal proof awareness and encrypted withheld-fee handling."
       );
@@ -540,6 +558,7 @@ export function computeExecutionRisk({
     tier,
     color,
     isRegulatedStable,
+    isRegulatedRwa,
     activeRiskFlagsCount: factors.filter((f) => f.points > 0).length,
     factors
   };
@@ -563,6 +582,8 @@ export function deriveExecutionVerdict({ risk, mintInfo, walletClusters } = {}) 
   const score = Number(risk?.score ?? 100);
   const ext = mintInfo?.extensionSummary || {};
   const isRegulatedStable = REGULATED_STABLECOIN_MINTS.has(mintInfo?.mint);
+  const isRegulatedRwa = REGULATED_RWA_MINTS.has(mintInfo?.mint);
+  const isRegulatedIssuer = isRegulatedStable || isRegulatedRwa;
   const activeFeeBps = ext.hasActiveTransferFee ? Number(ext.transferFeeBps || 0) : 0;
   const hardBlocks = [];
   if (walletClusters?.verdict === "CABAL_ALERT") hardBlocks.push("cabal-alert");
@@ -570,7 +591,7 @@ export function deriveExecutionVerdict({ risk, mintInfo, walletClusters } = {}) 
     if (ext.isNonTransferable) hardBlocks.push("t22-non-transferable");
     if (ext.isPaused) hardBlocks.push("t22-paused");
     if (ext.defaultAccountState === "Frozen") hardBlocks.push("t22-default-frozen");
-    if (ext.permanentDelegate && !isRegulatedStable) hardBlocks.push("t22-permanent-delegate");
+    if (ext.permanentDelegate && !isRegulatedIssuer) hardBlocks.push("t22-permanent-delegate");
   }
   const transferTaxFloorApplied = activeFeeBps >= TRANSFER_TAX_FLOOR_BPS && hardBlocks.length === 0 && score < 30;
   const verdict =

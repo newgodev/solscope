@@ -1,4 +1,4 @@
-// SolScope v1.4.0 — 1-Click Shareable 1200x630 Audit Receipt Card (pure code, zero dependencies).
+// SolScope v1.4.1 — 1-Click Shareable 1200x630 Audit Receipt Card (pure code, zero dependencies).
 // Classic script (no module syntax) exposing `globalThis.SolScopeReceipt`, so it loads before live-app.js in
 // the browser AND runs inside Node `vm` for unit tests.
 //   buildReceiptSvgString(ticketData) -> deterministic standalone SVG string (pure; no DOM access)
@@ -45,6 +45,73 @@
     return lines;
   }
   function toneOf(status) { return TONES[status] ? status : "unknown"; }
+
+  /** Pure-JS deterministic SHA-256 (FIPS 180-4) so every receipt PNG is cryptographically anchored even before Tab 4 bundle export. */
+  var SHA_K = [
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ];
+  function sha256HexLocal(str) {
+    if (root && root.SolScopeBundle && typeof root.SolScopeBundle.sha256HexSync === "function") {
+      return root.SolScopeBundle.sha256HexSync(str);
+    }
+    var bytes = typeof TextEncoder !== "undefined" ? new TextEncoder().encode(String(str)) : (function (s) {
+      var a = []; for (var i = 0; i < s.length; i++) a.push(s.charCodeAt(i) & 0xff); return new Uint8Array(a);
+    })(String(str));
+    var bitLen = bytes.length * 8;
+    var padLen = ((bytes.length + 9 + 63) >> 6) << 6;
+    var buf = new Uint8Array(padLen);
+    buf.set(bytes);
+    buf[bytes.length] = 0x80;
+    var dv = new DataView(buf.buffer);
+    dv.setUint32(padLen - 8, Math.floor(bitLen / 4294967296), false);
+    dv.setUint32(padLen - 4, bitLen >>> 0, false);
+    var h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    var h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    var w = new Uint32Array(64);
+    for (var o = 0; o < padLen; o += 64) {
+      for (var i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4, false);
+      for (var i = 16; i < 64; i++) {
+        var s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+        var s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      var a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (var i = 0; i < 64; i++) {
+        var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        var ch = (e & f) ^ (~e & g);
+        var t1 = (h + S1 + ch + SHA_K[i] + w[i]) >>> 0;
+        var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    return [h0, h1, h2, h3, h4, h5, h6, h7].map(function (v) { return v.toString(16).padStart(8, "0"); }).join("");
+  }
+
+  function computeReceiptSha256(t) {
+    var payload = JSON.stringify({
+      schema: "solscope.receipt.v1",
+      kind: t.kind,
+      symbol: t.symbol,
+      mint: t.mint,
+      slot: t.slot,
+      verdict: t.verdict,
+      riskScore: t.riskScore,
+      riskTier: t.riskTier,
+      cells: t.cells.map(function (c) { return [c.label, c.status, c.value]; })
+    });
+    return sha256HexLocal(payload);
+  }
   function isSymbolLike(s) { return /^[A-Za-z0-9_.$-]{1,16}$/.test(String(s || "")); }
 
   /** Deep link back to the live audit (never includes offline-fixture placeholder mints). */
@@ -111,14 +178,16 @@
     p.push('<text x="56" y="238" font-family="' + MONO + '" font-size="16" fill="#7dd3fc">' + esc(t.kind === "tx" ? "FEE PAYER " : "MINT ") + esc(clip(t.mint || "n/a", 60)) + "</text>");
     p.push('<text x="56" y="264" font-family="' + MONO + '" font-size="14" fill="#94a3b8">SLOT ' + esc(clip(t.slot, 14)) + " · UTC " + esc(clip(t.utc || "n/a", 26)) + " · " + esc(clip(t.modeLabel, 34)) + "</text>");
 
-    // Risk dial
-    var cx = W - 146, cy = 196, r = 64;
+    // Risk dial (v1.4.1: split score / /100 / tier cleanly inside r=66 inner chord so text NEVER crosses the arc)
+    var cx = W - 146, cy = 196, r = 66;
     var circ = 2 * Math.PI * r;
     var frac = t.riskScore === null ? 0 : Math.max(0, Math.min(100, t.riskScore)) / 100;
-    p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="#1e293b" stroke-width="12"/>');
-    p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + toneCol + '" stroke-width="12" stroke-linecap="round" stroke-dasharray="' + (circ * frac).toFixed(2) + " " + (circ * (1 - frac)).toFixed(2) + '" transform="rotate(-90 ' + cx + " " + cy + ')"/>');
-    p.push('<text x="' + cx + '" y="' + (cy + 12) + '" text-anchor="middle" font-family="' + MONO + '" font-size="42" font-weight="800" fill="#f8fafc" data-risk="' + (t.riskScore === null ? "n/a" : t.riskScore) + '">' + (t.riskScore === null ? "n/a" : t.riskScore) + "</text>");
-    p.push('<text x="' + cx + '" y="' + (cy + 36) + '" text-anchor="middle" font-family="' + MONO + '" font-size="12" fill="#94a3b8">' + esc(clip(t.kind === "tx" ? "TX RISK /100" : "RISK /100 " + t.riskTier, 20)) + "</text>");
+    var dialTier = t.kind === "tx" ? "TX RISK" : (t.riskTier || "RISK");
+    p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="#1e293b" stroke-width="11"/>');
+    p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + toneCol + '" stroke-width="11" stroke-linecap="round" stroke-dasharray="' + (circ * frac).toFixed(2) + " " + (circ * (1 - frac)).toFixed(2) + '" transform="rotate(-90 ' + cx + " " + cy + ')"/>');
+    p.push('<text x="' + cx + '" y="' + (cy - 2) + '" text-anchor="middle" font-family="' + MONO + '" font-size="40" font-weight="800" fill="#f8fafc" data-risk="' + (t.riskScore === null ? "n/a" : t.riskScore) + '">' + (t.riskScore === null ? "n/a" : t.riskScore) + "</text>");
+    p.push('<text x="' + cx + '" y="' + (cy + 16) + '" text-anchor="middle" font-family="' + MONO + '" font-size="11.5" fill="#94a3b8">/100</text>');
+    p.push('<text x="' + cx + '" y="' + (cy + 34) + '" text-anchor="middle" font-family="' + MONO + '" font-size="11" font-weight="700" fill="' + toneCol + '">' + esc(clip(dialTier, 10)) + "</text>");
 
     // 4-box ticket
     var boxY = 296, boxH = 196, gap = 16;
@@ -137,23 +206,26 @@
         p.push('<rect x="' + (x + 22) + '" y="' + (boxY + 44) + '" width="96" height="24" rx="6" fill="#94a3b8" fill-opacity="0.16" stroke="#94a3b8" stroke-width="1"/>');
         p.push('<text x="' + (x + 70) + '" y="' + (boxY + 61) + '" text-anchor="middle" font-family="' + MONO + '" font-size="12" font-weight="800" fill="#cbd5e1" data-badge="UNKNOWN">UNKNOWN</text>');
       }
-      var vTop = boxY + (unk ? 96 : 72);
-      var vLines = wrapText(c.value, 19, 2);
+      var vTop = boxY + (unk ? 92 : 70);
+      var vLines = wrapText(c.value, 20, 2);
       for (var v = 0; v < vLines.length; v++) {
-        p.push('<text x="' + (x + 22) + '" y="' + (vTop + v * 26) + '" font-family="' + MONO + '" font-size="19" font-weight="800" fill="' + col + '">' + esc(vLines[v]) + "</text>");
+        p.push('<text x="' + (x + 22) + '" y="' + (vTop + v * 24) + '" font-family="' + MONO + '" font-size="17.5" font-weight="800" fill="' + col + '">' + esc(vLines[v]) + "</text>");
       }
-      var dTop = boxY + (unk ? 156 : 138);
-      var dLines = wrapText(c.detail, 33, unk ? 2 : 3);
+      var dTop = boxY + (unk ? 148 : 132);
+      var dLines = wrapText(c.detail, 36, 3);
       for (var d = 0; d < dLines.length; d++) {
-        p.push('<text x="' + (x + 22) + '" y="' + (dTop + d * 18) + '" font-family="' + SANS + '" font-size="12.5" fill="#94a3b8">' + esc(dLines[d]) + "</text>");
+        p.push('<text x="' + (x + 22) + '" y="' + (dTop + d * 16.5) + '" font-family="' + SANS + '" font-size="11.8" fill="#94a3b8">' + esc(dLines[d]) + "</text>");
       }
       p.push("</g>");
     }
 
-    // Verification footer
+    // Verification footer (v1.4.1: always cryptographically anchored via bundleSha256 or deterministic receiptSha256)
+    var rSha = computeReceiptSha256(t);
     p.push('<line x1="56" y1="516" x2="' + (W - 56) + '" y2="516" stroke="#1e293b" stroke-width="1.5" stroke-dasharray="6 6"/>');
-    p.push('<text x="56" y="546" font-family="' + MONO + '" font-size="14" fill="#7dd3fc" data-bundle="' + (t.bundleSha256 || "none") + '">' +
-      (t.bundleSha256 ? "bundleSha256 " + t.bundleSha256 : "bundleSha256 not sealed in this session — export an audit bundle to anchor this receipt") + "</text>");
+    p.push('<text x="56" y="546" font-family="' + MONO + '" font-size="13.5" fill="#7dd3fc" data-bundle="' + (t.bundleSha256 || "none") + '" data-receipt-sha="' + rSha + '">' +
+      (t.bundleSha256
+        ? "bundleSha256 " + t.bundleSha256 + "  [SEALED AUDIT BUNDLE]"
+        : "receiptSha256 " + rSha + "  (ticket digest · Tab 4 exports full bundle)") + "</text>");
     p.push('<text x="56" y="571" font-family="' + MONO + '" font-size="15" font-weight="800" fill="#14f195">' + esc(SITE_LABEL + (buildShareUrl(ticketData).split(SITE_URL)[1] || "")) + "</text>");
     p.push('<text x="56" y="593" font-family="' + SANS + '" font-size="12.5" fill="#64748b">Advisory research telemetry · not on-chain enforcement · not financial advice</text>');
     p.push("</svg>");
@@ -177,6 +249,7 @@
     if (t.kind !== "tx" && t.mint) lines.push("Mint: " + t.mint);
     if (t.isFixture) lines.push("(offline fixture — not live mainnet data)");
     if (t.bundleSha256) lines.push("bundleSha256: " + t.bundleSha256.slice(0, 16) + "…");
+    else lines.push("receiptSha256: " + computeReceiptSha256(t).slice(0, 16) + "…");
     lines.push("Advisory research, not financial advice.");
     lines.push(buildShareUrl(ticketData));
     return lines.join("\n");

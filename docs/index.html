@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SolScope v1.4.0 — Live Solana Pre-Execution Firewall, Agent Policy Gate, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
+  <title>SolScope v1.4.1 — Live Solana Pre-Execution Firewall, Agent Policy Gate, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./live-styles.css" />
 </head>
@@ -13,13 +13,13 @@
       <div>
         <div class="brand-row">
           <span class="brand-title">SolScope</span>
-          <span class="ver-pill">v1.4.0 · Full-Stack Solana Pre-Execution Firewall</span>
+          <span class="ver-pill">v1.4.1 · Full-Stack Solana Pre-Execution Firewall</span>
         </div>
         <div class="brand-sub">Paste a mint. See Token-2022 traps, $1k/$10k exit cost, cabal clusters &amp; pre-sign drainers — then gate an AI agent's signer and export a SHA-256 audit bundle. Browser is zero-key; server-side Solscan Pro v2 + Birdeye Data cross-check when keys are set.</div>
       </div>
       <nav class="nav-links">
         <button class="btn btn-tour" id="startTourBtn" type="button" title="4 proofs in 30 seconds (Esc closes)">▶ Start 30s Judge Tour</button>
-        <a class="btn btn-primary" href="./demo.mp4" target="_blank" rel="noopener">50s Launch Film</a>
+        <a class="btn btn-primary" href="./demo.mp4" target="_blank" rel="noopener">60s Launch Film</a>
         <a class="btn btn-purple" href="./deck.pdf" target="_blank" rel="noopener">Pitch Deck (PDF)</a>
         <a class="btn" href="https://github.com/newgodev/solscope/blob/main/docs/MAINNET_CASEBOOK.md" target="_blank" rel="noopener">Mainnet Casebook</a>
         <a class="btn" href="https://github.com/newgodev/solscope" target="_blank" rel="noopener">GitHub Repo</a>
@@ -30,7 +30,7 @@
       <div class="kpi-card"><div class="kpi-k">Zero Runtime Deps</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
       <div class="kpi-card"><div class="kpi-k">5-State Transparency</div><div class="kpi-v">16 Rules</div><div class="kpi-s">Missing data = Unavailable (never faked as safe)</div></div>
       <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Policy</div><div class="kpi-v">9 Tools · Advisory</div><div class="kpi-s">Token-2022, Clusters, Tx Firewall, Policy Gate &amp; Audit Bundle</div></div>
-      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">210 / 210 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
+      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">215 / 215 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
     </section>
     <div class="partner-strip">
       <strong>Best Integration Hybrid:</strong> Zero-key browser RPC runs here · Server-side <strong>Solscan Pro v2</strong> (<span class="mono">funded_by</span>, DeFi routers) + <strong>Birdeye Data</strong> (<span class="mono">token_security</span>, liquidity divergence) + <strong>9-Tool MCP</strong> activate automatically on CLI/API without ever exposing keys in the browser. Keyboard: <span class="mono">/</span> focus mint · <span class="mono">1–4</span> switch tabs · <span class="mono">Esc</span> close tour.
@@ -44,7 +44,7 @@
     </div>
 
     <section id="panelToken">
-      <div class="card">
+      <div class="card" id="tokenSearchCard">
         <div class="card-head">
           <div>
             <h2 class="card-title">Live Zero-Backend Solana Mainnet Inspector</h2>
@@ -59,12 +59,12 @@
         <div class="chip-bar">
           <span class="chip-label">1-Click Live Mainnet:</span>
           <button class="chip" data-live-mint="2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" type="button">USDG (T22 · 0bps + PermDelegate)</button>
-          <button class="chip" data-live-mint="Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh" type="button">NVDAx (T22 · PermDelegate + Pausable)</button>
+          <button class="chip" data-live-mint="Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh" type="button">NVDAx (T22 · Regulated RWA)</button>
           <button class="chip" data-live-mint="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" type="button">PYUSD (T22 · 8 Exts)</button>
           <button class="chip" data-live-mint="68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa" type="button">WHOOPZEE (T22 · 300bps Fee)</button>
           <button class="chip" data-live-mint="CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo" type="button">BERN (T22 · 269bps Fee)</button>
-          <button class="chip" data-live-mint="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R" type="button">RAY (SPL · Cluster Graph)</button>
-          <button class="chip" data-live-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" type="button">BONK (SPL · Cluster Graph)</button>
+          <button class="chip" data-live-mint="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R" type="button">RAY (SPL · Top-Holder Dedup)</button>
+          <button class="chip" data-live-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" type="button">BONK (SPL · Deep Liquidity)</button>
         </div>
         <div class="chip-bar chip-bar-demo">
           <span class="chip-label">Offline Mock Fixture (Not Live Mainnet):</span>
@@ -178,7 +178,7 @@
             <div class="analyst-list" id="resAnalystGaps"></div>
           </div>
         </div>
-        <div class="analyst-foot">Research telemetry only (SolScope v1.4.0 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
+        <div class="analyst-foot">Research telemetry only (SolScope v1.4.1 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
       </div>
 
 <div class="card" id="riskBreakdownCard">
@@ -232,7 +232,7 @@
         <div class="policy-bar" id="agentPolicyBar">
           <div class="policy-head">
             <div>
-              <strong class="policy-title">Agent Guardrail Policy Bar — Enforceable Client-Side Signer Gate</strong>
+              <strong class="policy-title">Agent Guardrail Policy Bar — Client-Side Signer Policy Gate (Advisory · Zero On-Chain SDK Claim)</strong>
               <div class="policy-sub mono">advisoryOnly: true · enforcementMode: client-signer-gate · not on-chain · no LazorKit session key signs anything</div>
             </div>
             <button class="kill-switch" id="apKillSwitchBtn" type="button" aria-pressed="false">EMERGENCY KILL SWITCH: OFF</button>
@@ -364,7 +364,7 @@
             <h2 class="card-title">Browser Wallet-Signal CSV Auditor (Zero Install)</h2>
             <div class="card-sub">Paste or load <span class="mono">signals.csv</span> + <span class="mono">trades.csv</span> from any alpha bot — Union-Find + Jaccard co-buying collapse with strict pre-signal gating, <span class="mono">atMostEffectiveActors</span> and a fee-adjusted follower outcome replay, right in your browser</div>
           </div>
-          <button id="csvLoadSampleBtn" class="btn btn-sm" type="button">Load 8-Alert Sybil Benchmark</button>
+          <button id="csvLoadSampleBtn" class="btn btn-sm" type="button">Load 8-Alert Synthetic Benchmark (Offline Fixture)</button>
         </div>
         <div class="grid-eq">
           <div>
@@ -385,6 +385,7 @@
         <div id="csvStatus" class="status-banner hidden"></div>
       </div>
 
+      <div id="csvFixtureBanner" class="status-banner warn hidden"></div>
       <div id="csvResultCard" class="card hidden">
         <div class="card-head">
           <div>
@@ -457,10 +458,10 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.4.0 vs Ecosystem Tools</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.4.1 vs Ecosystem Tools</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Capability</th><th>SolScope v1.4.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
+            <thead><tr><th>Capability</th><th>SolScope v1.4.1</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
@@ -504,7 +505,7 @@ node bin/solscope.js mcp                    # 9-tool compact AI Agent MCP server
     </section>
 
     <footer class="foot">
-      SolScope v1.4.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice
+      SolScope v1.4.1 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice
     </footer>
   </div>
 

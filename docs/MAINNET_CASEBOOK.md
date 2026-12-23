@@ -1,4 +1,4 @@
-# SolScope v1.4.0 — Live Solana Mainnet Forensic Casebook
+# SolScope v1.4.1 — Live Solana Mainnet Forensic Casebook
 
 All live captures below were executed against **Solana Mainnet-Beta** (`Dec 23–24, 2026`) using **zero paid API keys** (`node bin/solscope.js <MINT> --json` and the live browser scanner), alongside deterministic offline benchmark fixtures (`--mock`, `fixtures/*.csv`, and `fixtures/partner-contracts/*.json`) clearly separated below.
 
@@ -9,7 +9,7 @@ All live captures below were executed against **Solana Mainnet-Beta** (`Dec 23�
 | Token | Mint | Standard (Raw Bytes) | Decoded Token-2022 TLV / Authority State (Configured vs Active) | Unified Risk & Verdict (CLI = Browser) | DEX Liq (Total / Top Pool) | Live Cluster Verdict | Snapshot Slot |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **USDG** | `2u1tszSe...WjGWH` | Token-2022 (`866 B`) | **8 extensions**: `PermanentDelegate` **ACTIVE** (regulated issuer), `TransferFeeConfig` **0 bps (configured)**, `TransferHook` (`programId=null`), `MintCloseAuthority`, `ConfidentialTransferMint`, `ConfidentialTransferFeeConfig`, `MetadataPointer`, `TokenMetadata` | `44/100` (ELEVATED · `LIMIT`) | `$29.1M` total / `$18.40M` top pool | `UNAVAILABLE` *(0-key browser)* / `atMostEffectiveActors` bounded | `485061120` |
-| **NVDAx** | `Xsc9qvGR...mx9qEh` | Token-2022 (`679 B`) | **8 extensions**: `PermanentDelegate` **ACTIVE**, `Pausable` (#26, **not paused**), `DefaultAccountState` (**Initialized**), `ScaledUiAmount`, `TransferHook` (`programId=null`), `ConfidentialTransferMint`, `MetadataPointer`, `TokenMetadata` | `92/100` (CRITICAL · `BLOCK`) | `$2.35M+` total / `$1.80M+` top pool | Coverage-bounded *(0-key RPC)* | `485061120` |
+| **NVDAx** | `Xsc9qvGR...mx9qEh` | Token-2022 (`679 B`) | **8 extensions**: `PermanentDelegate` **ACTIVE** *(Regulated RWA Custody)*, `Pausable` (#26, **not paused**), `DefaultAccountState` (**Initialized**), `ScaledUiAmount` *(1.003× dividend multiplier)*, `TransferHook` (`programId=null`), `ConfidentialTransferMint`, `MetadataPointer`, `TokenMetadata` | `48–53/100` (ELEVATED/HIGH · Regulated RWA, below `WHOOPZEE` 75 CRIT) | `$4.63M+` total / `$2.35M+` top pool | Coverage-bounded *(0-key ATA timing)* | `485061120` |
 | **PYUSD** | `2b1kV6Dk...u24GXo` | Token-2022 (`866 B`) | **8 extensions**: `PermanentDelegate` **ACTIVE** (regulated issuer), `TransferFeeConfig` **0 bps (configured)**, `TransferHook` (`programId=null`), `MintCloseAuthority`, `ConfidentialTransferMint`, `ConfidentialTransferFeeConfig`, `MetadataPointer`, `TokenMetadata` | `44/100` (ELEVATED · `LIMIT`) | `$37.65M` total / `$20.5M` top pool | `UNAVAILABLE` *(fail-closed)* | `484979846` |
 | **BERN** | `CKfatsPM...wMCWxo` | Token-2022 (`278 B`) | **1 extension**: `TransferFeeConfig` **269 bps ACTIVE** *(epoch-aware: 420 bps prior to epoch 698, 269 bps active at epoch 1122+; >=100 bps tax never headlines `ALLOW`)* | `49/100` (ELEVATED · `LIMIT`) | `$234.4K` total / `$198K` top pool | `UNAVAILABLE` *(fail-closed)* | `484979858` |
 | **WHOOPZEE** | `68ZWJjjn...ZdTXKa` | Token-2022 (`516 B`) | **3 extensions**: `TransferFeeConfig` **300 bps ACTIVE**, `MetadataPointer`, `TokenMetadata` | `75/100` (CRITICAL · `BLOCK`) | `$8.1K` top pool (`$10k` exit >55%) | Coverage-bounded *(Raydium pool excluded)* | `484979915` |
@@ -28,7 +28,7 @@ All live captures below were executed against **Solana Mainnet-Beta** (`Dec 23�
 - **Bundled fixtures:** `fixtures/signals.csv` (8 alerts: 4 Sybil cabal + 4 organic unlinked) + `fixtures/trades.csv` (strictly pre-signal gated; invalid/null timestamps never create false edges).
 - **Result:** `4 / 8` alerts flagged Sybil (`50%`); 2%/side (`4%` round-trip) fee-adjusted follower replay proves Sybil alerts yield deeply negative net median returns vs positive net median returns on organic alerts.
 
-### 3. 12-Scenario Wire-Byte Judge Replay + Agent Policy Gate + `DRN-008` (`npm test` -> `210 / 210 PASS`)
+### 3. 12-Scenario Wire-Byte Judge Replay + Agent Policy Gate + `DRN-008` (`npm test` -> `215 / 215 PASS`)
 - Covers all 12 deterministic scenarios (Legacy `SetAuthority` + `System::Assign`, v0 + ALT Unlimited Approve, SPL `CloseAccount` fee-payer rent sweep, `System::CreateAccount` 5 SOL drain, `Stake::Authorize`, Unverified Program, Malformed `"AAAA"`, Clean `0.01 SOL + Memo`, SPL `TransferChecked` `DRN-006`, Policy Daily Cap Exceeded, Emergency Kill Switch Active, and Hidden-CPI Simulated Balance-Delta Mismatch `DRN-008`) with bit-for-bit Node = Browser SHA-256 chain verification and tamper detection.
 
 ### 4. Hash-Linked `auditBundle` & Offline Partner Contract Replay (`node bin/solscope.js bundle SOLC --mock --tx drainer --partner-fixtures --json`)

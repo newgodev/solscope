@@ -16,6 +16,14 @@ const REGULATED_STABLECOIN_MINTS = new Set([
   "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"
 ]);
 
+const REGULATED_RWA_MINTS = new Set([
+  "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", // NVDAx
+  "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB", // TSLAx
+  "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W", // SPYx
+  "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp", // AAPLx
+  "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN"  // GOOGLx
+]);
+
 function pct2(bps) {
   return (Math.round(Number(bps)) / 100).toFixed(2);
 }
@@ -37,7 +45,9 @@ export function buildTradeTicketCore(input) {
   const t = inp.tax || {};
   const c = inp.cabal || {};
   const e = inp.exit || {};
-  const isReg = Boolean(inp.isRegulatedStable);
+  const isRegStable = Boolean(inp.isRegulatedStable);
+  const isRegRwa = Boolean(inp.isRegulatedRwa);
+  const isReg = isRegStable || isRegRwa;
 
   // 1. DRAIN / CLAWBACK
   let drain = { status: "ok", value: "NO ACTIVE DRAIN EXT", detail: "No clawback, soulbound, or active pause extension decoded." };
@@ -48,9 +58,11 @@ export function buildTradeTicketCore(input) {
       detail: d.isPaused ? "Mint is currently PAUSED on-chain." : d.isNonTransferable ? "NonTransferable (cannot sell on DEX)." : "DefaultAccountState=Frozen."
     };
   } else if (d.permanentDelegate) {
-    drain = isReg
-      ? { status: "warn", value: "ISSUER-CONTROLLED", detail: "Regulated issuer retains clawback/freeze authority (expected for fiat stables, not a honeypot)." }
-      : { status: "danger", value: "YES — PERMANENT DELEGATE", detail: "Delegate can transfer or burn tokens from any holder without approval." };
+    drain = isRegRwa
+      ? { status: "warn", value: "ISSUER-CONTROLLED (RWA)", detail: "Regulated tokenized-stock issuer retains compliance clawback/freeze authority (not a rug honeypot)." }
+      : isRegStable
+        ? { status: "warn", value: "ISSUER-CONTROLLED", detail: "Regulated issuer retains clawback/freeze authority (expected for fiat stables, not a honeypot)." }
+        : { status: "danger", value: "YES — PERMANENT DELEGATE", detail: "Delegate can transfer or burn tokens from any holder without approval." };
   } else if (d.freezeAuthority) {
     drain = isReg
       ? { status: "warn", value: "ISSUER FREEZE AUTHORITY", detail: "Regulated issuer can freeze token accounts (compliance control)." }
@@ -70,14 +82,21 @@ export function buildTradeTicketCore(input) {
     tax = { status: "ok", value: "0% TAX", detail: "Standard 0% protocol transfer fee." };
   }
 
-  // 3. CABAL / BUNDLES — fail-closed UNKNOWN whenever cluster telemetry is missing
+  // 3. CABAL / BUNDLES — fail-closed UNKNOWN whenever funder lineage is missing (even when ATA timing is covered)
   const fCov = Number(c.walletsWithFunder || 0);
+  const tCov = Number(c.walletsWithTiming || 0);
   const nW = Number(c.analyzedWalletCount || 0);
-  let cabal = {
-    status: "unknown",
-    value: `UNKNOWN (${fCov}/${nW} funder cov.)`,
-    detail: "Cluster telemetry unavailable — cannot rule out coordinated holders (fail-closed). Solscan Pro v2 funded_by expands coverage."
-  };
+  let cabal = tCov >= 2
+    ? {
+        status: "unknown",
+        value: `UNKNOWN (${fCov}/${nW} funder · ${tCov}/${nW} timing)`,
+        detail: `ATA timing checked ${tCov}/${nW} holders (no <=30-slot co-buys), but funder lineage is unverified (${fCov}/${nW}) — fail-closed.`
+      }
+    : {
+        status: "unknown",
+        value: `UNKNOWN (${fCov}/${nW} funder cov.)`,
+        detail: "Cluster telemetry unavailable — cannot rule out coordinated holders (fail-closed). Solscan Pro v2 funded_by expands coverage."
+      };
   if (c.verdict === "CABAL_ALERT") {
     cabal = { status: "danger", value: `YES — CABAL (${Number(c.collapsePct || 0)}% collapse)`, detail: String(c.headline || "Top wallets collapse into a coordinated actor group.") };
   } else if (c.verdict === "COORDINATED_OBSERVATION") {
@@ -103,14 +122,14 @@ export function buildTradeTicketCore(input) {
     exitCost = { status: "unknown", value: "UNAVAILABLE", detail: "No Solana DEX pool liquidity returned to model exit slippage." };
   } else {
     const status = eff10 >= 1500 ? "danger" : eff10 >= 500 ? "warn" : "ok";
-    const modelTxt = m10 !== null ? `x*y=k model $1k: ${m1 !== null ? pct2(m1) : "N/A"}% · $10k: ${pct2(m10)}%` : "x*y=k model unavailable";
+    const modelTxt = m10 !== null ? `x*y=k $1k: ${m1 !== null ? pct2(m1) : "N/A"}% / $10k: ${pct2(m10)}%` : "x*y=k n/a";
     if (l10 !== null) {
       const delta = m10 !== null ? Math.round(l10 - m10) / 100 : null;
       const isFixture = e.liveSource === "offline-fixture";
       exitCost = {
         status,
         value: `${isFixture ? "FIXTURE" : "LIVE"} $1k: ${l1 !== null ? pct2(l1) : "N/A"}% · $10k: ${pct2(l10)}%`,
-        detail: `${isFixture ? "Offline fixture round-trip quote (not a live Jupiter response)" : "Live Jupiter CLMM round-trip quote"}. ${modelTxt}${delta !== null ? ` (quote − model = ${delta > 0 ? "+" : ""}${delta.toFixed(2)} pts)` : ""}.`
+        detail: `${isFixture ? "Offline fixture quote" : "Live Jupiter CLMM"} · ${modelTxt}${delta !== null ? ` (Δ ${delta > 0 ? "+" : ""}${delta.toFixed(2)} pts)` : ""}.`
       };
     } else {
       exitCost = {
@@ -162,6 +181,7 @@ export function ticketInputFromReport(report) {
     riskTier: report?.risk?.tier || "UNKNOWN",
     verdict: verdict.verdict,
     isRegulatedStable: REGULATED_STABLECOIN_MINTS.has(mintInfo.mint),
+    isRegulatedRwa: REGULATED_RWA_MINTS.has(mintInfo.mint),
     drain: {
       permanentDelegate: mintInfo.isToken2022 ? ext.permanentDelegate || null : null,
       isPaused: Boolean(mintInfo.isToken2022 && ext.isPaused),
@@ -177,6 +197,7 @@ export function ticketInputFromReport(report) {
       verdict: clu?.verdict || "UNAVAILABLE",
       collapsePct: clu ? Math.round(Number(clu.collapseRatio || 0) * 1000) / 10 : 0,
       walletsWithFunder: clu?.walletsWithFunder ?? 0,
+      walletsWithTiming: clu?.walletsWithTiming ?? 0,
       analyzedWalletCount: clu?.analyzedWalletCount ?? 0,
       atMostEffectiveActors: clu?.atMostEffectiveActors ?? clu?.effectiveActorCount ?? null,
       headline: clu?.headline || null

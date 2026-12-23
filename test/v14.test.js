@@ -10,7 +10,7 @@ import { VERSION } from "../src/version.js";
 import { sha256Hex, canonicalJson, assertNoBigInt } from "../src/canonical.js";
 import { computeExecutionRisk, deriveExecutionVerdict } from "../src/risk-engine.js";
 import { decodeMintAccount } from "../src/mint-decoder.js";
-import { buildTradeTicket, ticketInputFromReport } from "../src/trade-ticket.js";
+import { buildTradeTicket, buildTradeTicketCore, ticketInputFromReport } from "../src/trade-ticket.js";
 import { buildMockInspectionReport } from "../src/inspector.js";
 import {
   evaluateAgentPolicyGate,
@@ -596,17 +596,132 @@ test("v1.4 [30/30]: Collateral-Freeze Gate — package.json, version.js, docs/in
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const casebook = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
 
-  assert.equal(VERSION, "1.4.0");
-  assert.equal(pkg.version, "1.4.0");
+  assert.equal(VERSION, "1.4.1");
+  assert.equal(pkg.version, "1.4.1");
   assert.doesNotMatch(idxHtml, /__TESTCOUNT__/);
-  assert.match(idxHtml, /v1\.4\.0/);
-  assert.match(idxHtml, /210 \/ 210 PASS/);
+  assert.match(idxHtml, /v1\.4\.1/);
+  assert.match(idxHtml, /215 \/ 215 PASS/);
   assert.match(idxHtml, /9-Tool AI Agent MCP Server/);
-  assert.match(readme, /SolScope v1\.4\.0/);
-  assert.match(readme, /210%2F210_PASS|210 \/ 210/);
+  assert.match(readme, /SolScope v1\.4\.1/);
+  assert.match(readme, /215%2F215_PASS|215 \/ 215/);
   assert.match(readme, /solscope_audit_bundle/);
-  assert.match(casebook, /SolScope v1\.4\.0/);
+  assert.match(casebook, /SolScope v1\.4\.1/);
   for (const doc of [idxHtml, readme, casebook]) {
     assert.doesNotMatch(doc, /155 \/ 155|155\/155|14-rule/);
   }
+});
+
+// --- v1.4.1 REGRESSION GATES (5 tests -> 215 / 215 PASS) ---
+
+test("v1.4.1 [31/35]: Regulated RWA (NVDAx) scores cleanly below WHOOPZEE (75 CRIT) with exact Node === Browser parity and 36-factor catalog intact", () => {
+  const nvdaxMint = {
+    mint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+    isToken2022: true,
+    isNativeWrappedSol: false,
+    mintAuthority: "Auth1111111111111111111111111111111111111111",
+    freezeAuthority: "Auth1111111111111111111111111111111111111111",
+    extensions: [
+      { name: "PermanentDelegate", data: { delegate: "Auth1111111111111111111111111111111111111111" } },
+      { name: "ScaledUiAmount", data: { authority: "Auth1111111111111111111111111111111111111111", multiplier: 1.0028 } },
+      { name: "ConfidentialTransferMint", data: {} }
+    ],
+    extensionSummary: {
+      permanentDelegate: "Auth1111111111111111111111111111111111111111",
+      hasActiveTransferFee: false,
+      transferFeeBps: 0,
+      isNonTransferable: false,
+      isPaused: false,
+      defaultAccountState: "Initialized",
+      transferHookProgram: null,
+      scaledUiAmount: { authority: "Auth1111111111111111111111111111111111111111", multiplier: 1.0028 }
+    }
+  };
+  const inp = {
+    mintInfo: nvdaxMint,
+    holders: { top10Pct: 69.42, topHolders: [] },
+    pools: { totalLiquidityUsd: 4_627_726, topPoolLiquidityUsd: 2_350_000 },
+    slippage: { effective10kRoundTripBps: 50, rows: [] },
+    jupiterMeta: { isVerified: true }
+  };
+  const nr = computeExecutionRisk(inp);
+  const br = B.computeUnifiedRisk(inp);
+  assert.equal(br.score, nr.score);
+  assert.equal(nr.score, 48);
+  assert.equal(nr.tier, "ELEVATED");
+  assert.equal(deriveExecutionVerdict({ risk: nr, mintInfo: nvdaxMint }).verdict, "LIMIT");
+  assert.equal(B.deriveExecutionVerdict({ risk: br, mintInfo: nvdaxMint }).verdict, "LIMIT");
+  const tk = buildTradeTicketCore({
+    mint: nvdaxMint.mint, symbol: "NVDAx", riskScore: nr.score, riskTier: nr.tier, verdict: "LIMIT",
+    isRegulatedStable: false, isRegulatedRwa: true,
+    drain: { permanentDelegate: nvdaxMint.extensionSummary.permanentDelegate, freezeAuthority: nvdaxMint.freezeAuthority },
+    tax: { activeFeeBps: 0, hasFeeConfig: false },
+    cabal: { verdict: "UNAVAILABLE", walletsWithFunder: 0, walletsWithTiming: 0, analyzedWalletCount: 8 },
+    exit: { model1kBps: 20, model10kBps: 50, live1kBps: 10, live10kBps: 25, liveStatus: "live", liveSource: "jupiter-lite-quote" }
+  });
+  assert.equal(tk.drain.value, "ISSUER-CONTROLLED (RWA)");
+  assert.equal(tk.drain.status, "warn");
+  assert.match(tk.exitCost.detail, /Δ -0\.25 pts/);
+});
+
+test("v1.4.1 [32/35]: Receipt SVG auto-seals deterministic receiptSha256 when bundleSha256 is absent and splits dial text cleanly", () => {
+  const data = {
+    kind: "token", symbol: "BERN", name: "BonkEarn",
+    mint: "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo",
+    slot: 485061120, utc: "2026-12-24T00:00:00Z",
+    verdict: "LIMIT", riskScore: 49, riskTier: "ELEVATED",
+    cells: [
+      { label: "Drain / Clawback", status: "ok", value: "NO ACTIVE DRAIN EXT", detail: "No clawback extension decoded." },
+      { label: "Transfer Tax", status: "danger", value: "2.69% (269 bps ACTIVE)", detail: "Every buy + sell loses ~5.38% to tax." },
+      { label: "Cabal / Bundles", status: "unknown", value: "UNKNOWN (0/8 funder)", detail: "Fail-closed." },
+      { label: "Exit Cost (RT)", status: "danger", value: "LIVE $1k: 5.56% · $10k: 13.71%", detail: "Live Jupiter CLMM · x*y=k $1k: 6.45% / $10k: 10.89% (Δ +2.82 pts)." }
+    ],
+    bundleSha256: null
+  };
+  const svg1 = H.SolScopeReceipt.buildReceiptSvgString(data);
+  const svg2 = H.SolScopeReceipt.buildReceiptSvgString(data);
+  assert.equal(svg1, svg2);
+  assert.doesNotMatch(svg1, /not sealed in this session/);
+  assert.doesNotMatch(svg1, /RISK \/100 ELEVATED/);
+  assert.match(svg1, /receiptSha256 [0-9a-f]{64}/);
+  assert.match(svg1, /data-receipt-sha="[0-9a-f]{64}"/);
+  assert.match(svg1, /Δ \+2\.82 pts/);
+  const post = H.SolScopeReceipt.formatSocialShareText(data);
+  assert.match(post, /receiptSha256: [0-9a-f]{16}…/);
+});
+
+test("v1.4.1 [33/35]: Trade Ticket exposes ATA timing coverage honestly while staying fail-closed UNKNOWN at 0 funders", () => {
+  const tk = buildTradeTicketCore({
+    mint: "TestMint11111111111111111111111111111111111", symbol: "FRESH", riskScore: 40, riskTier: "ELEVATED", verdict: "LIMIT",
+    isRegulatedStable: false, isRegulatedRwa: false,
+    drain: {}, tax: { activeFeeBps: 0, hasFeeConfig: false },
+    cabal: { verdict: "INDEPENDENT_PASS", walletsWithFunder: 0, walletsWithTiming: 7, analyzedWalletCount: 8 },
+    exit: { model1kBps: 100, model10kBps: 400, liveStatus: "unavailable" }
+  });
+  assert.equal(tk.cabal.status, "unknown");
+  assert.match(tk.cabal.value, /0\/8 funder · 7\/8 timing/);
+  const brTk = B.buildTradeTicketCore({
+    mint: "TestMint11111111111111111111111111111111111", symbol: "FRESH", riskScore: 40, riskTier: "ELEVATED", verdict: "LIMIT",
+    isRegulatedStable: false, isRegulatedRwa: false,
+    drain: {}, tax: { activeFeeBps: 0, hasFeeConfig: false },
+    cabal: { verdict: "INDEPENDENT_PASS", walletsWithFunder: 0, walletsWithTiming: 7, analyzedWalletCount: 8 },
+    exit: { model1kBps: 100, model10kBps: 400, liveStatus: "unavailable" }
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(brTk.cabal)), tk.cabal);
+});
+
+test("v1.4.1 [34/35]: Tab 3 Synthetic Benchmark banner & honest LazorKit/RAY/BONK labels are present in docs/index.html", () => {
+  const html = fs.readFileSync(path.resolve("docs/index.html"), "utf8");
+  assert.match(html, /id="csvFixtureBanner"/);
+  assert.match(html, /Load 8-Alert Synthetic Benchmark \(Offline Fixture\)/);
+  assert.match(html, /Client-Side Signer Policy Gate \(Advisory · Zero On-Chain SDK Claim\)/);
+  assert.match(html, /RAY \(SPL · Top-Holder Dedup\)/);
+  assert.match(html, /BONK \(SPL · Deep Liquidity\)/);
+  assert.doesNotMatch(html, /RAY \(SPL · Cluster Graph\)|BONK \(SPL · Cluster Graph\)/);
+});
+
+test("v1.4.1 [35/35]: Browser ATA holder timing probe targets tokenAccount before owner wallet", () => {
+  const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
+  assert.match(la, /tokenAccount: x\.address && x\.address !== x\.owner \? x\.address : null/);
+  assert.match(la, /target: row\.tokenAccount \|\| row\.owner/);
+  assert.match(la, /body\.classList\.add\("results-active"\)/);
 });
