@@ -10,6 +10,7 @@ import { deriveExtraAccountMetaListPda, isOnEd25519Curve } from "./ed25519-curve
 import { buildIntegrationReadiness } from "./integration-readiness.js";
 import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
 import { buildMarketInsights } from "./market-insights.js";
+import { buildMockClusterReport, buildWalletClusterGraph, enrichHoldersViaRpc } from "./cluster-engine.js";
 import { buildMicroscopeAlert } from "./microscope-adapter.js";
 import {
   fetchDexScreenerPools,
@@ -667,7 +668,8 @@ export function buildMockInspectionReport(mintOrSymbol) {
     jupiterMeta: { isVerified: identity.isVerified }
   });
 
-  const signals = evaluateTokenSignals({ identity, mintInfo, holders, pools, solscan });
+  const walletClusters = buildMockClusterReport(isWashDemo || isSpoofDemo ? "SOLC" : isPumpClean ? "PUMP" : "PYUSD");
+  const signals = evaluateTokenSignals({ identity, mintInfo, holders, pools, solscan, walletClusters });
 
   const report = {
     schemaVersion: "1.0.0",
@@ -684,6 +686,7 @@ export function buildMockInspectionReport(mintOrSymbol) {
     slippage,
     risk,
     signals,
+    walletClusters,
     solscan: {
       enabled: true,
       mode: "mock-demo",
@@ -900,12 +903,32 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     jupiterMeta: jupMetaRes.token
   });
 
+  const hasSolscanFunders = (holders?.topHolders || []).some((h) => Boolean(h.fundedBy));
+  const rpcEnrichment =
+    opts.enableClusterEnrichment !== false && (holders?.topHolders?.length || 0) >= 2 && !hasSolscanFunders
+      ? await enrichHoldersViaRpc(holders.topHolders, {
+          rpcUrl: opts.rpcUrl,
+          maxWallets: opts.maxClusterWallets ?? 6,
+          budgetMs: opts.clusterBudgetMs ?? 3200
+        }).catch(() => null)
+      : null;
+  if (rpcEnrichment?.telemetry?.walletsProbed > 0) {
+    endpointsCalled.push("rpc:getSignaturesForAddress");
+    if (rpcEnrichment.telemetry.fundersResolved > 0) endpointsCalled.push("rpc:getTransaction");
+  }
+  const walletClusters = buildWalletClusterGraph({
+    topHolders: holders?.topHolders || [],
+    defiActivities: solscanBundle.defiActivities || [],
+    rpcEnrichment
+  });
+
   const signals = evaluateTokenSignals({
     identity,
     mintInfo,
     holders,
     pools: poolsSummary,
-    solscan: solscanBundle
+    solscan: solscanBundle,
+    walletClusters
   });
 
   const report = {
@@ -923,6 +946,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     slippage,
     risk,
     signals,
+    walletClusters,
     solscan: {
       enabled: solscanBundle.enabled,
       mode: solscanBundle.mode,

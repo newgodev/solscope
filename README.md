@@ -4,7 +4,30 @@
 
 Built for **Superteam Vietnam — Build Station: Winter Challenge** (`Dec 2026 – Jan 2027`).
 
-## What's New in v0.6.0 — Solscan Pro API v2 Hybrid Engine, 5-State Signals & Launchpad Radar
+> **[Live Interactive Demo](https://newgodev.github.io/solscope/)** · **[Read the 6-Slide Pitch Deck (`docs/deck.pdf`)](./docs/deck.pdf)** · **[Verified Live Mainnet Casebook (`docs/MAINNET_CASEBOOK.md`)](./docs/MAINNET_CASEBOOK.md)** · **[AI Agent `SKILL.md`](./SKILL.md)**
+
+## What's New in v0.7.0 — Live Wallet-Cluster & Cabal Forensics ("5 Wallets or 1 Actor?")
+
+Zero-dependency, zero-API-key **Live Coordinated Wallet & Shared-Funder Cluster Engine** (`src/cluster-engine.js`) — answering *"N top wallets bought or hold this token; is that N independent actors, or 1 actor splitting across N wallets?"* live on mainnet **and** over offline alert CSVs:
+
+| Feature | What it does |
+|---|---|
+| **Live Zero-API-Key RPC Funder & Co-Buyer Graph (`src/cluster-engine.js`)** | Resolves top non-pool holder genesis SOL funders (`getSignaturesForAddress` + `getTransaction` SystemProgram `transfer`/`createAccount`, automatically excluding CEX hot wallets) and synchronized entry windows (`<=30` slots / `15s`) into **Union-Find Effective Independent Actors** + **HHI concentration jump**. Automatically accelerates when `SOLSCAN_API_KEY` (`funded_by` + `/token/defi/activities`) is enabled. |
+| **16-Rule 5-State Risk Signals Matrix (`src/signal-engine.js`)** | Adds Rule #15 (`coordinated-co-buyers`) and Rule #16 (`effective-actor-collapse`), preserving fail-closed 5-state honesty (`alert` / `observation` / `pass` / `unavailable` / `not_applicable`). |
+| **`solscope clusters` CLI + Offline CSV Signal Auditor** | Run live mainnet cluster forensics (`solscope clusters RAY`, `solscope clusters SOLC --mock`) **or** audit historical wallet-alert CSVs (`solscope clusters --csv signals.csv --trades trades.csv`) with Jaccard co-buying similarity & follower return summaries. |
+| **6th Token-Frugal MCP Tool + HTTP API + Web UI Panel** | Adds `solscope_wallet_clusters` MCP tool, `GET /api/clusters`, `POST /api/audit-signals`, and the dark-mode **Live Wallet-Cluster & Cabal Forensics** dashboard panel (zero `innerHTML` sinks, **143/143 automated tests passing**). |
+
+### How SolScope v0.7.0 Compares
+
+| Capability | **SolScope v0.7.0** | RugCheck | Birdeye | CSV-Only Cluster CLIs | Static Program Scanners |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Raw Token-2022 Binary TLV Decode (Exact BigInt) | **Yes (Zero-Key)** | Partial API | Paid API | No | Programs only |
+| Live Shared-Funder + Slot Co-Buyer Collapse | **Yes (Live RPC + Solscan + CSV)** | Opaque flag | Paid only | Offline CSV only | No |
+| 5-State Missing-Data Honesty (Never Fakes Safe) | **16 Rules** | Single score | Partial | Manual | Static |
+| 6-Tool ~95% Token-Frugal MCP + LazorKit Guardrail | **Yes** | No | No | No | No |
+| CI/CD Policy Gate (SARIF + Exit Codes + SVG Badge) | **Yes** | No | No | No | CLI only |
+
+## Previous Release Highlights (v0.6.0 — Solscan Pro API v2 Hybrid Engine, 5-State Signals & Launchpad Radar)
 
 Built on **Superteam Vietnam × Solscan Build Station** on-chain data architecture while preserving SolScope's **zero-dependency, zero-API-key** core:
 

@@ -152,7 +152,7 @@ export function summarizeHistoricalTrends(histRows, ohlcvRows, windowLabel) {
  */
 export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(), historyWindow } = {}) {
   if (!apiKey) {
-    return { enabled: false, mode: "zero-key-live", endpointsCalled: [], statistic: null, accountMeta: new Map(), topTraders1h: null, history: null };
+    return { enabled: false, mode: "zero-key-live", endpointsCalled: [], statistic: null, accountMeta: new Map(), topTraders1h: null, defiActivities: [], history: null };
   }
 
   const endpointsCalled = [];
@@ -259,6 +259,7 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
     holders: holderList,
     accountMeta,
     topTraders1h,
+    defiActivities,
     history
   };
 }

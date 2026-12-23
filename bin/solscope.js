@@ -35,6 +35,7 @@ import { PRESETS } from "../src/presets.js";
 import { inspectProgram } from "../src/program-inspector.js";
 import { getMintAddress } from "../src/report-utils.js";
 import { RISK_FACTOR_IDS } from "../src/risk-engine.js";
+import { auditAlertSignalsCsv } from "../src/cluster-engine.js";
 import { scanTokens } from "../src/solscan-client.js";
 import { VERSION } from "../src/version.js";
 
@@ -71,6 +72,7 @@ ${C.bold}Usage:${C.reset}
   solscope program <PROGRAM_ID> [options]                 Loader + upgrade authority of any program
   solscope diff <before.json> <after.json | --live>       Regression diff of two JSON snapshots
   solscope guard <mint> [--amount 1000] [--action swap] [--json]  LazorKit AI-Agent Guardrail
+  solscope clusters <MINT | --csv signals.csv [--trades trades.csv]> [--mock] [--json]
   solscope scan [--platform pumpfun|meteora|all] [--min-liq 5000] [--mock]  Launchpad new-token radar
   solscope mcp                                                    Token-frugal MCP stdio server
   solscope <mint> --brief | --microscope                          Compact LLM JSON / Microscope alert
@@ -513,6 +515,52 @@ async function runScan(opts) {
   return res.ok ? 0 : 1;
 }
 
+async function runClusters(opts) {
+  if (opts.csvPath) {
+    const signalsCsv = await readFile(opts.csvPath, "utf8");
+    const tradesCsv = opts.tradesPath ? await readFile(opts.tradesPath, "utf8") : "";
+    const audit = auditAlertSignalsCsv({ signalsCsv, tradesCsv });
+    if (opts.format === "json") {
+      console.log(JSON.stringify(audit, null, 2));
+      return 0;
+    }
+    console.log(`
+${C.bold}${C.cyan}SolScope Wallet-Cluster Signal Audit${C.reset}  ${C.dim}(offline CSV mode)${C.reset}`);
+    console.log(`  Alerts: ${audit.totalAlerts} | Sybil-Cluster Alerts: ${audit.sybilAlertCount} (${audit.sybilAlertPct}%) | Co-Buy Pairs: ${audit.strongCoBuyPairs.length}
+`);
+    for (const a of audit.alerts) {
+      const col = a.sybilSuspected ? C.red : C.green;
+      console.log(`  #${a.index} ${a.token}  wallets=${a.alertedWallets} -> effectiveActors=${a.effectiveActors}  ${col}${a.verdict}${C.reset}`);
+    }
+    console.log("");
+    return 0;
+  }
+
+  const report = await inspectToken(opts.targets[0], {
+    rpcUrl: opts.rpcUrl,
+    enableLiveQuotes: false,
+    mock: Boolean(opts.mock)
+  });
+  const clu = report.walletClusters;
+  if (opts.format === "json") {
+    console.log(JSON.stringify({ mint: report.identity.mint, symbol: report.identity.symbol, walletClusters: clu }, null, 2));
+    return 0;
+  }
+  const color = clu.verdict === "CABAL_ALERT" ? C.red : clu.verdict === "COORDINATED_OBSERVATION" ? C.yellow : clu.verdict === "INDEPENDENT_PASS" ? C.green : C.dim;
+  console.log(`
+${C.bold}${C.cyan}SolScope Live Wallet-Cluster Forensics${C.reset}  ${C.bold}${report.identity.symbol}${C.reset} (${report.identity.mint})`);
+  console.log(`  Verdict: ${color}${clu.verdict}${C.reset} — ${clu.headline}`);
+  console.log(`  Wallets Analyzed: ${clu.analyzedWalletCount} -> Effective Actors: ${clu.effectiveActorCount} | Collapse: ${(clu.collapseRatio * 100).toFixed(1)}% | HHI: ${clu.rawHhi} -> ${clu.effectiveHhi} (+${clu.hhiDelta})`);
+  if (clu.clusters.length > 0) {
+    console.log("");
+    for (const c of clu.clusters) {
+      console.log(`  ${C.bold}${c.actorId}${C.reset}: ${c.walletCount} wallets (${c.combinedPct}% supply) | edges=[${c.edgeTypes.join(", ")}]${c.slotSpan !== null ? ` | slotSpan=${c.slotSpan}` : ""}`);
+    }
+  }
+  console.log("");
+  return 0;
+}
+
 async function runMcp() {
   startMcpStdioServer();
   // Keep stdin open until EOF
@@ -563,6 +611,7 @@ async function main() {
     "init-policy": runInitPolicy,
     guard: runGuard,
     scan: runScan,
+    clusters: runClusters,
     mcp: runMcp
   };
   try {

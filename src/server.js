@@ -34,6 +34,7 @@ import {
 import { PRESETS } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
 import { getMintAddress } from "./report-utils.js";
+import { auditAlertSignalsCsv } from "./cluster-engine.js";
 import { fetchNetworkPulse, scanTokens } from "./solscan-client.js";
 import { VERSION } from "./version.js";
 
@@ -335,6 +336,39 @@ export function createSolScopeServer(overrides = {}) {
       } catch (err) {
         throw new HttpError(upstreamStatus(err), err.message);
       }
+    },
+
+    "/api/clusters": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      assertNoClientRpc(url.searchParams);
+      const mint = (url.searchParams.get("mint") || "").trim();
+      const mock = url.searchParams.get("mock") === "1" || url.searchParams.get("mock") === "true";
+      if (!mint) throw new HttpError(400, "Missing ?mint=<address|symbol> query parameter");
+      if (!mock && !isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      try {
+        const report = await inspect(mint, { enableLiveQuotes: false, mock });
+        return sendJson(res, 200, {
+          mint: report.identity?.mint || mint,
+          symbol: report.identity?.symbol || mint,
+          mockMode: Boolean(report.mockMode),
+          walletClusters: report.walletClusters
+        });
+      } catch (err) {
+        throw new HttpError(upstreamStatus(err), err.message);
+      }
+    },
+
+    "/api/audit-signals": async (req, res) => {
+      requireMethod(req, ["POST"]);
+      const body = await readJsonBody(req, BODY_LIMITS.diff);
+      if (typeof body.signalsCsv !== "string" || !body.signalsCsv.trim()) {
+        throw new HttpError(400, "Body must include non-empty signalsCsv string");
+      }
+      const audit = auditAlertSignalsCsv({
+        signalsCsv: body.signalsCsv,
+        tradesCsv: typeof body.tradesCsv === "string" ? body.tradesCsv : ""
+      });
+      return sendJson(res, 200, audit);
     },
 
     "/api/compare": async (req, res, url) => {

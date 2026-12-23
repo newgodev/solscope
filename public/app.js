@@ -844,6 +844,9 @@ function renderReport(r) {
     $("poolsBody").replaceChildren(h("tr", null, h("td", { colSpan: 5, class: "muted" }, "No active Solana DEX pools found")));
   }
 
+  // v0.7.0 Live Wallet-Cluster & Cabal Forensics
+  renderWalletClusters(r);
+
   // v0.6.0 Top Traders & Historical Trends
   renderTradersAndHistory(r);
 
@@ -1297,3 +1300,85 @@ async function init() {
 }
 
 init();
+
+function renderWalletClusters(r) {
+  const panel = $("clustersPanel");
+  const badge = $("clustersVerdictBadge");
+  const subtitle = $("clustersSubtitle");
+  const metrics = $("clustersMetrics");
+  const body = $("clustersBody");
+  if (!panel || !badge || !metrics || !body) return;
+
+  const clu = r.walletClusters || null;
+  if (!clu) {
+    badge.textContent = "UNAVAILABLE";
+    metrics.replaceChildren();
+    body.replaceChildren(h("div", { class: "small-note" }, "Wallet-cluster telemetry unavailable for this token."));
+    return;
+  }
+
+  const verdictLabel =
+    clu.verdict === "CABAL_ALERT"
+      ? "CABAL ALERT"
+      : clu.verdict === "COORDINATED_OBSERVATION"
+        ? "COORDINATED"
+        : clu.verdict === "INDEPENDENT_PASS"
+          ? "INDEPENDENT"
+          : "UNAVAILABLE";
+  badge.textContent = verdictLabel;
+  badge.className = `badge ${
+    clu.verdict === "CABAL_ALERT"
+      ? "badge-danger"
+      : clu.verdict === "COORDINATED_OBSERVATION"
+        ? "badge-warn"
+        : clu.verdict === "INDEPENDENT_PASS"
+          ? "badge-ok"
+          : ""
+  }`;
+  if (subtitle) subtitle.textContent = clu.headline || "Shared SOL funder + synchronized slot co-buying graph";
+
+  metrics.replaceChildren(
+    h("div", { class: "cluster-kpi" }, h("div", { class: "cluster-kpi-label" }, "Top Wallets Analyzed"), h("div", { class: "cluster-kpi-val" }, String(clu.analyzedWalletCount ?? 0))),
+    h("div", { class: "cluster-kpi" }, h("div", { class: "cluster-kpi-label" }, "Effective Actors"), h("div", { class: "cluster-kpi-val" }, String(clu.effectiveActorCount ?? 0))),
+    h("div", { class: "cluster-kpi" }, h("div", { class: "cluster-kpi-label" }, "Wallet Collapse"), h("div", { class: "cluster-kpi-val" }, `${((clu.collapseRatio || 0) * 100).toFixed(1)}%`)),
+    h("div", { class: "cluster-kpi" }, h("div", { class: "cluster-kpi-label" }, "HHI Jump"), h("div", { class: "cluster-kpi-val" }, `+${clu.hhiDelta ?? 0}`))
+  );
+
+  const clusters = Array.isArray(clu.clusters) ? clu.clusters : [];
+  if (clusters.length === 0) {
+    const note = clu.hasTelemetry
+      ? "No multi-wallet shared-funder or synchronized co-buyer clusters detected among analyzed top non-pool holders."
+      : "No funder or entry-slot telemetry resolved (public RPC rate limit or deep wallet history; optional Solscan Pro API v2 accelerates this).";
+    body.replaceChildren(h("div", { class: "small-note" }, note));
+    return;
+  }
+
+  body.replaceChildren(
+    ...clusters.map((actor) =>
+      h(
+        "div",
+        { class: "cluster-actor-card" },
+        h(
+          "div",
+          { class: "cluster-actor-head" },
+          h("span", { class: "cluster-actor-title" }, `${actor.actorId}: ${actor.walletCount} wallets -> ${actor.combinedPct}% supply`),
+          h(
+            "div",
+            { class: "cluster-edge-tags" },
+            ...(actor.edgeTypes || []).map((et) => h("span", { class: "cluster-edge-pill" }, et)),
+            actor.slotSpan !== null && actor.slotSpan !== undefined
+              ? h("span", { class: "cluster-edge-pill" }, `span: ${actor.slotSpan} slots`)
+              : null
+          )
+        ),
+        h(
+          "div",
+          { class: "cluster-wallets-list" },
+          ...(actor.wallets || []).map((w) =>
+            h("span", { class: "cluster-wallet-chip" }, `${w.short} (${w.pct}%)${w.label ? ` · ${w.label}` : ""}`)
+          )
+        )
+      )
+    )
+  );
+}

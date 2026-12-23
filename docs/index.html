@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SolScope v0.6.0 — Solscan Hybrid Risk Signals, Token-2022 TLV &amp; Launchpad Radar</title>
+  <title>SolScope v0.7.0 — Live Wallet-Cluster Forensics, Token-2022 TLV &amp; Solscan Hybrid Risk Signals</title>
   <style>
     :root { --bg:#070b14; --card:#0f172a; --border:rgba(148,163,184,.18); --text:#f8fafc; --muted:#94a3b8; --green:#14f195; --cyan:#00d1ff; --purple:#9945ff; --amber:#f59e0b; --red:#f43f5e; }
     * { box-sizing:border-box; }
@@ -57,20 +57,22 @@
   <div class="wrap">
     <header>
       <div>
-        <div class="title">SolScope <span class="pill">v0.6.0 · Solscan Hybrid Signals + Launchpad Radar</span></div>
-        <div class="sub">14-Rule 5-State Signals · Token-2022 TLV · 1-Hop Ed25519 PDA · Wash-Volume &amp; Top-5 Traders · LazorKit Guardrail · 95% Token-Frugal MCP</div>
+        <div class="title">SolScope <span class="pill">v0.7.0 · Live Wallet-Cluster Forensics + Solscan Hybrid</span></div>
+        <div class="sub">16-Rule 5-State Signals · Live Shared-Funder &amp; Co-Buyer Collapse · Token-2022 TLV · 1-Hop Ed25519 PDA · LazorKit Guardrail · 6-Tool MCP</div>
       </div>
       <div class="links">
-        <a class="btn btn-primary" href="https://github.com/newgodev/solscope" target="_blank" rel="noopener">GitHub Repo</a>
+        <a class="btn btn-primary" href="./deck.pdf" target="_blank" rel="noopener">Pitch Deck (PDF)</a>
+        <a class="btn" href="https://github.com/newgodev/solscope/blob/main/docs/MAINNET_CASEBOOK.md" target="_blank" rel="noopener">Mainnet Casebook</a>
+        <a class="btn" href="https://github.com/newgodev/solscope" target="_blank" rel="noopener">GitHub Repo</a>
         <a class="btn" href="https://github.com/newgodev/solscope/blob/main/SKILL.md" target="_blank" rel="noopener">AI Agent SKILL.md</a>
       </div>
     </header>
 
     <section class="hero-stats">
       <div class="card" style="margin:0;"><div class="stat-k">Supply-Chain &amp; Keys</div><div class="stat-v">0 npm deps</div><div class="stat-s">Zero API Key default + optional SOLSCAN_API_KEY</div></div>
-      <div class="card" style="margin:0;"><div class="stat-k">5-State Signals</div><div class="stat-v">14 Transparent Rules</div><div class="stat-s">Missing data = Unavailable (never 0 or safe)</div></div>
-      <div class="card" style="margin:0;"><div class="stat-k">MCP Token Savings</div><div class="stat-v">94% – 97%</div><div class="stat-s">5 tools incl. Launchpad Radar &amp; Batch Guard</div></div>
-      <div class="card" style="margin:0;"><div class="stat-k">Verified Test Suite</div><div class="stat-v">136 / 136 PASS</div><div class="stat-s">Live Mainnet Smoke + Offline Deterministic</div></div>
+      <div class="card" style="margin:0;"><div class="stat-k">5-State Signals</div><div class="stat-v">16 Transparent Rules</div><div class="stat-s">Incl. Co-Buyer Bundles &amp; Actor Collapse (HHI)</div></div>
+      <div class="card" style="margin:0;"><div class="stat-k">MCP Token Savings</div><div class="stat-v">94% – 97%</div><div class="stat-s">6 tools incl. Wallet Clusters &amp; Launchpad Radar</div></div>
+      <div class="card" style="margin:0;"><div class="stat-k">Verified Test Suite</div><div class="stat-v">143 / 143 PASS</div><div class="stat-s">Live Mainnet Smoke + Offline Deterministic</div></div>
     </section>
 
     <section class="card">
@@ -107,6 +109,33 @@
           <div class="small" id="dSigCounts">—</div>
         </div>
         <div class="sig-grid" id="dSignalsGrid"></div>
+      </div>
+    </section>
+
+    <section class="card" style="border-color:rgba(244,63,94,.38);">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div>
+          <div class="stat-k">v0.7.0 LIVE WALLET-CLUSTER &amp; CABAL COLLAPSE ENGINE ("5 WALLETS OR 1 ACTOR?")</div>
+          <div class="small">Union-Find over zero-key Solana RPC first-SOL funders + ≤30-slot Jito co-buying windows + optional Solscan Pro v2 + offline CSV alert auditing</div>
+        </div>
+        <span class="badge b-block">CABAL_ALERT · 7w → 3 Actors (+1,175 HHI)</span>
+      </div>
+      <div class="grid-2" style="margin-bottom:0;">
+        <div style="background:rgba(7,11,20,.65);border:1px solid rgba(244,63,94,.3);border-radius:10px;padding:12px;">
+          <div style="font-weight:700;font-size:13.5px;margin-bottom:6px;color:#fda4af;">ACTOR-1 (SOLC Benchmark): 5 Wallets → 38.4% Supply</div>
+          <div class="small" style="line-height:1.6;">
+            Max single wallet looks benign (<strong>9.4%</strong>), but 4 wallets share one SOL funder and all 5 entered within a <strong>4-slot window</strong>.<br/>
+            Effective actors drop from <strong>7 → 3</strong> (<strong>57.1% collapse</strong>); HHI jumps from <code>307 → 1,482</code> (<strong>+1,175</strong>).<br/>
+            Live mainnet checks (Dec 23, 2026): <strong>RAY</strong> (5w→5a), <strong>BONK</strong> (10w→10a), <strong>WHOOPZEE</strong> (75/100 CRIT, Token-2022 TransferFee, 10w→10a).
+          </div>
+        </div>
+        <pre style="margin:0;">$ node bin/solscope.js clusters SOLC --mock
+Verdict: CABAL_ALERT — 7 top wallets collapse into 3 independent actors (5 wallets = 38.4% supply)
+Wallets Analyzed: 7 -> Effective Actors: 3 | Collapse: 57.1% | HHI: 307 -> 1482 (+1175)
+ACTOR-1: 5 wallets (38.4% supply) | edges=[shared-funder, co-buy-slot] | slotSpan=4
+
+# Also audits offline alert histories:
+$ node bin/solscope.js clusters --csv signals.csv --trades trades.csv</pre>
       </div>
     </section>
 

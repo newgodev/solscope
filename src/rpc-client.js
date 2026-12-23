@@ -252,3 +252,50 @@ export async function fetchEpochInfo(opts = {}) {
   const epoch = res.result?.epoch;
   return Number.isInteger(epoch) && epoch >= 0 ? epoch : null;
 }
+
+/**
+ * Fetch bounded recent transaction signatures for an address (zero API keys required).
+ * Never throws; returns structured diagnostics on public RPC rate limits.
+ */
+export async function fetchSignaturesForAddressRpc(address, { limit = 25, rpcUrl, timeoutMs = 4500 } = {}) {
+  const capped = Math.max(1, Math.min(100, Number(limit) || 25));
+  const res = await rpcCall("getSignaturesForAddress", [address, { limit: capped }], {
+    rpcUrl,
+    timeoutMs,
+    maxRetriesPerEndpoint: 0
+  });
+  if (!res.ok) {
+    return { ok: false, signatures: [], endpoint: null, latencyMs: 0, error: res.error };
+  }
+  return {
+    ok: true,
+    signatures: Array.isArray(res.result) ? res.result : [],
+    endpoint: res.endpoint,
+    latencyMs: res.latencyMs
+  };
+}
+
+/**
+ * Fetch a single parsed Solana transaction (jsonParsed, v0 compatible) to extract
+ * SystemProgram first-SOL funder transfers without paid indexer keys.
+ */
+export async function fetchParsedTransactionRpc(signature, { rpcUrl, timeoutMs = 4500 } = {}) {
+  const res = await rpcCall(
+    "getTransaction",
+    [signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }],
+    {
+      rpcUrl,
+      timeoutMs,
+      maxRetriesPerEndpoint: 0
+    }
+  );
+  if (!res.ok) {
+    return { ok: false, transaction: null, endpoint: null, latencyMs: 0, error: res.error };
+  }
+  return {
+    ok: true,
+    transaction: res.result || null,
+    endpoint: res.endpoint,
+    latencyMs: res.latencyMs
+  };
+}

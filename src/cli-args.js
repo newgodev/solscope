@@ -2,7 +2,7 @@
 
 import { normalizeFactorId, POLICY_PRESET_NAMES, POLICY_PRESETS } from "./policy-engine.js";
 
-export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan"]);
+export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "clusters"]);
 
 const FORMATS_BY_COMMAND = Object.freeze({
   inspect: ["json", "md", "sarif", "annotations", "brief", "microscope"],
@@ -13,6 +13,7 @@ const FORMATS_BY_COMMAND = Object.freeze({
   "init-policy": ["json"],
   guard: ["json"],
   scan: ["json"],
+  clusters: ["json"],
   mcp: []
 });
 
@@ -27,7 +28,9 @@ const VALUE_FLAGS = new Set([
   "--platform",
   "--min-liq",
   "--min-vol",
-  "--limit"
+  "--limit",
+  "--csv",
+  "--trades"
 ]);
 const FORMAT_FLAGS = Object.freeze({
   "--json": "json",
@@ -70,6 +73,8 @@ export function parseCliArgs(argv) {
   let minLiquidity = 5000;
   let minVolume24h = 10000;
   let limit = 20;
+  let csvPath = null;
+  let tradesPath = null;
 
   if (args.length === 0 || args.includes("-h") || args.includes("--help")) {
     return { ...out, command: "help" };
@@ -144,6 +149,10 @@ export function parseCliArgs(argv) {
         const n = Number(value);
         if (!Number.isInteger(n) || n < 1 || n > 30) throw new CliUsageError("--limit must be an integer between 1 and 30");
         limit = n;
+      } else if (arg === "--csv") {
+        csvPath = value;
+      } else if (arg === "--trades") {
+        tradesPath = value;
       }
       continue;
     }
@@ -239,6 +248,19 @@ export function parseCliArgs(argv) {
       out.minLiquidity = minLiquidity;
       out.minVolume24h = minVolume24h;
       out.limit = limit;
+      break;
+    case "clusters":
+      if (csvPath) {
+        if (positionals.length > 0) throw new CliUsageError(`Unexpected positional argument with --csv: ${positionals[0]}`);
+        out.targets = [];
+        out.csvPath = csvPath;
+        if (tradesPath) out.tradesPath = tradesPath;
+      } else {
+        if (positionals.length !== 1) {
+          throw new CliUsageError("clusters requires one mint OR --csv <signals.csv>: solscope clusters <MINT | --csv signals.csv [--trades trades.csv]>");
+        }
+        out.targets = positionals;
+      }
       break;
     case "mcp":
       if (positionals.length > 0) throw new CliUsageError("mcp takes no positional arguments");

@@ -1350,3 +1350,18 @@ html, body {
   color: #fde68a !important;
   background: rgba(245, 158, 11, 0.12) !important;
 }
+
+/* v0.7.0 Live Wallet-Cluster & Cabal Forensics */
+.clusters-card { margin-top: 16px; }
+.clusters-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0 14px; }
+.cluster-kpi { background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 10px; padding: 10px 12px; }
+.cluster-kpi-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: .04em; }
+.cluster-kpi-val { font-size: 18px; font-weight: 700; color: #f8fafc; margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.clusters-body { display: grid; gap: 10px; }
+.cluster-actor-card { background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(244, 63, 94, 0.28); border-radius: 10px; padding: 12px 14px; }
+.cluster-actor-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cluster-actor-title { font-weight: 700; color: #f8fafc; font-size: 14px; }
+.cluster-edge-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.cluster-edge-pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(244, 63, 94, 0.14); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); font-family: ui-monospace, monospace; }
+.cluster-wallets-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.cluster-wallet-chip { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: rgba(30, 41, 59, 0.9); color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.2); font-family: ui-monospace, monospace; }

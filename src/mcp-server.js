@@ -9,6 +9,7 @@ import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
 import { buildMicroscopeAlert, buildProgramMicroscopeAlert } from "./microscope-adapter.js";
 import { inspectProgram } from "./program-inspector.js";
 import { getRoundTripBps } from "./report-utils.js";
+import { auditAlertSignalsCsv } from "./cluster-engine.js";
 import { scanTokens } from "./solscan-client.js";
 import { VERSION } from "./version.js";
 
@@ -103,6 +104,20 @@ export const MCP_TOOLS = Object.freeze([
         mock: { type: "boolean", description: "Use deterministic offline fixtures." }
       }
     }
+  },
+  {
+    name: "solscope_wallet_clusters",
+    description:
+      "Detect coordinated sybil/cabal wallet clusters (shared SOL funder + synchronized slot co-buying) and Effective Independent Actor collapse for any Solana mint OR offline alert CSV.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mint: { type: "string", description: "Solana token mint address or preset symbol (live RPC + optional Solscan Pro v2)." },
+        mock: { type: "boolean", description: "Use deterministic offline mock cabal fixture." },
+        signalsCsv: { type: "string", description: "Optional offline signals.csv text (token,timestamp,wallets)." },
+        tradesCsv: { type: "string", description: "Optional offline trades.csv text (wallet,token,timestamp,funder)." }
+      }
+    }
   }
 ]);
 
@@ -146,6 +161,15 @@ export function compactReportForMcp(report, tradeUsd = 1000) {
     },
     sig: sigCounts
       ? { a: sigCounts.alert, o: sigCounts.observation, p: sigCounts.pass, u: sigCounts.unavailable, top: topSignalAlert }
+      : null,
+    clu: report?.walletClusters
+      ? {
+          v: report.walletClusters.verdict,
+          w: report.walletClusters.analyzedWalletCount,
+          a: report.walletClusters.effectiveActorCount,
+          pct: report.walletClusters.largestCluster?.combinedPct ?? 0,
+          hhiDelta: report.walletClusters.hhiDelta
+        }
       : null,
     guard: {
       decision: guard.decision,
@@ -315,6 +339,47 @@ export async function handleMcpRequest(msg, deps = {}) {
             result: {
               content: [{ type: "text", text: JSON.stringify(compact) }]
             }
+          };
+        }
+
+        if (name === "solscope_wallet_clusters") {
+          if (args.signalsCsv) {
+            const audit = auditAlertSignalsCsv({
+              signalsCsv: String(args.signalsCsv),
+              tradesCsv: args.tradesCsv ? String(args.tradesCsv) : ""
+            });
+            return {
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: { content: [{ type: "text", text: JSON.stringify(audit) }] }
+            };
+          }
+          if (!args.mint) throw new Error("Provide either mint or signalsCsv");
+          const report = await inspectFn(String(args.mint), { enableLiveQuotes: false, mock: Boolean(args.mock) });
+          const c = report.walletClusters || {};
+          const compact = {
+            mint: report.identity?.mint,
+            sym: report.identity?.symbol,
+            verdict: c.verdict,
+            headline: c.headline,
+            wallets: c.analyzedWalletCount,
+            effectiveActors: c.effectiveActorCount,
+            collapseRatio: c.collapseRatio,
+            hhiDelta: c.hhiDelta,
+            largestCluster: c.largestCluster
+              ? {
+                  actorId: c.largestCluster.actorId,
+                  wallets: c.largestCluster.walletCount,
+                  combinedPct: c.largestCluster.combinedPct,
+                  edges: c.largestCluster.edgeTypes,
+                  slotSpan: c.largestCluster.slotSpan
+                }
+              : null
+          };
+          return {
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { content: [{ type: "text", text: JSON.stringify(compact) }] }
           };
         }
 

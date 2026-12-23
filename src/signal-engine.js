@@ -348,7 +348,7 @@ export function resolveFirstListingMs({ pools, solscanStat }) {
 }
 
 /**
- * Build the complete 14-rule 5-state Signal Matrix for a SolScope token inspection report.
+ * Build the complete 16-rule 5-state Signal Matrix for a SolScope token inspection report.
  */
 export function evaluateTokenSignals({
   identity,
@@ -356,6 +356,7 @@ export function evaluateTokenSignals({
   holders,
   pools,
   solscan = null,
+  walletClusters = null,
   nowMs = Date.now(),
   excludePools = true,
   excludeCex = false
@@ -660,8 +661,10 @@ export function evaluateTokenSignals({
     });
   }
 
-  // 10. Funding Cluster / Insider Detection
+  // 10. Funding Cluster / Insider Detection (Solscan funded_by OR zero-API-key Solana RPC funder graph)
   const funding = detectFundingClusters(holders?.topHolders || []);
+  const rpcSharedCluster =
+    walletClusters?.clusters?.find((c) => Array.isArray(c.edgeTypes) && c.edgeTypes.includes("shared-funder")) || null;
   if (funding.clusters.length > 0) {
     const topC = funding.clusters[0];
     push(
@@ -672,6 +675,17 @@ export function evaluateTokenSignals({
       `${topC.holderCount} top non-pool holders share funder ${topC.funder.slice(0, 6)}...${topC.funder.slice(-4)}, combining for ${topC.combinedPct}% of supply (coordinated sybil/insider risk).`,
       { value: topC.combinedPct, unit: "%", threshold: "<2 holders per funder", source: "solscan" }
     );
+  } else if (rpcSharedCluster) {
+    const fAddr = rpcSharedCluster.funders?.[0] || "shared-origin";
+    const fLabel = fAddr.length > 12 ? `${fAddr.slice(0, 6)}...${fAddr.slice(-4)}` : fAddr;
+    push(
+      "funding-cluster",
+      "ownership",
+      "alert",
+      `Shared funder cluster (${rpcSharedCluster.walletCount} top holders = ${rpcSharedCluster.combinedPct}%)`,
+      `${rpcSharedCluster.walletCount} top non-pool holders share SOL funder ${fLabel}, combining for ${rpcSharedCluster.combinedPct}% of supply (on-chain funder graph).`,
+      { value: rpcSharedCluster.combinedPct, unit: "%", threshold: "<2 holders per funder", source: walletClusters?.telemetry?.source || "solana-rpc" }
+    );
   } else if (funding.insiderCount > 0) {
     push(
       "funding-cluster",
@@ -681,12 +695,12 @@ export function evaluateTokenSignals({
       `Indexed holder telemetry flagged ${funding.insiderCount} top holder account(s) as insiders.`,
       { value: funding.insiderCount, unit: "wallets", threshold: "0 insiders", source: "rugcheck" }
     );
-  } else if (funding.hasFunderData) {
+  } else if (funding.hasFunderData || (walletClusters && walletClusters.walletsWithFunder >= 2)) {
     push("funding-cluster", "ownership", "pass", "No shared funder cluster detected", "Top non-pool holders have distinct funding sources.", {
       value: 0,
       unit: "clusters",
       threshold: "<2 holders per funder",
-      source: "solscan"
+      source: funding.hasFunderData ? "solscan" : walletClusters?.telemetry?.source || "solana-rpc"
     });
   } else {
     push(
@@ -694,8 +708,8 @@ export function evaluateTokenSignals({
       "ownership",
       "unavailable",
       "Funder-graph clustering unavailable",
-      "Requires Solscan /account/metadata/multi (funded_by) to detect coordinated multi-wallet insiders.",
-      { threshold: "<2 holders per funder", source: "solscan-optional" }
+      "Top holder first-SOL funder was not resolved (deep history or RPC rate limit; optional Solscan Pro API v2 funded_by accelerates this).",
+      { threshold: "<2 holders per funder", source: "rpc/solscan-optional" }
     );
   }
 
@@ -807,6 +821,84 @@ export function evaluateTokenSignals({
       threshold: ">-70%",
       source: "solscan-optional"
     });
+  }
+
+  // 15. Coordinated Co-Buyer Slot/Time Window Cluster (v0.7.0)
+  if (walletClusters && walletClusters.walletsWithTiming >= 2) {
+    const syncClusters = (walletClusters.clusters || []).filter(
+      (c) => c.edgeTypes.includes("co-buy-slot") || c.edgeTypes.includes("co-buy-time")
+    );
+    if (syncClusters.length > 0) {
+      const topSync = syncClusters[0];
+      const isAlert = topSync.walletCount >= 3 || topSync.combinedPct >= 10;
+      const spanTxt = topSync.slotSpan !== null ? `within ${topSync.slotSpan} slot(s)` : "within synchronized 15s window";
+      push(
+        "coordinated-co-buyers",
+        "ownership",
+        isAlert ? "alert" : "observation",
+        `Synchronized co-buyers (${topSync.walletCount} wallets = ${topSync.combinedPct}%)`,
+        `${topSync.walletCount} top non-pool holders entered ${spanTxt}, combining for ${topSync.combinedPct}% of supply (bundle/sniper coordination risk).`,
+        {
+          value: topSync.walletCount,
+          unit: "wallets",
+          window: "<=30 slots / 15s",
+          threshold: "<2 co-buyers",
+          source: walletClusters.telemetry?.source || "cluster-engine"
+        }
+      );
+    } else {
+      push(
+        "coordinated-co-buyers",
+        "ownership",
+        "pass",
+        "No synchronized co-buyer bundle detected",
+        `Analyzed ${walletClusters.walletsWithTiming} top holders with timing telemetry; entries are spread across distinct slot windows.`,
+        { value: 0, unit: "clusters", window: "<=30 slots / 15s", threshold: "<2 co-buyers", source: walletClusters.telemetry?.source || "cluster-engine" }
+      );
+    }
+  } else {
+    push(
+      "coordinated-co-buyers",
+      "ownership",
+      "unavailable",
+      "Co-buyer timing telemetry unavailable",
+      "Requires >=2 top non-pool holders with first-seen slot or swap timestamp telemetry.",
+      { window: "<=30 slots / 15s", threshold: "<2 co-buyers", source: "rpc/solscan-optional" }
+    );
+  }
+
+  // 16. Effective Independent Actor Collapse & HHI Jump (v0.7.0)
+  if (walletClusters && walletClusters.hasTelemetry && walletClusters.analyzedWalletCount >= 2) {
+    const state =
+      walletClusters.verdict === "CABAL_ALERT"
+        ? "alert"
+        : walletClusters.verdict === "COORDINATED_OBSERVATION"
+          ? "observation"
+          : "pass";
+    push(
+      "effective-actor-collapse",
+      "ownership",
+      state,
+      state === "pass"
+        ? `Independent holders (${walletClusters.analyzedWalletCount} wallets = ${walletClusters.effectiveActorCount} actors)`
+        : `Actor collapse (${walletClusters.analyzedWalletCount} wallets -> ${walletClusters.effectiveActorCount} actors, HHI +${walletClusters.hhiDelta})`,
+      walletClusters.headline,
+      {
+        value: round2(walletClusters.collapseRatio * 100),
+        unit: "% collapse",
+        threshold: "<35% wallet collapse",
+        source: walletClusters.telemetry?.source || "cluster-engine"
+      }
+    );
+  } else {
+    push(
+      "effective-actor-collapse",
+      "ownership",
+      "unavailable",
+      "Effective actor collapse unavailable",
+      "Insufficient funder or entry-slot telemetry to collapse top wallets into independent actors.",
+      { threshold: "<35% wallet collapse", source: "rpc/solscan-optional" }
+    );
   }
 
   const counts = { alert: 0, observation: 0, pass: 0, unavailable: 0, notApplicable: 0 };

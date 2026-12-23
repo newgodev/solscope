@@ -153,7 +153,7 @@ test("v0.6 5-state signals: missing data stays unavailable, young tokens mark 7D
   assert.equal(byId["top-traders"].state, "unavailable");
   assert.equal(byId["holders-trend"].state, "not_applicable");
   assert.equal(byId["price-trend"].state, "not_applicable");
-  assert.equal(sig.totalCount, 14);
+  assert.equal(sig.totalCount, 16);
 });
 
 test("v0.6 wash-volume upgrade: incorporates Solscan traderTop5VolumePct24h", () => {
@@ -230,7 +230,7 @@ test("v0.6 HTTP API: /api/scan, /api/network-pulse, /api/inspect?mock=1, and fix
     assert.equal(mockInspect.status, 200);
     const mockJson = await mockInspect.json();
     assert.equal(mockJson.identity.symbol, "SOLC");
-    assert.ok(mockJson.signals.totalCount === 14);
+    assert.ok(mockJson.signals.totalCount === 16);
 
     const badgeRes = await fetch(`${base}/api/badge/BONK.svg`);
     assert.equal(badgeRes.status, 200);
@@ -255,7 +255,7 @@ test("v0.6 CLI parser, CLI E2E mock scan, and MCP solscope_scan_tokens tool", as
   assert.equal(cliScan.ok, true);
   assert.equal(cliScan.totalMatched, 5);
 
-  assert.equal(MCP_TOOLS.length, 5);
+  assert.equal(MCP_TOOLS.length, 6);
   assert.ok(MCP_TOOLS.some((t) => t.name === "solscope_scan_tokens"));
 
   const mcpScan = await handleMcpRequest({
