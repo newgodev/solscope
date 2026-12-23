@@ -152,3 +152,147 @@ test("v1.1 HTTP server exposes GET /api/analyst with provenance-stamped brief", 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { decodeMintAccount } from "../src/mint-decoder.js";
+import { computeExecutionRisk } from "../src/risk-engine.js";
+import { buildWalletClusterGraph } from "../src/cluster-engine.js";
+import { inspectRawTransactionBase64, buildSyntheticTransactionBase64 } from "../src/tx-firewall.js";
+
+function buildT22MintBytes(tlvs) {
+  const header = Buffer.alloc(166, 0);
+  header.writeUInt32LE(0, 0); // mintAuthority revoked
+  header.writeBigUInt64LE(1_000_000_000n, 36);
+  header[44] = 6;
+  header[45] = 1; // isInitialized
+  header.writeUInt32LE(0, 46); // freezeAuthority revoked
+  header[165] = 1; // AccountType::Mint
+  const chunks = [header];
+  for (const { typeId, payload } of tlvs) {
+    const h = Buffer.alloc(4);
+    h.writeUInt16LE(typeId, 0);
+    h.writeUInt16LE(payload.length, 2);
+    chunks.push(h, payload);
+  }
+  return Buffer.concat(chunks);
+}
+
+function loadBrowserHelpers() {
+  const src = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
+  const idx = src.indexOf("function renderTokenReport(");
+  assert.ok(idx > 0, "Expected renderTokenReport marker in docs/live-app.js");
+  const pureSlice = src.slice(0, idx) + "\n;globalThis.__solscope = { decodeMintBinary, buildSignals16, buildClusterGraph, TOKEN_2022_ID };";
+  const sandbox = { globalThis: {}, console, BigInt, Uint8Array, Map, Set, Math, Number, String, Array, Object, Boolean, RegExp, Date, Error, atob: (b) => Buffer.from(b, "base64").toString("binary") };
+  vm.runInNewContext(pureSlice, sandbox);
+  return sandbox.globalThis.__solscope;
+}
+
+test("v1.1.1 Configured vs Active TLV: USDG layout (PermDelegate active, 0 bps fee, null TransferHook) never overclaims", () => {
+  const { decodeMintBinary, buildSignals16, TOKEN_2022_ID } = loadBrowserHelpers();
+  const nonZeroPubkey = Buffer.alloc(32, 7);
+  const feePayload = Buffer.alloc(108, 0);
+  nonZeroPubkey.copy(feePayload, 0); // configAuthority set, olderBps=0, newerBps=0
+  const hookPayload = Buffer.alloc(64, 0);
+  nonZeroPubkey.copy(hookPayload, 0); // authority set, programId=all-zero (null)
+  const permPayload = Buffer.from(nonZeroPubkey);
+
+  const buf = buildT22MintBytes([
+    { typeId: 1, payload: feePayload },
+    { typeId: 12, payload: permPayload },
+    { typeId: 14, payload: hookPayload }
+  ]);
+
+  const bMint = decodeMintBinary(new Uint8Array(buf), TOKEN_2022_ID);
+  assert.equal(bMint.transferFeeBps, 0);
+  const bSigs = buildSignals16(bMint, { totalLiquidityUsd: 18_400_000, vol24hUsd: 575_000, poolCount: 3, buys5m: 10, sells5m: 10, name: "Global Dollar", symbol: "USDG" }, [], { verdict: "UNAVAILABLE", clusters: [], hasTelemetry: false }, "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH");
+
+  const hookSig = bSigs.find((s) => s.id === "t22-transfer-hook");
+  const feeSig = bSigs.find((s) => s.id === "t22-transfer-fee");
+  const permSig = bSigs.find((s) => s.id === "t22-permanent-delegate");
+
+  assert.equal(permSig.state, "alert");
+  assert.match(permSig.title, /ACTIVE/);
+  assert.match(hookSig.title, /programId = null/);
+  assert.match(hookSig.detail, /NO external CPI executes/);
+  assert.doesNotMatch(hookSig.detail, /Executes external program/);
+  assert.match(feeSig.title, /0 bps active/);
+  assert.match(feeSig.detail, /no fee deducted on transfers today/);
+  assert.doesNotMatch(feeSig.detail, /Protocol deducts transfer fee/);
+
+  // Backend decoder & risk engine parity
+  const nodeMint = decodeMintAccount("2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", buf.toString("base64"), TOKEN_2022_ID);
+  assert.equal(nodeMint.extensionSummary.transferHookProgram, null);
+  assert.equal(nodeMint.extensionSummary.hasActiveTransferFee, false);
+  const nodeRisk = computeExecutionRisk({ mintInfo: nodeMint, holders: { topHolders: [] }, pools: { totalLiquidityUsd: 18_400_000 }, slippage: { effective10kRoundTripBps: 5, table: [] } });
+  assert.ok(!nodeRisk.factors.some((f) => f.id === "t22-transfer-hook"));
+  assert.ok(!nodeRisk.factors.some((f) => f.id === "t22-transfer-fee"));
+});
+
+test("v1.1.1 Configured vs Active TLV: NVDAx layout decodes Pausable (#26) by name without Extension#26", () => {
+  const { decodeMintBinary, buildSignals16, TOKEN_2022_ID } = loadBrowserHelpers();
+  const nonZeroPubkey = Buffer.alloc(32, 9);
+  const pausablePayload = Buffer.alloc(33, 0);
+  nonZeroPubkey.copy(pausablePayload, 0);
+  pausablePayload[32] = 0; // paused = false
+  const hookPayload = Buffer.alloc(64, 0); // both null
+
+  const buf = buildT22MintBytes([
+    { typeId: 12, payload: Buffer.from(nonZeroPubkey) },
+    { typeId: 14, payload: hookPayload },
+    { typeId: 26, payload: pausablePayload }
+  ]);
+
+  const bMint = decodeMintBinary(new Uint8Array(buf), TOKEN_2022_ID);
+  assert.ok(bMint.extensions.some((e) => e.name === "Pausable" && e.paused === false));
+  assert.ok(!bMint.extensions.some((e) => e.name.startsWith("Extension#")));
+
+  const bSigs = buildSignals16(bMint, { totalLiquidityUsd: 2_350_000, vol24hUsd: 1_700_000, poolCount: 2, buys5m: 20, sells5m: 18, name: "NVIDIA xStock", symbol: "NVDAx" }, [], { verdict: "UNAVAILABLE", clusters: [], hasTelemetry: false }, "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh");
+  const pauseSig = bSigs.find((s) => s.id === "t22-pausable");
+  const hookSig = bSigs.find((s) => s.id === "t22-transfer-hook");
+  assert.ok(pauseSig && pauseSig.state === "observation");
+  assert.match(pauseSig.title, /Pausable configured \(transfers active\)/);
+  assert.equal(hookSig.state, "pass");
+  assert.match(hookSig.detail, /NO external CPI executes/);
+});
+
+test("v1.1.1 Active 300bps TransferFeeConfig fires alert accurately", () => {
+  const { decodeMintBinary, buildSignals16, TOKEN_2022_ID } = loadBrowserHelpers();
+  const feePayload = Buffer.alloc(108, 0);
+  feePayload.writeUInt16LE(300, 88);
+  feePayload.writeUInt16LE(300, 106);
+
+  const buf = buildT22MintBytes([{ typeId: 1, payload: feePayload }]);
+  const bMint = decodeMintBinary(new Uint8Array(buf), TOKEN_2022_ID);
+  assert.equal(bMint.transferFeeBps, 300);
+  const bSigs = buildSignals16(bMint, { totalLiquidityUsd: 10_000, vol24hUsd: 5_000, poolCount: 1, buys5m: 1, sells5m: 1, name: "WHOOPZEE", symbol: "WHOOPZEE" }, [], { verdict: "UNAVAILABLE", clusters: [], hasTelemetry: false }, "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa");
+  const feeSig = bSigs.find((s) => s.id === "t22-transfer-fee");
+  assert.equal(feeSig.state, "alert");
+  assert.match(feeSig.title, /TransferFee ACTIVE \(300 bps\)/);
+  assert.match(feeSig.detail, /Protocol deducts 300 bps/);
+});
+
+test("v1.1.1 Honest non-overclaiming copy across cluster engine, tx firewall, and homepage HTML", async () => {
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "WalletA111111111111111111111111111111111111", pct: 4, fundedBy: "FunderA111111111111111111111111111111111111", firstSeenSlot: 1000 },
+      { owner: "WalletB111111111111111111111111111111111111", pct: 3, fundedBy: "FunderB111111111111111111111111111111111111", firstSeenSlot: 5000 }
+    ]
+  });
+  assert.equal(clu.verdict, "INDEPENDENT_PASS");
+  assert.match(clu.headline, /no shared-funder or <=30-slot co-buy links detected/i);
+  assert.doesNotMatch(clu.headline, /show \d+ independent actors/i);
+
+  const safeB64 = buildSyntheticTransactionBase64("safe");
+  const safeTx = await inspectRawTransactionBase64(safeB64);
+  assert.equal(safeTx.verdict, "SAFE");
+  assert.match(safeTx.summary, /NO KNOWN DRAINER RULES MATCHED/);
+  assert.doesNotMatch(safeTx.summary, /SAFE TO SIGN/);
+
+  const html = fs.readFileSync(path.resolve("docs/index.html"), "utf8");
+  assert.match(html, /id="mintInput"[^>]*value=""/);
+  assert.match(html, /id="tokenResults" class="hidden"/);
+  assert.match(html, /Offline Mock Fixture/);
+  assert.doesNotMatch(html, /WHOOPZEE \(Wild T22 CRITICAL\)/);
+});

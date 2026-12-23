@@ -1,4 +1,4 @@
-# SolScope v1.1.0 — Full-Stack Solana Pre-Execution Firewall & AI Research Agent
+# SolScope v1.1.1 — Full-Stack Solana Pre-Execution Firewall & AI Research Agent
 
 > **Audit any Solana SPL / Token-2022 mint, expose hidden sybil wallet cabals, block pre-sign wallet drainers, and generate line-by-line cited AI research briefs — with 0 npm dependencies and 0 API keys required.**
 
@@ -11,7 +11,7 @@
 Built for **Superteam Vietnam — Build Station: Winter Challenge** (`Dec 2026 – Jan 2027`).
 
 ### 1-Click Live Mainnet Deep-Links (Zero Backend · Runs Directly in Browser)
-- **Live Token-2022 + 8-Wallet Graph (`WHOOPZEE`):** https://newgodev.github.io/solscope/?mint=WHOOPZEE
+- **Live Token-2022 + 8-Wallet Graph (`WHOOPZEE`):** https://newgodev.github.io/solscope/?mint=USDG` (Configured vs Active T22: 0 bps fee + null Hook), `https://newgodev.github.io/solscope/?mint=NVDAX` (Pausable #26 + null Hook), or `https://newgodev.github.io/solscope/?mint=WHOOPZEE
 - **Live 8-Extension Token-2022 TLV (`PYUSD`):** https://newgodev.github.io/solscope/?mint=PYUSD
 - **Live TransferFee Token-2022 (`BERN`):** https://newgodev.github.io/solscope/?mint=BERN
 - **Live Pre-Sign Tx Drainer Firewall:** https://newgodev.github.io/solscope/?tab=tx
@@ -58,7 +58,7 @@ Built for **Superteam Vietnam — Build Station: Winter Challenge** (`Dec 2026 �
 git clone https://github.com/newgodev/solscope
 cd solscope
 
-# 1. Run all 155 automated unit, MCP, firewall, Birdeye & HTTP tests (~2.2s)
+# 1. Run all 159 automated unit, MCP, firewall, Birdeye & HTTP tests (~2.2s)
 npm test
 
 # 2. Live Solana Mainnet binary Token-2022 audit (zero API keys)
@@ -127,7 +127,7 @@ API keys stay **strictly server-side** in environment variables (`.env` is gitig
 
 ## Verification & Security Hardening
 
-- **155 / 155 automated tests passing** (`npm test` runs in ~2.2s across `unit`, `v02`, `v03`, `v04`, `v05`, `v06`, `v07`, `v10`, `v11`).
+- **155 / 159 automated tests passing** (`npm test` runs in ~2.2s across `unit`, `v02`, `v03`, `v04`, `v05`, `v06`, `v07`, `v10`, `v11`).
 - **Live Solana Mainnet Casebook:** See [docs/MAINNET_CASEBOOK.md](docs/MAINNET_CASEBOOK.md) for reproducible mainnet audits (`PYUSD`, `WHOOPZEE`, `GROKAMI`, `BERN`, `RAY`, `BONK`, `USDC`).
 - **Zero-trust server & browser posture:** `0` npm dependencies, zero client-controlled RPC SSRF, strict Content-Security-Policy, and `0` unsafe DOM sinks across all web assets.
 

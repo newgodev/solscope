@@ -538,7 +538,7 @@ function finalizeFirewallReport({
       ? `BLOCK SIGNING — ${dedup.length} critical drainer signal(s) detected (${dedup.map((d) => d.id).join(", ")}).`
       : verdict === "WARN"
         ? `REVIEW CAREFULLY — ${dedup.length} elevated caution signal(s) detected before signing.`
-        : `SAFE TO SIGN — ${instructions.length} instruction(s) decoded across allowlisted Solana programs with zero drainer indicators.`;
+        : `NO KNOWN DRAINER RULES MATCHED — ${instructions.length} instruction(s) decoded across allowlisted Solana programs. Verify recipient and amount before signing.`;
 
   return {
     schema: "solscope.tx-firewall.v1",

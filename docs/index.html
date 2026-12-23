@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SolScope v1.1.0 — Live Solana Pre-Execution Firewall, Token-2022 TLV &amp; Cabal Cluster Graph</title>
+  <title>SolScope v1.1.1 — Live Solana Pre-Execution Firewall, Token-2022 TLV &amp; Cabal Cluster Graph</title>
   <link rel="stylesheet" href="./live-styles.css" />
 </head>
 <body>
@@ -12,7 +12,7 @@
       <div>
         <div class="brand-row">
           <span class="brand-title">SolScope</span>
-          <span class="ver-pill">v1.1.0 · Full-Stack Solana Pre-Execution Firewall</span>
+          <span class="ver-pill">v1.1.1 · Full-Stack Solana Pre-Execution Firewall</span>
         </div>
         <div class="brand-sub">Zero-Backend Live Mainnet Scanner · Raw Token-2022 TLV Decode · Interactive SVG Cabal Cluster Graph · Pre-Sign Tx Drainer Firewall · CSV Signal Auditor</div>
       </div>
@@ -28,7 +28,7 @@
       <div class="kpi-card"><div class="kpi-k">Zero Supply-Chain Risk</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
       <div class="kpi-card"><div class="kpi-k">5-State Transparency</div><div class="kpi-v">16 Rules</div><div class="kpi-s">Missing data = Unavailable (never faked as safe)</div></div>
       <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Guard</div><div class="kpi-v">8 Tools · -95%</div><div class="kpi-s">Token-2022, Wallet Clusters, Tx Firewall &amp; LazorKit</div></div>
-      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">155 / 155 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
+      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">159 / 159 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
     </section>
 
     <div class="main-tabs" role="tablist">
@@ -48,22 +48,38 @@
           <span class="badge b-info" id="rpcModeBadge">LIVE BROWSER RPC · ZERO KEYS</span>
         </div>
         <form id="liveMintForm" class="search-row">
-          <input id="mintInput" class="input" type="text" placeholder="Paste any Solana mainnet mint address (e.g. 2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo)..." value="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" />
+          <input id="mintInput" class="input" type="text" placeholder="Paste any Solana mainnet mint address (e.g. USDG, NVDAx, PYUSD, WHOOPZEE)..." value="" />
           <button id="inspectLiveBtn" class="btn btn-primary" type="submit">Inspect Live on Mainnet</button>
         </form>
         <div class="chip-bar">
           <span class="chip-label">1-Click Live Mainnet:</span>
-          <button class="chip" data-live-mint="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" type="button">PYUSD (Token-2022 · 8 Exts)</button>
-          <button class="chip" data-live-mint="CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo" type="button">BERN (Live TransferFee)</button>
-          <button class="chip chip-warn" data-live-mint="68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa" type="button">WHOOPZEE (Wild T22 CRITICAL)</button>
-          <button class="chip" data-live-mint="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R" type="button">RAY (Live RPC Clusters)</button>
-          <button class="chip" data-live-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" type="button">BONK (Live RPC Clusters)</button>
-          <button class="chip chip-warn" id="loadCabalDemoBtn" type="button">SOLC Cabal Collapse Demo (5w→1a)</button>
+          <button class="chip" data-live-mint="2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" type="button">USDG (T22 · 0bps + PermDelegate)</button>
+          <button class="chip" data-live-mint="Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh" type="button">NVDAx (T22 · PermDelegate + Pausable)</button>
+          <button class="chip" data-live-mint="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" type="button">PYUSD (T22 · 8 Exts)</button>
+          <button class="chip" data-live-mint="68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa" type="button">WHOOPZEE (T22 · 300bps Fee)</button>
+          <button class="chip" data-live-mint="CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo" type="button">BERN (T22 · 269bps Fee)</button>
+          <button class="chip" data-live-mint="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R" type="button">RAY (SPL · Cluster Graph)</button>
+          <button class="chip" data-live-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" type="button">BONK (SPL · Cluster Graph)</button>
+        </div>
+        <div class="chip-bar chip-bar-demo">
+          <span class="chip-label">Offline Mock Fixture (Not Live Mainnet):</span>
+          <button class="chip chip-warn" id="loadCabalDemoBtn" type="button">SOLC Cabal Collapse Fixture (5w → 1 Actor · Offline Mock)</button>
         </div>
         <div id="tokenStatus" class="status-banner hidden"></div>
       </div>
 
-      <div id="tokenResults">
+      <div id="tokenEmptyState" class="empty-state">
+        <h3 class="empty-state-title">Ready for Live Solana Mainnet Inspection</h3>
+        <p class="empty-state-sub">Paste any SPL or Token-2022 mint above or pick a verified mainnet preset below. SolScope distinguishes <strong>configured</strong> vs <strong>active</strong> Token-2022 extensions directly from raw on-chain account bytes (e.g., <code>TransferFeeConfig = 0 bps</code> or <code>TransferHook.programId = null</code> never fires a false active-execution claim). Offline mock fixtures stay strictly separated from live RPC scans.</p>
+        <div class="empty-actions">
+          <button class="btn btn-primary btn-sm" data-live-mint="2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" type="button">Inspect USDG Live (Configured vs Active)</button>
+          <button class="btn btn-sm" data-live-mint="Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh" type="button">Inspect NVDAx Live (Pausable + Null Hook)</button>
+          <button class="btn btn-sm" data-live-mint="68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa" type="button">Inspect WHOOPZEE Live (300bps Fee)</button>
+          <button class="btn btn-sm" id="emptyCabalDemoBtn" type="button">Open Offline SOLC Cabal Mock</button>
+        </div>
+      </div>
+
+      <div id="tokenResults" class="hidden">
         <div class="grid-2">
           <div class="card">
             <div class="card-head">
@@ -125,7 +141,7 @@
             <div class="analyst-list" id="resAnalystGaps"></div>
           </div>
         </div>
-        <div class="analyst-foot">Research telemetry only (SolScope v1.1.0 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
+        <div class="analyst-foot">Research telemetry only (SolScope v1.1.1 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
       </div>
 
 <div class="card">
@@ -243,10 +259,10 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.1.0 vs Ecosystem Tools</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.1.1 vs Ecosystem Tools</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Capability</th><th>SolScope v1.1.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
+            <thead><tr><th>Capability</th><th>SolScope v1.1.1</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
@@ -284,7 +300,7 @@ node bin/solscope.js mcp                    # 7-tool ~95% token-frugal AI Agent 
     </section>
 
     <footer class="foot">
-      SolScope v1.1.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks
+      SolScope v1.1.1 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks
     </footer>
   </div>
 

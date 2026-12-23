@@ -55,6 +55,27 @@ export const PRESETS = [
     mint: "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo",
     tag: "Token-2022 Fee",
     note: "Token-2022 with live non-zero TransferFeeConfig extension"
+  },
+  {
+    symbol: "USDG",
+    name: "Global Dollar",
+    mint: "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH",
+    tag: "Token-2022",
+    note: "Token-2022 with active PermanentDelegate, 0 bps TransferFeeConfig, null TransferHook"
+  },
+  {
+    symbol: "NVDAX",
+    name: "NVIDIA xStock",
+    mint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+    tag: "Token-2022",
+    note: "Token-2022 with active PermanentDelegate, Pausable (#26), null TransferHook"
+  },
+  {
+    symbol: "WHOOPZEE",
+    name: "WHOOPZEE",
+    mint: "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa",
+    tag: "Token-2022 Fee",
+    note: "Token-2022 with active 300 bps TransferFeeConfig"
   }
 ];
 

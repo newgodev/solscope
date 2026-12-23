@@ -441,7 +441,7 @@ export function buildWalletClusterGraph({
       headline = `${largestCluster.walletCount} coordinated wallets detected (${largestCluster.combinedPct}% supply; ${analyzedWalletCount} wallets -> ${effectiveActorCount} actors)`;
     } else {
       verdict = "INDEPENDENT_PASS";
-      headline = `${analyzedWalletCount} top wallets show ${effectiveActorCount} independent actors (no shared-funder or co-buy clusters)`;
+      headline = `${analyzedWalletCount} top wallets inspected: no shared-funder or <=30-slot co-buy links detected`;
     }
   }
 

@@ -108,7 +108,9 @@ export function buildAnalystBrief(report) {
   const cluVerdict = clu.verdict || "UNAVAILABLE";
   let buyStmt = `Wallet-cluster verdict: ${cluVerdict}`;
   if (clu.totalWalletsAnalyzed > 0 && cluVerdict !== "UNAVAILABLE") {
-    buyStmt = `${clu.totalWalletsAnalyzed} top wallets map to ${clu.effectiveActorCount} independent actor(s) (verdict: ${cluVerdict}, collapse ${clu.collapsePct || 0}%, HHI delta +${clu.hhiDelta || 0}).`;
+    buyStmt = cluVerdict === "INDEPENDENT_PASS"
+      ? `${clu.totalWalletsAnalyzed} wallets inspected: no shared-funder or <=30-slot co-buy links detected (collapse 0%, HHI delta +0).`
+      : `${clu.totalWalletsAnalyzed} top wallets collapse to ${clu.effectiveActorCount} effective cluster group(s) (verdict: ${cluVerdict}, collapse ${clu.collapsePct || 0}%, HHI delta +${clu.hhiDelta || 0}).`;
   } else {
     buyStmt = `Shared-funder & co-buy slot cluster telemetry unavailable (fail-closed; never treated as pass).`;
   }
