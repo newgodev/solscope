@@ -211,7 +211,23 @@ export function aggregateTopTraders1h(activities, maxTraders = 10) {
   for (const act of activities) {
     if (!act || typeof act !== "object") continue;
     const txId = String(act.trans_id || act.tx_hash || "");
-    const routerVal = Number(act.routers?.value ?? act.routers?.amount_usd ?? 0);
+    const rArr = Array.isArray(act.routers) ? act.routers.filter((r) => r && typeof r === "object") : (act.routers && typeof act.routers === "object" ? [act.routers] : []);
+    let routerVal = 0;
+    for (const r of rArr) {
+      const rv = Number(r.value ?? r.amount_usd ?? 0);
+      if (Number.isFinite(rv) && rv > 0) routerVal += rv;
+    }
+    if (routerVal === 0) {
+      for (const r of rArr) {
+        for (const [tok, rawA, dec] of [[r.token1, r.amount1_str ?? r.amount1, Number(r.token1_decimals)], [r.token2, r.amount2_str ?? r.amount2, Number(r.token2_decimals)]]) {
+          if (REGULATED_STABLES.has(String(tok || "")) && rawA != null && Number.isInteger(dec) && dec >= 0 && dec <= 12) {
+            const v = Number(rawA) / (10 ** dec);
+            if (Number.isFinite(v) && v > 0) { routerVal = v; break; }
+          }
+        }
+        if (routerVal > 0) break;
+      }
+    }
     const rawVal = Number(act.value ?? act.amount_usd ?? (routerVal > 0 ? routerVal : 0));
     const usd = Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 0;
     const bt = Number(act.block_time || 0);
@@ -223,10 +239,12 @@ export function aggregateTopTraders1h(activities, maxTraders = 10) {
     const existing = byTx.get(txId);
     if (!existing || usd > existing.usd) {
       let side = String(act.side || act.trade_type || "").toLowerCase();
-      if (!side && act.routers && (act.routers.token1 || act.routers.token2)) {
+      const firstR = rArr[0] || null;
+      const lastR = rArr[rArr.length - 1] || null;
+      if (!side && firstR && lastR && (firstR.token1 || lastR.token2)) {
         const bases = new Set(["So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"]);
-        if (bases.has(String(act.routers.token1 || "")) && !bases.has(String(act.routers.token2 || ""))) side = "buy";
-        else if (bases.has(String(act.routers.token2 || "")) && !bases.has(String(act.routers.token1 || ""))) side = "sell";
+        if (bases.has(String(firstR.token1 || "")) && !bases.has(String(lastR.token2 || ""))) side = "buy";
+        else if (bases.has(String(lastR.token2 || "")) && !bases.has(String(firstR.token1 || ""))) side = "sell";
       }
       byTx.set(txId, {
         transId: txId,

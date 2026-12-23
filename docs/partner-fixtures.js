@@ -1,7 +1,7 @@
-// SolScope v1.4.0 — Offline partner contract fixtures for Browser Tab 4 (classic script, data only).
+// SolScope v1.4.2 — Offline partner contract fixtures for Browser Tab 4 (classic script, data only).
 // GENERATED from fixtures/partner-contracts/solscan-v2-sample.json + birdeye-v3-sample.json — do not hand-edit;
 // test/v14.test.js asserts this file is deep-equal to those JSON fixtures.
-// Synthetic values in documented response shapes. NOT live API responses. No API keys exist in this file.
+// Synthetic values in documented Solscan routers[] array & Birdeye shapes. NOT live API responses. No API keys exist in this file.
 (function (root) {
   "use strict";
   root.SolScopePartnerFixtures = {
@@ -181,36 +181,38 @@
                 "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"
               ],
               "value": 375.5,
-              "routers": {
-                "token1": "So11111111111111111111111111111111111111112",
-                "token1_decimals": 9,
-                "amount1": 2500000000,
-                "amount1_str": "2500000000",
-                "token2": "So1ScopePartnerFixture1111111111111111111111",
-                "token2_decimals": 6,
-                "amount2": 312916666666,
-                "amount2_str": "312916666666",
-                "child_routers": [
-                  {
-                    "token1": "So11111111111111111111111111111111111111112",
-                    "token1_decimals": 9,
-                    "amount1": "1250000000",
-                    "token2": "So1ScopePartnerFixture1111111111111111111111",
-                    "token2_decimals": 6,
-                    "amount2": "156458333333",
-                    "program_address": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
-                  },
-                  {
-                    "token1": "So11111111111111111111111111111111111111112",
-                    "token1_decimals": 9,
-                    "amount1": "1250000000",
-                    "token2": "So1ScopePartnerFixture1111111111111111111111",
-                    "token2_decimals": 6,
-                    "amount2": "156458333333",
-                    "program_address": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
-                  }
-                ]
-              }
+              "routers": [
+                {
+                  "token1": "So11111111111111111111111111111111111111112",
+                  "token1_decimals": 9,
+                  "amount1": 2500000000,
+                  "amount1_str": "2500000000",
+                  "token2": "So1ScopePartnerFixture1111111111111111111111",
+                  "token2_decimals": 6,
+                  "amount2": 312916666666,
+                  "amount2_str": "312916666666",
+                  "child_routers": [
+                    {
+                      "token1": "So11111111111111111111111111111111111111112",
+                      "token1_decimals": 9,
+                      "amount1": "1250000000",
+                      "token2": "So1ScopePartnerFixture1111111111111111111111",
+                      "token2_decimals": 6,
+                      "amount2": "156458333333",
+                      "program_address": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
+                    },
+                    {
+                      "token1": "So11111111111111111111111111111111111111112",
+                      "token1_decimals": 9,
+                      "amount1": "1250000000",
+                      "token2": "So1ScopePartnerFixture1111111111111111111111",
+                      "token2_decimals": 6,
+                      "amount2": "156458333333",
+                      "program_address": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
+                    }
+                  ]
+                }
+              ]
             },
             {
               "block_id": 389412901,
@@ -226,16 +228,18 @@
                 "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
               ],
               "value": 187.75,
-              "routers": {
-                "token1": "So11111111111111111111111111111111111111112",
-                "token1_decimals": 9,
-                "amount1": 1250000000,
-                "amount1_str": "1250000000",
-                "token2": "So1ScopePartnerFixture1111111111111111111111",
-                "token2_decimals": 6,
-                "amount2": 156458333333,
-                "amount2_str": "156458333333"
-              }
+              "routers": [
+                {
+                  "token1": "So11111111111111111111111111111111111111112",
+                  "token1_decimals": 9,
+                  "amount1": 1250000000,
+                  "amount1_str": "1250000000",
+                  "token2": "So1ScopePartnerFixture1111111111111111111111",
+                  "token2_decimals": 6,
+                  "amount2": 156458333333,
+                  "amount2_str": "156458333333"
+                }
+              ]
             },
             {
               "block_id": 389412901,
@@ -251,16 +255,18 @@
                 "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
               ],
               "value": 187.75,
-              "routers": {
-                "token1": "So11111111111111111111111111111111111111112",
-                "token1_decimals": 9,
-                "amount1": 1250000000,
-                "amount1_str": "1250000000",
-                "token2": "So1ScopePartnerFixture1111111111111111111111",
-                "token2_decimals": 6,
-                "amount2": 156458333333,
-                "amount2_str": "156458333333"
-              }
+              "routers": [
+                {
+                  "token1": "So11111111111111111111111111111111111111112",
+                  "token1_decimals": 9,
+                  "amount1": 1250000000,
+                  "amount1_str": "1250000000",
+                  "token2": "So1ScopePartnerFixture1111111111111111111111",
+                  "token2_decimals": 6,
+                  "amount2": 156458333333,
+                  "amount2_str": "156458333333"
+                }
+              ]
             },
             {
               "block_id": 389412903,
@@ -276,16 +282,18 @@
                 "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
               ],
               "value": 1200,
-              "routers": {
-                "token1": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-                "token1_decimals": 6,
-                "amount1": 1200000000,
-                "amount1_str": "1200000000",
-                "token2": "So1ScopePartnerFixture1111111111111111111111",
-                "token2_decimals": 6,
-                "amount2": 1000000000000,
-                "amount2_str": "1000000000000"
-              }
+              "routers": [
+                {
+                  "token1": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "token1_decimals": 6,
+                  "amount1": 1200000000,
+                  "amount1_str": "1200000000",
+                  "token2": "So1ScopePartnerFixture1111111111111111111111",
+                  "token2_decimals": 6,
+                  "amount2": 1000000000000,
+                  "amount2_str": "1000000000000"
+                }
+              ]
             },
             {
               "block_id": 389412903,
@@ -301,16 +309,18 @@
                 "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
               ],
               "value": 1200,
-              "routers": {
-                "token1": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-                "token1_decimals": 6,
-                "amount1": 1200000000,
-                "amount1_str": "1200000000",
-                "token2": "So1ScopePartnerFixture1111111111111111111111",
-                "token2_decimals": 6,
-                "amount2": 1000000000000,
-                "amount2_str": "1000000000000"
-              }
+              "routers": [
+                {
+                  "token1": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "token1_decimals": 6,
+                  "amount1": 1200000000,
+                  "amount1_str": "1200000000",
+                  "token2": "So1ScopePartnerFixture1111111111111111111111",
+                  "token2_decimals": 6,
+                  "amount2": 1000000000000,
+                  "amount2_str": "1000000000000"
+                }
+              ]
             },
             {
               "block_id": 389412904,
@@ -324,17 +334,19 @@
               ],
               "platform": "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
               "value": 98000.25,
-              "routers": {
-                "token1": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-                "token1_decimals": 6,
-                "amount1": 98000250000,
-                "amount1_str": "98000250000",
-                "token2": "So1ScopePartnerFixture1111111111111111111111",
-                "token2_decimals": 6,
-                "amount2": 123456789012345680000,
-                "amount2_str": "123456789012345678901",
-                "child_routers": []
-              }
+              "routers": [
+                {
+                  "token1": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "token1_decimals": 6,
+                  "amount1": 98000250000,
+                  "amount1_str": "98000250000",
+                  "token2": "So1ScopePartnerFixture1111111111111111111111",
+                  "token2_decimals": 6,
+                  "amount2": 123456789012345680000,
+                  "amount2_str": "123456789012345678901",
+                  "child_routers": []
+                }
+              ]
             },
             {
               "block_id": 389413500,
@@ -350,16 +362,18 @@
                 "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
               ],
               "value": 640.4,
-              "routers": {
-                "token1": "So1ScopePartnerFixture1111111111111111111111",
-                "token1_decimals": 6,
-                "amount1": 533666666666,
-                "amount1_str": "533666666666",
-                "token2": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-                "token2_decimals": 6,
-                "amount2": 640400000,
-                "amount2_str": "640400000"
-              }
+              "routers": [
+                {
+                  "token1": "So1ScopePartnerFixture1111111111111111111111",
+                  "token1_decimals": 6,
+                  "amount1": 533666666666,
+                  "amount1_str": "533666666666",
+                  "token2": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "token2_decimals": 6,
+                  "amount2": 640400000,
+                  "amount2_str": "640400000"
+                }
+              ]
             }
           ],
           "metadata": {
@@ -382,7 +396,8 @@
             }
           }
         }
-      }
+      },
+      "capturedLive": false
     },
     birdeye: {
       "_fixture": {

@@ -75,11 +75,17 @@ function redactSecretsInText(text, endpoint) {
   return out;
 }
 
-export function getRpcEndpoints(customRpcUrl) {
+export function getRpcEndpoints(customRpcUrl, { allowPublicFallback = false } = {}) {
   const urls = [];
   const envRpc = process.env.SOLANA_RPC_URL?.trim();
-  if (customRpcUrl && customRpcUrl.trim()) urls.push(customRpcUrl.trim());
-  if (envRpc && !urls.includes(envRpc)) urls.push(envRpc);
+  if (customRpcUrl && customRpcUrl.trim()) {
+    urls.push(customRpcUrl.trim());
+    if (!allowPublicFallback) return urls;
+  }
+  if (envRpc && !urls.includes(envRpc)) {
+    urls.push(envRpc);
+    if (!customRpcUrl && !allowPublicFallback) return urls;
+  }
   for (const u of DEFAULT_PUBLIC_RPCS) {
     if (!urls.includes(u)) urls.push(u);
   }
@@ -93,7 +99,7 @@ export function getRpcEndpoints(customRpcUrl) {
  * @param {{ rpcUrl?: string, timeoutMs?: number, maxRetriesPerEndpoint?: number, skipBlockedMethods?: boolean }} [opts]
  */
 export async function rpcCall(method, params, opts = {}) {
-  const endpoints = getRpcEndpoints(opts.rpcUrl);
+  const endpoints = getRpcEndpoints(opts.rpcUrl, { allowPublicFallback: Boolean(opts.allowPublicFallback) });
   const timeoutMs = opts.timeoutMs ?? 8000;
   const maxRetries = opts.maxRetriesPerEndpoint ?? 1;
   const attempts = [];

@@ -1,4 +1,4 @@
-// SolScope v1.4.1 — 1-Click Shareable 1200x630 Audit Receipt Card (pure code, zero dependencies).
+// SolScope v1.4.2 — 1-Click Shareable 1200x630 Audit Receipt Card (pure code, zero dependencies).
 // Classic script (no module syntax) exposing `globalThis.SolScopeReceipt`, so it loads before live-app.js in
 // the browser AND runs inside Node `vm` for unit tests.
 //   buildReceiptSvgString(ticketData) -> deterministic standalone SVG string (pure; no DOM access)
@@ -23,9 +23,10 @@
       // strip control + bidi-override characters so a spoofed token name cannot reorder receipt text
       .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "");
   }
+  /** Unicode code-point-safe truncation so emoji / surrogate pairs are NEVER split into lone surrogates (BR-07). */
   function clip(v, max) {
-    var s = String(v === undefined || v === null ? "" : v);
-    return s.length > max ? s.slice(0, Math.max(1, max - 1)) + "…" : s;
+    var cps = Array.from(String(v === undefined || v === null ? "" : v));
+    return cps.length > max ? cps.slice(0, Math.max(1, max - 1)).join("") + "…" : cps.join("");
   }
   /** Greedy word wrap into at most `maxLines` lines of `maxChars` characters (last line is clipped). */
   function wrapText(text, maxChars, maxLines) {
@@ -57,13 +58,27 @@
     0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
     0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
   ];
-  function sha256HexLocal(str) {
-    if (root && root.SolScopeBundle && typeof root.SolScopeBundle.sha256HexSync === "function") {
-      return root.SolScopeBundle.sha256HexSync(str);
+  function utf8EncodeFallback(str) {
+    var s = String(str), out = [];
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        var d = s.charCodeAt(i + 1);
+        if (d >= 0xdc00 && d <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00); i++; }
+      }
+      if (c >= 0xd800 && c <= 0xdfff) c = 0xfffd;
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+      else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+      else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
     }
-    var bytes = typeof TextEncoder !== "undefined" ? new TextEncoder().encode(String(str)) : (function (s) {
-      var a = []; for (var i = 0; i < s.length; i++) a.push(s.charCodeAt(i) & 0xff); return new Uint8Array(a);
-    })(String(str));
+    return new Uint8Array(out);
+  }
+  function sha256HexLocal(str) {
+    if (root && root.SolScopeBundle && typeof root.SolScopeBundle.sha256Hex === "function") {
+      return root.SolScopeBundle.sha256Hex(str);
+    }
+    var bytes = typeof TextEncoder !== "undefined" ? new TextEncoder().encode(String(str)) : utf8EncodeFallback(str);
     var bitLen = bytes.length * 8;
     var padLen = ((bytes.length + 9 + 63) >> 6) << 6;
     var buf = new Uint8Array(padLen);
@@ -103,12 +118,15 @@
       schema: "solscope.receipt.v1",
       kind: t.kind,
       symbol: t.symbol,
+      name: t.name,
       mint: t.mint,
       slot: t.slot,
+      utc: t.utc,
+      modeLabel: t.modeLabel,
       verdict: t.verdict,
       riskScore: t.riskScore,
       riskTier: t.riskTier,
-      cells: t.cells.map(function (c) { return [c.label, c.status, c.value]; })
+      cells: t.cells.map(function (c) { return [c.label, c.status, c.value, c.detail]; })
     });
     return sha256HexLocal(payload);
   }
@@ -145,6 +163,7 @@
         return { label: String(c.label || ""), value: String(c.value || ""), status: toneOf(c.status), detail: String(c.detail || "") };
       }),
       bundleSha256: /^[0-9a-f]{64}$/.test(String(t.bundleSha256 || "")) ? String(t.bundleSha256) : null,
+      bundleVerified: Boolean(t.bundleVerified),
       isFixture: Boolean(t.isFixture)
     };
   }
@@ -172,9 +191,12 @@
     p.push('<rect x="' + (W - 56 - 250) + '" y="58" width="250" height="44" rx="22" fill="' + toneCol + '" fill-opacity="0.16" stroke="' + toneCol + '" stroke-width="2"/>');
     p.push('<text x="' + (W - 56 - 125) + '" y="87" text-anchor="middle" font-family="' + MONO + '" font-size="20" font-weight="800" fill="' + toneCol + '" data-verdict="' + esc(t.verdict) + '">' + esc(clip(t.verdict, 15)) + "</text>");
 
-    // Identity
-    p.push('<text x="56" y="168" font-family="' + SANS + '" font-size="58" font-weight="800" fill="#f8fafc">' + esc(clip(t.symbol, 16)) + "</text>");
-    p.push('<text x="56" y="204" font-family="' + SANS + '" font-size="19" fill="#cbd5e1">' + esc(clip(t.name, 62)) + "</text>");
+    // Identity (v1.4.2 NR-07: scale symbol font so even 16 wide glyphs NEVER collide with the right risk dial)
+    var symDisp = clip(t.symbol, 16);
+    var symLen = Array.from(symDisp).length;
+    var symSize = symLen > 13 ? 34 : symLen > 9 ? 44 : 56;
+    p.push('<text x="56" y="168" font-family="' + SANS + '" font-size="' + symSize + '" font-weight="800" fill="#f8fafc">' + esc(symDisp) + "</text>");
+    p.push('<text x="56" y="204" font-family="' + SANS + '" font-size="18.5" fill="#cbd5e1">' + esc(clip(t.name, 56)) + "</text>");
     p.push('<text x="56" y="238" font-family="' + MONO + '" font-size="16" fill="#7dd3fc">' + esc(t.kind === "tx" ? "FEE PAYER " : "MINT ") + esc(clip(t.mint || "n/a", 60)) + "</text>");
     p.push('<text x="56" y="264" font-family="' + MONO + '" font-size="14" fill="#94a3b8">SLOT ' + esc(clip(t.slot, 14)) + " · UTC " + esc(clip(t.utc || "n/a", 26)) + " · " + esc(clip(t.modeLabel, 34)) + "</text>");
 
@@ -185,9 +207,9 @@
     var dialTier = t.kind === "tx" ? "TX RISK" : (t.riskTier || "RISK");
     p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="#1e293b" stroke-width="11"/>');
     p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + toneCol + '" stroke-width="11" stroke-linecap="round" stroke-dasharray="' + (circ * frac).toFixed(2) + " " + (circ * (1 - frac)).toFixed(2) + '" transform="rotate(-90 ' + cx + " " + cy + ')"/>');
-    p.push('<text x="' + cx + '" y="' + (cy - 2) + '" text-anchor="middle" font-family="' + MONO + '" font-size="40" font-weight="800" fill="#f8fafc" data-risk="' + (t.riskScore === null ? "n/a" : t.riskScore) + '">' + (t.riskScore === null ? "n/a" : t.riskScore) + "</text>");
-    p.push('<text x="' + cx + '" y="' + (cy + 16) + '" text-anchor="middle" font-family="' + MONO + '" font-size="11.5" fill="#94a3b8">/100</text>');
-    p.push('<text x="' + cx + '" y="' + (cy + 34) + '" text-anchor="middle" font-family="' + MONO + '" font-size="11" font-weight="700" fill="' + toneCol + '">' + esc(clip(dialTier, 10)) + "</text>");
+    p.push('<text x="' + cx + '" y="' + (cy - 6) + '" text-anchor="middle" font-family="' + MONO + '" font-size="38" font-weight="800" fill="#f8fafc" data-risk="' + (t.riskScore === null ? "n/a" : t.riskScore) + '">' + (t.riskScore === null ? "n/a" : t.riskScore) + "</text>");
+    p.push('<text x="' + cx + '" y="' + (cy + 15) + '" text-anchor="middle" font-family="' + MONO + '" font-size="11.5" fill="#94a3b8">/100</text>');
+    p.push('<text x="' + cx + '" y="' + (cy + 34) + '" text-anchor="middle" font-family="' + MONO + '" font-size="10.5" font-weight="700" fill="' + toneCol + '">' + esc(clip(dialTier, 10)) + "</text>");
 
     // 4-box ticket
     var boxY = 296, boxH = 196, gap = 16;
@@ -224,7 +246,7 @@
     p.push('<line x1="56" y1="516" x2="' + (W - 56) + '" y2="516" stroke="#1e293b" stroke-width="1.5" stroke-dasharray="6 6"/>');
     p.push('<text x="56" y="546" font-family="' + MONO + '" font-size="13.5" fill="#7dd3fc" data-bundle="' + (t.bundleSha256 || "none") + '" data-receipt-sha="' + rSha + '">' +
       (t.bundleSha256
-        ? "bundleSha256 " + t.bundleSha256 + "  [SEALED AUDIT BUNDLE]"
+        ? (t.bundleVerified ? "bundleSha256 " + t.bundleSha256 + "  [VERIFIED AUDIT BUNDLE]" : "bundleRef " + t.bundleSha256 + "  (unverified ref · receipt " + rSha.slice(0, 12) + "…)")
         : "receiptSha256 " + rSha + "  (ticket digest · Tab 4 exports full bundle)") + "</text>");
     p.push('<text x="56" y="571" font-family="' + MONO + '" font-size="15" font-weight="800" fill="#14f195">' + esc(SITE_LABEL + (buildShareUrl(ticketData).split(SITE_URL)[1] || "")) + "</text>");
     p.push('<text x="56" y="593" font-family="' + SANS + '" font-size="12.5" fill="#64748b">Advisory research telemetry · not on-chain enforcement · not financial advice</text>');

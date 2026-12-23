@@ -19,6 +19,11 @@ export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map((v) => (v === undefined ? "null" : canonicalJson(v))).join(",")}]`;
   if (t === "object") {
     const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+    for (const k of keys) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") {
+        throw new TypeError(`canonicalJson: forbidden prototype key "${k}"`);
+      }
+    }
     return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`;
   }
   throw new TypeError(`canonicalJson: unsupported value type "${t}"`);

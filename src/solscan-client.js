@@ -103,24 +103,42 @@ export function normalizeSolscanPlatforms(value) {
   return out;
 }
 
+const STABLE_LEG_MINTS = new Set([
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"  // USDG
+]);
+
+function extractRouterArray(routers) {
+  if (Array.isArray(routers)) return routers.filter((r) => r && typeof r === "object");
+  if (routers && typeof routers === "object") return [routers];
+  return [];
+}
+
 function normalizeRouterLeg(routers) {
-  if (!routers || typeof routers !== "object") return null;
-  const amount1Raw = parseAmountStr(routers.amount1_str ?? routers.amount1);
-  const amount2Raw = parseAmountStr(routers.amount2_str ?? routers.amount2);
-  const d1 = Number.isInteger(Number(routers.token1_decimals)) ? Number(routers.token1_decimals) : null;
-  const d2 = Number.isInteger(Number(routers.token2_decimals)) ? Number(routers.token2_decimals) : null;
+  const arr = extractRouterArray(routers);
+  if (arr.length === 0) return null;
+  const first = arr[0];
+  const last = arr[arr.length - 1];
+  const amount1Raw = parseAmountStr(first.amount1_str ?? first.amount1);
+  const amount2Raw = parseAmountStr(last.amount2_str ?? last.amount2);
+  const d1 = Number.isInteger(Number(first.token1_decimals)) ? Number(first.token1_decimals) : null;
+  const d2 = Number.isInteger(Number(last.token2_decimals)) ? Number(last.token2_decimals) : null;
+  const childCount = arr.reduce((s, r) => s + (Array.isArray(r.child_routers) ? r.child_routers.length : 0), 0) + Math.max(0, arr.length - 1);
   return {
-    token1: routers.token1 || null,
+    token1: first.token1 || null,
     token1Decimals: d1,
     amount1Raw,
     amount1Ui: d1 !== null ? formatRawAmount(amount1Raw, d1) : null,
-    amount1Exact: routers.amount1_str !== undefined && amount1Raw !== null,
-    token2: routers.token2 || null,
+    amount1Exact: first.amount1_str !== undefined && amount1Raw !== null,
+    token2: last.token2 || null,
     token2Decimals: d2,
     amount2Raw,
     amount2Ui: d2 !== null ? formatRawAmount(amount2Raw, d2) : null,
-    amount2Exact: routers.amount2_str !== undefined && amount2Raw !== null,
-    childRouterCount: Array.isArray(routers.child_routers) ? routers.child_routers.length : 0
+    amount2Exact: last.amount2_str !== undefined && amount2Raw !== null,
+    legCount: arr.length,
+    childRouterCount: childCount
   };
 }
 
@@ -140,12 +158,31 @@ export function normalizeSolscanDefiActivities(rows) {
   let skippedNoTransId = 0;
   const rawByType = {};
 
-  const usdOf = (act) => {
+  const usdWithProv = (act) => {
     const direct = Number(act.value ?? act.amount_usd);
-    if (Number.isFinite(direct) && direct > 0) return direct;
-    const routed = Number(act.routers?.value ?? act.routers?.amount_usd);
-    return Number.isFinite(routed) && routed > 0 ? routed : 0;
+    if (Number.isFinite(direct) && direct > 0) return { usd: direct, provenance: "direct" };
+    const arr = extractRouterArray(act.routers);
+    let routedSum = 0;
+    for (const r of arr) {
+      const rv = Number(r.value ?? r.amount_usd);
+      if (Number.isFinite(rv) && rv > 0) routedSum += rv;
+    }
+    if (routedSum > 0) return { usd: routedSum, provenance: "router-value" };
+    // Fallback: documented Solscan v2 routers[] stablecoin leg exact amount (USDC/USDT/PYUSD/USDG = $1)
+    for (const r of arr) {
+      for (const [tok, raw, dec] of [
+        [r.token1, parseAmountStr(r.amount1_str ?? r.amount1), Number(r.token1_decimals)],
+        [r.token2, parseAmountStr(r.amount2_str ?? r.amount2), Number(r.token2_decimals)]
+      ]) {
+        if (STABLE_LEG_MINTS.has(String(tok || "")) && raw !== null && Number.isInteger(dec) && dec >= 0 && dec <= 12) {
+          const ui = Number(formatRawAmount(raw, dec));
+          if (Number.isFinite(ui) && ui > 0) return { usd: ui, provenance: "stable-leg" };
+        }
+      }
+    }
+    return { usd: 0, provenance: "unavailable" };
   };
+  const usdOf = (act) => usdWithProv(act).usd;
   const rank = (act) => (act.activity_type === "ACTIVITY_AGG_TOKEN_SWAP" ? 1 : 0);
 
   for (const act of input) {
@@ -176,7 +213,8 @@ export function normalizeSolscanDefiActivities(rows) {
     platforms: normalizeSolscanPlatforms(act.platform),
     sources: normalizeSolscanPlatforms(act.sources),
     router: normalizeRouterLeg(act.routers),
-    valueUsd: usdOf(act) > 0 ? Math.round(usdOf(act) * 100) / 100 : null
+    valueUsd: usdOf(act) > 0 ? Math.round(usdOf(act) * 100) / 100 : null,
+    usdProvenance: usdWithProv(act).provenance
   }));
 
   const totalSwapUsd = Math.round(activities.reduce((s, a) => s + (a.valueUsd || 0), 0) * 100) / 100;

@@ -163,9 +163,10 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
 
   // v1.4.0 honest degrade: a configured key that failed (401/429/timeout) on EVERY call never reports "hybrid-birdeye".
   const anySucceeded = endpointsCalled.length > 0;
+  const coreSucceeded = endpointsCalled.some((e) => e.includes("token_overview") || e.includes("token_security"));
   return {
     enabled: anySucceeded,
-    mode: anySucceeded ? "hybrid-birdeye" : "zero-key-fallback",
+    mode: coreSucceeded ? "hybrid-birdeye" : anySucceeded ? "partial-birdeye" : "zero-key-fallback",
     keyConfigured: true,
     fetchedAt,
     overview: ov,

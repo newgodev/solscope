@@ -351,14 +351,19 @@ export function computeExecutionRisk({
       );
     }
 
+    const confMintExt = extensions.find((e) => e?.name === "ConfidentialTransferMint");
+    const confMintActive = Boolean(
+      confMintExt && !confMintExt.decodeError && !(confMintExt.data && confMintExt.data.isDormant === true) &&
+      !(confMintExt.data && confMintExt.data.authority === null && !confMintExt.data.autoApproveNewAccounts && confMintExt.data.auditorElgamalPubkey === null)
+    );
+    const confSummaryActive = Boolean(
+      ext.confidentialTransfer != null &&
+      !(ext.confidentialTransfer.authority === null && !ext.confidentialTransfer.autoApproveNewAccounts && ext.confidentialTransfer.auditorElgamalPubkey === null)
+    );
     const confPresent =
-      ext.confidentialTransfer != null ||
-      extensions.some(
-        (e) =>
-          e?.name === "ConfidentialTransferMint" ||
-          e?.name === "ConfidentialMintBurn" ||
-          e?.name === "ConfidentialTransferFeeConfig"
-      );
+      confSummaryActive ||
+      confMintActive ||
+      extensions.some((e) => e?.name === "ConfidentialMintBurn" || e?.name === "ConfidentialTransferFeeConfig");
     if (confPresent) {
       addFactor(
         "t22-confidential-transfer",
@@ -536,7 +541,17 @@ export function computeExecutionRisk({
     );
   }
 
-  const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
+  const hasMalformedExtension = extensions.some((e) => Boolean(e && e.decodeError));
+  const hasHolders = Boolean(mintInfo.isNativeWrappedSol || (holders && typeof holders.top10Pct === "number"));
+  const hasPools = Boolean(mintInfo.isNativeWrappedSol || (pools && typeof pools.totalLiquidityUsd === "number"));
+  const hasSlippage = Boolean(mintInfo.isNativeWrappedSol || (slippage && (typeof slippage.effective10kRoundTripBps === "number" || (Array.isArray(slippage.rows) && slippage.rows.some((r) => r.tradeUsd === 10000 && (r.jupiterLive?.available || r.constantProduct?.available))))));
+  const missingTelemetry = [];
+  if (!hasHolders) missingTelemetry.push("holders");
+  if (!hasPools) missingTelemetry.push("pools");
+  if (!hasSlippage) missingTelemetry.push("slippage");
+  const telemetryCoverage = { hasHolders, hasPools, hasSlippage, coveredCount: 3 - missingTelemetry.length, totalCount: 3, missing: missingTelemetry };
+
+  const clampedScore = Math.max(0, Math.min(100, Math.round(hasMalformedExtension ? Math.max(score, 55) : score)));
   let tier = "LOW";
   let color = "#14f195"; // Solana green
   if (clampedScore >= 70) {
@@ -559,6 +574,8 @@ export function computeExecutionRisk({
     color,
     isRegulatedStable,
     isRegulatedRwa,
+    hasMalformedExtension,
+    telemetryCoverage,
     activeRiskFlagsCount: factors.filter((f) => f.points > 0).length,
     factors
   };
@@ -592,13 +609,18 @@ export function deriveExecutionVerdict({ risk, mintInfo, walletClusters } = {}) 
     if (ext.isPaused) hardBlocks.push("t22-paused");
     if (ext.defaultAccountState === "Frozen") hardBlocks.push("t22-default-frozen");
     if (ext.permanentDelegate && !isRegulatedIssuer) hardBlocks.push("t22-permanent-delegate");
+    if ((Array.isArray(mintInfo?.extensions) && mintInfo.extensions.some((e) => Boolean(e && e.decodeError))) || risk?.hasMalformedExtension) {
+      hardBlocks.push("t22-malformed-extension");
+    }
   }
+  const missingTelemetry = Array.isArray(risk?.telemetryCoverage?.missing) ? risk.telemetryCoverage.missing : [];
+  const coverageFloorApplied = missingTelemetry.length > 0 && hardBlocks.length === 0 && score < 30 && activeFeeBps < TRANSFER_TAX_FLOOR_BPS;
   const transferTaxFloorApplied = activeFeeBps >= TRANSFER_TAX_FLOOR_BPS && hardBlocks.length === 0 && score < 30;
   const verdict =
     hardBlocks.length > 0 || score >= 50
       ? "BLOCK"
-      : score >= 30 || activeFeeBps >= TRANSFER_TAX_FLOOR_BPS
+      : score >= 30 || activeFeeBps >= TRANSFER_TAX_FLOOR_BPS || coverageFloorApplied
         ? "LIMIT"
         : "ALLOW";
-  return { verdict, hardBlocks, transferTaxFloorApplied, activeFeeBps };
+  return { verdict, hardBlocks, transferTaxFloorApplied, coverageFloorApplied, missingTelemetry, activeFeeBps };
 }

@@ -1,3 +1,7 @@
+import { buildAnalystBrief } from "../src/analyst-brief.js";
+import { getRpcEndpoints } from "../src/rpc-client.js";
+import { normalizeSolscanDefiActivities } from "../src/solscan-client.js";
+import { aggregateTopTraders1h } from "../src/signal-engine.js";
 // SolScope v1.4.0 Comprehensive Regression, Cross-Runtime Parity & Collateral-Freeze Suite (30 tests -> 210/210)
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -52,7 +56,7 @@ function loadBrowserCoreV14() {
   assert.ok(idx > 0 && sb > idx && se > sb);
   const names = [
     "sha256HexSync", "canonicalJson", "runJudgeReplayCore", "verifyReplayChain",
-    "auditCsvBrowser", "CSV_SAMPLE_SIGNALS", "CSV_SAMPLE_TRADES",
+    "buildClusterGraph", "auditCsvBrowser", "CSV_SAMPLE_SIGNALS", "CSV_SAMPLE_TRADES",
     "evaluateAgentPolicyGate", "applyGateToSession", "buildLazorKitPolicySpec",
     "analyzeRawBase64Browser", "TX_PRESETS", "HIDDEN_CPI_SIM_FIXTURE",
     "decodeMintBinary", "computeBrowserRisk", "computeUnifiedRisk",
@@ -596,16 +600,16 @@ test("v1.4 [30/30]: Collateral-Freeze Gate — package.json, version.js, docs/in
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const casebook = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
 
-  assert.equal(VERSION, "1.4.1");
-  assert.equal(pkg.version, "1.4.1");
+  assert.equal(VERSION, "1.4.2");
+  assert.equal(pkg.version, "1.4.2");
   assert.doesNotMatch(idxHtml, /__TESTCOUNT__/);
-  assert.match(idxHtml, /v1\.4\.1/);
-  assert.match(idxHtml, /215 \/ 215 PASS/);
+  assert.match(idxHtml, /v1\.4\.2/);
+  assert.match(idxHtml, /230 \/ 230 PASS/);
   assert.match(idxHtml, /9-Tool AI Agent MCP Server/);
-  assert.match(readme, /SolScope v1\.4\.1/);
-  assert.match(readme, /215%2F215_PASS|215 \/ 215/);
+  assert.match(readme, /SolScope v1\.4\.2/);
+  assert.match(readme, /230%2F230_PASS|230 \/ 230/);
   assert.match(readme, /solscope_audit_bundle/);
-  assert.match(casebook, /SolScope v1\.4\.1/);
+  assert.match(casebook, /SolScope v1\.4\.2/);
   for (const doc of [idxHtml, readme, casebook]) {
     assert.doesNotMatch(doc, /155 \/ 155|155\/155|14-rule/);
   }
@@ -724,4 +728,315 @@ test("v1.4.1 [35/35]: Browser ATA holder timing probe targets tokenAccount befor
   assert.match(la, /tokenAccount: x\.address && x\.address !== x\.owner \? x\.address : null/);
   assert.match(la, /target: row\.tokenAccount \|\| row\.owner/);
   assert.match(la, /body\.classList\.add\("results-active"\)/);
+});
+
+// --- v1.4.2 DSH MAX RED-TEAM REGRESSION SUITE (15 tests -> 230 / 230 PASS) ---
+
+function buildTestLegacyTx({ numSigners = 1, keys = [], ixProgramIdx = 2, ixAccountIdxs = [0, 1], ixData = new Uint8Array(0) }) {
+  const b58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const dec58 = (s) => {
+    let n = 0n;
+    for (const ch of s) n = n * 58n + BigInt(b58.indexOf(ch));
+    const out = new Uint8Array(32);
+    for (let i = 31; i >= 0; i--) { out[i] = Number(n & 0xffn); n >>= 8n; }
+    return out;
+  };
+  const parts = [];
+  parts.push(new Uint8Array([numSigners]));
+  for (let i = 0; i < numSigners; i++) parts.push(new Uint8Array(64));
+  parts.push(new Uint8Array([numSigners, 0, 1])); // header
+  parts.push(new Uint8Array([keys.length]));
+  for (const k of keys) parts.push(dec58(k));
+  parts.push(new Uint8Array(32).fill(7)); // blockhash
+  parts.push(new Uint8Array([1, ixProgramIdx, ixAccountIdxs.length, ...ixAccountIdxs, ixData.length]));
+  parts.push(ixData);
+  const total = parts.reduce((s, p) => s + p.length, 0);
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { buf.set(p, off); off += p.length; }
+  return Buffer.from(buf).toString("base64");
+}
+
+test("v1.4.2 [36/50] NR-01: Co-signing attacker Transfer (0.9 SOL), CreateAccount (0.49 SOL), WithdrawNonceAccount (0.49 SOL), TransferWithSeed (0.49 SOL) & unknown System opcode ALL hit POLICY_DENY in Node & Browser", async () => {
+  const VICTIM = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const ATTACKER = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+  const TRUSTED = "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1";
+  const SYS = "11111111111111111111111111111111";
+  const pol = { maxSolPerTx: 0.1, dailySolCap: 0.2, minReserveFloorSol: 0.5, recipientAllowlist: [TRUSTED] };
+  const ses = { walletSolBalance: 10, spentTodaySol: 0 };
+
+  const u32u64 = (disc, lam) => {
+    const d = new Uint8Array(12);
+    const dv = new DataView(d.buffer);
+    dv.setUint32(0, disc, true);
+    dv.setBigUint64(4, lam, true);
+    return d;
+  };
+  // 1. Co-signer Transfer 0.9 SOL (numSigners=2!)
+  const cosignTx = buildTestLegacyTx({ numSigners: 2, keys: [VICTIM, ATTACKER, SYS], ixProgramIdx: 2, ixAccountIdxs: [0, 1], ixData: u32u64(2, 900_000_000n) });
+  // 2. Co-signer CreateAccount 0.49 SOL (52B)
+  const caData = new Uint8Array(52);
+  new DataView(caData.buffer).setUint32(0, 0, true);
+  new DataView(caData.buffer).setBigUint64(4, 490_000_000n, true);
+  const caTx = buildTestLegacyTx({ numSigners: 2, keys: [VICTIM, ATTACKER, SYS], ixProgramIdx: 2, ixAccountIdxs: [0, 1], ixData: caData });
+  // 3. WithdrawNonceAccount opcode 5 (0.49 SOL)
+  const nonceTx = buildTestLegacyTx({ numSigners: 1, keys: [VICTIM, ATTACKER, SYS], ixProgramIdx: 2, ixAccountIdxs: [0, 1], ixData: u32u64(5, 490_000_000n) });
+  // 4. TransferWithSeed opcode 11 (0.49 SOL)
+  const seedTx = buildTestLegacyTx({ numSigners: 1, keys: [VICTIM, ATTACKER, SYS], ixProgramIdx: 2, ixAccountIdxs: [0, 0, 1], ixData: u32u64(11, 490_000_000n) });
+
+  for (const [label, b64] of [["cosignTransfer", cosignTx], ["cosignCreateAccount", caTx], ["withdrawNonce", nonceTx], ["transferWithSeed", seedTx]]) {
+    const rn = await inspectRawTransactionBase64(b64);
+    const rb = B.analyzeRawBase64Browser(b64);
+    assert.ok(BigInt(rn.decodedOutflow.solOutLamports) >= 490_000_000n, `${label} Node outflow missed`);
+    assert.equal(rb.decodedOutflow.solOutLamports, rn.decodedOutflow.solOutLamports, `${label} Browser/Node outflow mismatch`);
+    const gn = evaluateAgentPolicyGate(rn, pol, ses);
+    const gb = B.evaluateAgentPolicyGate(rb, pol, ses);
+    assert.equal(gn.decision, "DENY", `${label} Node must DENY`);
+    assert.equal(gn.allowSign, false);
+    assert.equal(gb.decision, "DENY", `${label} Browser must DENY`);
+    assert.equal(gb.allowSign, false);
+    assert.equal(gb.policyDigest, gn.policyDigest, `${label} digest parity`);
+  }
+});
+
+test("v1.4.2 [37/50] NR-02: Malformed session (-999, NaN), string killSwitch, malformed outflow & unknown balance fail closed in Node & Browser", async () => {
+  const safeN = await inspectRawTransactionBase64(B.TX_PRESETS.safe);
+  const safeB = B.analyzeRawBase64Browser(B.TX_PRESETS.safe);
+  for (const badSes of [{ spentTodaySol: -999, walletSolBalance: 10 }, { spentTodaySol: "NaN", walletSolBalance: 10 }, { spentTodaySol: 0, walletSolBalance: "NaN" }]) {
+    const gn = evaluateAgentPolicyGate(safeN, {}, badSes);
+    const gb = B.evaluateAgentPolicyGate(safeB, {}, badSes);
+    assert.equal(gn.decision, "DENY");
+    assert.equal(gn.allowSign, false);
+    assert.ok(gn.violations.some((v) => v.code === "MALFORMED_SESSION"));
+    assert.equal(gb.decision, "DENY");
+    assert.equal(gb.policyDigest, gn.policyDigest);
+  }
+  assert.throws(() => evaluateAgentPolicyGate(safeN, { killSwitchActive: "false" }, { walletSolBalance: 10 }));
+  assert.throws(() => B.evaluateAgentPolicyGate(safeB, { killSwitchActive: "false" }, { walletSolBalance: 10 }));
+
+  const unkBalN = evaluateAgentPolicyGate(safeN, { minReserveFloorSol: 0.5 }, {});
+  const unkBalB = B.evaluateAgentPolicyGate(safeB, { minReserveFloorSol: 0.5 }, {});
+  assert.equal(unkBalN.allowSign, false);
+  assert.equal(unkBalB.allowSign, false);
+  assert.equal(unkBalN.policyDigest, unkBalB.policyDigest);
+
+  const badOutN = evaluateAgentPolicyGate({ verdict: "SAFE", allowSign: true, findings: [], decodedOutflow: { solOutLamports: "-5", recipients: "not-array", unknownPrograms: [] } }, {}, { walletSolBalance: 10 });
+  assert.equal(badOutN.decision, "DENY");
+  assert.ok(badOutN.violations.some((v) => v.code === "MALFORMED_OUTFLOW"));
+
+  const rolled = applyGateToSession({ utcDay: "2020-01-01", spentTodaySol: 4.9, walletSolBalance: 10 }, evaluateAgentPolicyGate(safeN, {}, { walletSolBalance: 10 }), "2026-12-24T00:00:00Z");
+  assert.equal(rolled.utcDay, "2026-12-24");
+  assert.ok(rolled.spentTodaySol < 0.1);
+});
+
+test("v1.4.2 [38/50] NR-03/F12: Missing telemetry exposes telemetryCoverage and refuses ALLOW in both Node & Browser", () => {
+  const mintInfo = { mint: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", isToken2022: true, isNativeWrappedSol: false, mintAuthority: "A", freezeAuthority: "B", extensions: [], extensionSummary: { permanentDelegate: "A", hasActiveTransferFee: false, transferFeeBps: 0 } };
+  const partialInp = { mintInfo, holders: { topHolders: [] }, pools: { totalLiquidityUsd: 10_000_000, topPoolLiquidityUsd: 10_000_000 }, slippage: { effective10kRoundTripBps: 10, rows: [] } };
+  const nr = computeExecutionRisk(partialInp);
+  const br = B.computeUnifiedRisk(partialInp);
+  assert.equal(nr.score, br.score);
+  assert.ok(nr.telemetryCoverage.missing.includes("holders"));
+  assert.ok(br.telemetryCoverage.missing.includes("holders"));
+  const nv = deriveExecutionVerdict({ risk: nr, mintInfo });
+  const bv = B.deriveExecutionVerdict({ risk: br, mintInfo });
+  assert.equal(nv.verdict, "LIMIT");
+  assert.equal(bv.verdict, "LIMIT");
+  assert.equal(nv.coverageFloorApplied, true);
+  assert.equal(bv.coverageFloorApplied, true);
+});
+
+test("v1.4.2 [39/50] NR-04: Solscan documented routers[] ARRAY shape extracts USD volume (incl. stable-leg without top-level value) identically in Node & Browser", () => {
+  const arrRows = [{
+    trans_id: "tx_arr_1",
+    block_time: 1735000000,
+    activity_type: "ACTIVITY_TOKEN_SWAP",
+    from_address: "Trader1111111111111111111111111111111111111",
+    platform: ["675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"],
+    routers: [{
+      token1: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      token1_decimals: 6,
+      amount1: 250000000,
+      amount1_str: "250000000",
+      token2: "TargetMint111111111111111111111111111111111",
+      token2_decimals: 6,
+      amount2: 1000000000,
+      amount2_str: "1000000000"
+    }]
+  }];
+  const nNorm = normalizeSolscanDefiActivities(arrRows);
+  assert.equal(nNorm.totalSwapUsd, 250);
+  assert.equal(nNorm.activities[0].router.legCount, 1);
+  assert.equal(nNorm.activities[0].usdProvenance, "stable-leg");
+  const agg = aggregateTopTraders1h(arrRows);
+  assert.equal(agg.totalVolumeUsd, 250);
+  const fx = loadPartnerContractFixtures();
+  assert.equal(fx.solscan.capturedLive, false);
+  assert.ok(Array.isArray(fx.solscan.endpoints["/v2.0/token/defi/activities"].data[0].routers));
+});
+
+test("v1.4.2 [40/50] NR-05: Strict malformed TLV rejection in Node & Browser + hard-block propagation + dormant ConfidentialTransferMint 0 pts", () => {
+  const k = (b) => Uint8Array.from({ length: 32 }, () => b);
+  // Malformed Pausable (bool byte = 2), account-only PausableAccount (#27), truncated TransferFee (107B), truncated PermissionedBurn (1B)
+  const badPausable = new Uint8Array(33); badPausable[32] = 2;
+  const badBytes = B.buildSyntheticMintBytes({
+    supplyRaw: 10n ** 12n, decimals: 6,
+    extensions: [
+      { typeId: 26, payload: badPausable },
+      { typeId: 27, payload: new Uint8Array(0) },
+      { typeId: 1, payload: new Uint8Array(107) },
+      { typeId: 28, payload: new Uint8Array(1) }
+    ]
+  });
+  const nDec = decodeMintAccount("BadMint111111111111111111111111111111111111", Buffer.from(badBytes).toString("base64"), B.TOKEN_2022_ID, { currentEpoch: 1122 });
+  assert.equal(nDec.extensions.filter((e) => Boolean(e.decodeError)).length, 4);
+  const nr = computeExecutionRisk({ mintInfo: nDec, holders: { top10Pct: 10 }, pools: { totalLiquidityUsd: 1_000_000, topPoolLiquidityUsd: 1_000_000 }, slippage: { effective10kRoundTripBps: 10 } });
+  assert.ok(nr.score >= 55);
+  assert.equal(deriveExecutionVerdict({ risk: nr, mintInfo: nDec }).verdict, "BLOCK");
+
+  // Dormant all-zero ConfidentialTransferMint -> 0 confidential risk points
+  const dormBytes = B.buildSyntheticMintBytes({
+    supplyRaw: 10n ** 12n, decimals: 6,
+    extensions: [{ typeId: 4, payload: new Uint8Array(65) }]
+  });
+  const dDec = decodeMintAccount("DormMint11111111111111111111111111111111111", Buffer.from(dormBytes).toString("base64"), B.TOKEN_2022_ID, { currentEpoch: 1122 });
+  const dRisk = computeExecutionRisk({ mintInfo: dDec, holders: { top10Pct: 10 }, pools: { totalLiquidityUsd: 1_000_000, topPoolLiquidityUsd: 1_000_000 }, slippage: { effective10kRoundTripBps: 10 } });
+  assert.equal(dRisk.factors.some((f) => f.id === "t22-confidential-transfer"), false);
+});
+
+test("v1.4.2 [41/50] NR-06 BR-03: Replay chain rejects truncated log (<12) and mutated violations[] or ok in Node & Browser", async () => {
+  const nr = await runJudgeReplaySuite();
+  assert.equal(verifyReplayChain(nr.entries.slice(0, 11)).ok, false);
+  assert.equal(B.verifyReplayChain(nr.entries.slice(0, 11)).ok, false);
+  const mutVio = JSON.parse(JSON.stringify(nr.entries));
+  mutVio[9].violations = [];
+  assert.equal(verifyReplayChain(mutVio).ok, false);
+  assert.equal(B.verifyReplayChain(mutVio).ok, false);
+  const mutOk = JSON.parse(JSON.stringify(nr.entries));
+  mutOk[0].ok = false;
+  assert.equal(verifyReplayChain(mutOk).ok, false);
+  assert.equal(B.verifyReplayChain(mutOk).ok, false);
+});
+
+test("v1.4.2 [42/50] NR-06 BR-04/05: Bundle & canonicalJson reject own __proto__ key and altered metadata/chain index in Node & Browser", async () => {
+  const { bundle } = await runAuditBundle({ mint: "SOLC", mock: true, tx: "safe", partnerFixtures: true });
+  const withProto = JSON.parse(JSON.stringify(bundle));
+  Object.defineProperty(withProto.mintLayer, "__proto__", { value: { pwn: 1 }, enumerable: true, configurable: true, writable: true });
+  assert.equal(verifyAuditBundle(withProto).ok, false);
+  assert.equal(H.SolScopeBundle.verifyAuditBundle(withProto).ok, false);
+  assert.throws(() => canonicalJson(withProto.mintLayer));
+
+  const badAlgo = JSON.parse(JSON.stringify(bundle));
+  badAlgo.hashAlgorithm = "md5";
+  assert.equal(verifyAuditBundle(badAlgo).ok, false);
+  assert.equal(H.SolScopeBundle.verifyAuditBundle(badAlgo).ok, false);
+
+  const badIdx = JSON.parse(JSON.stringify(bundle));
+  badIdx.chain[0].index = 99;
+  assert.equal(verifyAuditBundle(badIdx).ok, false);
+  assert.equal(H.SolScopeBundle.verifyAuditBundle(badIdx).ok, false);
+});
+
+test("v1.4.2 [43/50] NR-06 BR-07/09 & NR-07: Receipt card handles emoji boundary without URIError, clamps 16-char symbol, and marks unverified bundleRef honestly", () => {
+  const tricky = {
+    kind: "token", symbol: "WWWWWWWWWWWWWWWW", name: "A".repeat(55) + "😀" + "B",
+    mint: "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH",
+    slot: 1, utc: "2026-12-24T00:00:00Z", verdict: "LIMIT", riskScore: 44, riskTier: "ELEVATED",
+    cells: [{ label: "D", status: "ok", value: "OK", detail: "D" }],
+    bundleSha256: "b".repeat(64), bundleVerified: false
+  };
+  const svg = H.SolScopeReceipt.buildReceiptSvgString(tricky);
+  assert.doesNotThrow(() => encodeURIComponent(svg));
+  assert.match(svg, /font-size="34"/);
+  assert.match(svg, /bundleRef b{64}/);
+  assert.doesNotMatch(svg, /\[VERIFIED AUDIT BUNDLE\]/);
+});
+
+test("v1.4.2 [44/50] NR-08 F05: Cluster engine refuses INDEPENDENT_PASS at 0/10 funders (even w/ 6/10 timing) and at 2/8 funders", () => {
+  const holders0 = Array.from({ length: 10 }, (_, i) => ({ owner: `W${i}11111111111111111111111111111111111111`, pct: 4, fundedBy: null, firstSeenSlot: i < 6 ? 1000 + i * 500 : null }));
+  assert.equal(buildWalletClusterGraph({ topHolders: holders0 }).verdict, "UNAVAILABLE");
+  assert.equal(B.buildClusterGraph(holders0).verdict, "UNAVAILABLE");
+
+  const holders2of8 = Array.from({ length: 8 }, (_, i) => ({ owner: `W${i}11111111111111111111111111111111111111`, pct: 4, fundedBy: i < 2 ? `F${i}11111111111111111111111111111111111111` : null, firstSeenSlot: null }));
+  assert.equal(buildWalletClusterGraph({ topHolders: holders2of8 }).verdict, "UNAVAILABLE");
+  assert.equal(B.buildClusterGraph(holders2of8).verdict, "UNAVAILABLE");
+});
+
+test("v1.4.2 [45/50] NR-08: Analyst Brief uses effectiveTop10Pct & rpc-client pins explicit custom RPC without silent public fallback", () => {
+  const brief = buildAnalystBrief({
+    mint: { mint: "M1", standard: "SPL", decimals: 6 },
+    identity: { symbol: "T", name: "T" },
+    holders: { top10Pct: 58.6, effectiveTop10Pct: 25.85, verifiedProtocolVaultCount: 1, topHolders: [] },
+    pools: { totalLiquidityUsd: 100000, poolCount: 1 },
+    signals: { items: [] },
+    walletClusters: { verdict: "UNAVAILABLE", analyzedWalletCount: 0 }
+  });
+  const q3 = brief.facts.find((f) => f.question === "Who holds it?");
+  assert.match(q3.statement, /25\.9%|25\.8%/);
+  assert.deepEqual(getRpcEndpoints("https://my-private.rpc.example/key"), ["https://my-private.rpc.example/key"]);
+});
+
+test("v1.4.2 [46/50] NR-08 Server: Rejects evil Host header (403) and sends CSP/XFO/Referrer-Policy on /live/index.html", async () => {
+  const server = createSolScopeServer();
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  try {
+    const liveRes = await fetch(`http://127.0.0.1:${port}/live/index.html`);
+    assert.equal(liveRes.status, 200);
+    assert.ok(liveRes.headers.get("content-security-policy"));
+    assert.equal(liveRes.headers.get("x-frame-options"), "DENY");
+    assert.equal(liveRes.headers.get("referrer-policy"), "no-referrer");
+
+    const http = await import("node:http");
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request({ hostname: "127.0.0.1", port, path: "/api/health", headers: { Host: "evil.example" } }, (res) => { res.resume(); resolve(res.statusCode); });
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(status, 403);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("v1.4.2 [47/50] NR-08 MCP: Compact MCP keeps missing liquidity/volume as null (never 0)", async () => {
+  const mcpSrc = fs.readFileSync(path.resolve("src/mcp-server.js"), "utf8");
+  assert.match(mcpSrc, /liqUsd: report\?\.pools\?\.totalLiquidityUsd \?\? null/);
+  assert.match(mcpSrc, /vol24h: report\?\.pools\?\.totalVolume24hUsd \?\? null/);
+  assert.match(mcpSrc, /volLiqX: report\?\.marketInsights\?\.washVolume\?\.volToLiqRatio \?\? null/);
+});
+
+test("v1.4.2 [48/50] NR-09: Multi-MEDIUM unverified DeFi transaction returns WARN (allowSign:false) instead of false Critical DRAINER_BLOCK", async () => {
+  // Craft a tx with 4 different unverified programs (4 x 15 = 60 pts, ALL MEDIUM, 0 CRITICAL/HIGH)
+  const VICTIM = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const b58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const dec58 = (s) => { let n = 0n; for (const ch of s) n = n * 58n + BigInt(b58.indexOf(ch)); const o = new Uint8Array(32); for (let i = 31; i >= 0; i--) { o[i] = Number(n & 0xffn); n >>= 8n; } return o; };
+  const keys = [dec58(VICTIM), new Uint8Array(32).fill(11), new Uint8Array(32).fill(22), new Uint8Array(32).fill(33), new Uint8Array(32).fill(44)];
+  const parts = [new Uint8Array([1]), new Uint8Array(64), new Uint8Array([1, 0, 4]), new Uint8Array([5]), ...keys, new Uint8Array(32).fill(7), new Uint8Array([4])];
+  for (let i = 1; i <= 4; i++) parts.push(new Uint8Array([i, 1, 0, 2, 1, 2]));
+  const total = parts.reduce((s, p) => s + p.length, 0);
+  const buf = new Uint8Array(total); let off = 0; for (const p of parts) { buf.set(p, off); off += p.length; }
+  const b64 = Buffer.from(buf).toString("base64");
+  const rn = await inspectRawTransactionBase64(b64);
+  const rb = B.analyzeRawBase64Browser(b64);
+  assert.equal(rn.verdict, "WARN");
+  assert.equal(rn.allowSign, false);
+  assert.equal(rb.verdict, "WARN");
+  assert.equal(rb.allowSign, false);
+});
+
+test("v1.4.2 [49/50] Browser UI Integrity: APP_VERSION 1.4.2, txKpiAllowSign sync, bundle invalidation, getTokenLargestAccounts fallback & Promise.allSettled enrichment", () => {
+  const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
+  assert.match(la, /const APP_VERSION = "1\.4\.2"/);
+  assert.match(la, /syncTxAllowSignKpi/);
+  assert.match(la, /currentVerifiedBundleShaFor/);
+  assert.match(la, /getTokenLargestAccounts/);
+  assert.match(la, /Promise\.allSettled\(\[pQuotes, pVer, pHook\]\)/);
+});
+
+test("v1.4.2 [50/50] Zero Stale Film/Version Badges across README & docs/index.html", () => {
+  const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
+  const idx = fs.readFileSync(path.resolve("docs/index.html"), "utf8");
+  assert.doesNotMatch(readme, /Launch[_ ]Film-50s|v1\.4\.0|v1\.4\.1/);
+  assert.doesNotMatch(idx, /v1\.4\.0|v1\.4\.1|50s Launch Film/);
+  assert.match(readme, /preview_cabal_collapse\.png/);
 });

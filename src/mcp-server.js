@@ -211,10 +211,10 @@ export function compactReportForMcp(report, tradeUsd = 1000) {
       ext: extNames
     },
     mkt: {
-      liqUsd: report?.pools?.totalLiquidityUsd ?? 0,
-      vol24h: report?.pools?.totalVolume24hUsd ?? 0,
+      liqUsd: report?.pools?.totalLiquidityUsd ?? null,
+      vol24h: report?.pools?.totalVolume24hUsd ?? null,
       wash: report?.marketInsights?.washVolume?.status || "UNKNOWN",
-      volLiqX: report?.marketInsights?.washVolume?.volToLiqRatio ?? 0,
+      volLiqX: report?.marketInsights?.washVolume?.volToLiqRatio ?? null,
       top5TradersPct: report?.marketInsights?.washVolume?.traderTop5VolumePct24h ?? null,
       rt1kBps: rtBps !== null ? Math.round(rtBps) : null,
       top10Pct: report?.holders?.effectiveTop10Pct ?? report?.holders?.top10Pct ?? null
@@ -483,7 +483,8 @@ export async function handleMcpRequest(msg, deps = {}) {
               violations: gate.violations.map((v) => v.code),
               projectedDailySpendSol: gate.projectedDailySpendSol,
               remainingDailySol: gate.remainingDailySol,
-              policyDigest: gate.policyDigest
+              policyDigest: gate.policyDigest,
+              sessionTrust: args.session ? "caller-supplied-unverified" : "default-empty"
             };
           }
           return {

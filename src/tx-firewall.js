@@ -85,6 +85,8 @@ export function extractDecodedOutflow(decoded) {
   const tokenTransfers = [];
   const unknownPrograms = [];
   const programs = [];
+  const unparsedSystemOpcodes = [];
+  const KNOWN_SYSTEM_OPCODES = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
   for (const ix of decoded?.instructions || []) {
     const data = ix.data instanceof Uint8Array ? ix.data : new Uint8Array(0);
@@ -96,21 +98,65 @@ export function extractDecodedOutflow(decoded) {
     if (ix.programId === COMPUTE_BUDGET_PROGRAM && data.length >= 1) {
       if (data[0] === 2 && data.length >= 5) cuLimit = BigInt(readU32LE(data, 1));
       else if (data[0] === 3 && data.length >= 9) cuPriceMicro = readU64LE(data, 1);
-    } else if (ix.programId === SYSTEM_PROGRAM && data.length >= 12) {
-      const disc = readU32LE(data, 0);
-      if (disc === 2 || disc === 0) {
-        const lamports = readU64LE(data, 4);
-        const from = ix.accounts[0] || null;
-        const to = ix.accounts[1] || null;
-        const leavesSigners = signers.has(from) && !signers.has(to);
-        if (leavesSigners) solOut += lamports;
-        solTransfers.push({
-          kind: disc === 2 ? "System::Transfer" : "System::CreateAccount",
-          from,
-          to,
-          lamports: lamports.toString(),
-          countedAsOutflow: leavesSigners
-        });
+    } else if (ix.programId === SYSTEM_PROGRAM) {
+      if (data.length < 4) {
+        unparsedSystemOpcodes.push("truncated");
+      } else {
+        const disc = readU32LE(data, 0);
+        if (disc === 2 && data.length >= 12) {
+          // v1.4.2 NR-01 fix: count EVERY signer debit to a distinct destination even if destination co-signs!
+          const lamports = readU64LE(data, 4);
+          const from = ix.accounts[0] || null;
+          const to = ix.accounts[1] || null;
+          const counted = Boolean(signers.has(from) && to && from !== to);
+          if (counted) solOut += lamports;
+          solTransfers.push({ kind: "System::Transfer", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+        } else if (disc === 0 && data.length >= 52) {
+          // CreateAccount always funds a new account (which normally co-signs!) — count unconditionally when from !== to
+          const lamports = readU64LE(data, 4);
+          const from = ix.accounts[0] || null;
+          const to = ix.accounts[1] || null;
+          const counted = Boolean(from && to && from !== to);
+          if (counted) solOut += lamports;
+          solTransfers.push({ kind: "System::CreateAccount", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+        } else if (disc === 3) {
+          // CreateAccountWithSeed: [disc u32 @0][base 32B @4][seedLen u64 @36][seed bytes][lamports u64][space u64][owner 32B]
+          let parsed = false;
+          if (data.length >= 44) {
+            const seedLenBig = readU64LE(data, 36);
+            if (seedLenBig <= 64n) {
+              const lamOff = 44 + Number(seedLenBig);
+              if (data.length >= lamOff + 8) {
+                const lamports = readU64LE(data, lamOff);
+                const from = ix.accounts[0] || null;
+                const to = ix.accounts[1] || null;
+                const counted = Boolean(from && to && from !== to);
+                if (counted) solOut += lamports;
+                solTransfers.push({ kind: "System::CreateAccountWithSeed", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+                parsed = true;
+              }
+            }
+          }
+          if (!parsed) unparsedSystemOpcodes.push(3);
+        } else if (disc === 5 && data.length >= 12) {
+          // WithdrawNonceAccount: [disc u32 @0][lamports u64 @4], accounts: [0]=nonce, [1]=recipient, [4]=authority
+          const lamports = readU64LE(data, 4);
+          const from = ix.accounts[0] || null;
+          const to = ix.accounts[1] || null;
+          const counted = Boolean(to && from !== to);
+          if (counted) solOut += lamports;
+          solTransfers.push({ kind: "System::WithdrawNonceAccount", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+        } else if (disc === 11 && data.length >= 12) {
+          // TransferWithSeed: [disc u32 @0][lamports u64 @4], accounts: [0]=from, [1]=base, [2]=to
+          const lamports = readU64LE(data, 4);
+          const from = ix.accounts[0] || null;
+          const to = ix.accounts[2] || ix.accounts[1] || null;
+          const counted = Boolean(to && from !== to);
+          if (counted) solOut += lamports;
+          solTransfers.push({ kind: "System::TransferWithSeed", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+        } else if (!KNOWN_SYSTEM_OPCODES.has(disc) || ((disc === 0 || disc === 2 || disc === 5 || disc === 11) && data.length < 12)) {
+          unparsedSystemOpcodes.push(disc);
+        }
       }
     } else if (TOKEN_PROGRAMS.has(ix.programId) && data.length >= 9 && (data[0] === 3 || data[0] === 12)) {
       const checked = data[0] === 12;
@@ -149,7 +195,8 @@ export function extractDecodedOutflow(decoded) {
     priorityFeeLamports: priorityFee.toString(),
     signatureFeeLamports: signatureFee.toString(),
     unknownPrograms,
-    programs
+    programs,
+    unparsedSystemOpcodes
   };
 }
 
@@ -510,6 +557,10 @@ function analyzeCompiledInstruction(ix, feePayer) {
       action = "System::TransferWithSeed";
       detail = `TransferWithSeed ${sol.toFixed(4)} SOL -> ${shortAddr(ix.accounts[2] || ix.accounts[1])}`;
       if (sol >= 0.5) findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `SOL Outflow via TransferWithSeed (${sol.toFixed(2)} SOL)`, detail });
+    } else if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(disc)) {
+      action = `System::UnknownOpcode(${disc})`;
+      detail = `Unrecognized System Program opcode ${disc} (${data.length}B) — fail-closed review required`;
+      findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Unparsed System Program Opcode (${disc})`, detail });
     } else if (disc === 1 && data.length >= 36) {
       const newOwner = encodeBase58(data.subarray(4, 36));
       action = "System::Assign";
@@ -843,7 +894,8 @@ function finalizeFirewallReport({
   }
   const score = Math.min(100, dedup.reduce((s, f) => s + Number(f.points || 0), 0));
   const hasCritical = dedup.some((f) => f.severity === "CRITICAL");
-  const verdict = hasCritical || score >= 50 ? "DRAINER_BLOCK" : score >= 15 ? "WARN" : "SAFE";
+  const hasHigh = dedup.some((f) => f.severity === "HIGH");
+  const verdict = hasCritical || (hasHigh && score >= 50) ? "DRAINER_BLOCK" : score >= 15 ? "WARN" : "SAFE";
   const allowSign = verdict === "SAFE" && dedup.length === 0 && instructions.length > 0;
 
   const digestInput = JSON.stringify({
@@ -860,7 +912,7 @@ function finalizeFirewallReport({
     verdict === "DRAINER_BLOCK"
       ? `BLOCK SIGNING — ${dedup.length} critical drainer signal(s) detected (${dedup.map((d) => d.id).join(", ")}).`
       : verdict === "WARN"
-        ? `REVIEW CAREFULLY — ${dedup.length} elevated caution signal(s) detected before signing.`
+        ? `${score >= 50 ? "REVIEW COMPLEX" : "REVIEW CAREFULLY"} — ${dedup.length} caution signal(s) detected before signing (no confirmed critical drainer opcode).`
         : `NO KNOWN DRAINER RULES MATCHED — ${instructions.length} instruction(s) decoded across allowlisted Solana programs. Verify recipient and amount before signing.`;
 
   return {

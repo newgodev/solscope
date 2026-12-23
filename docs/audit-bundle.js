@@ -104,6 +104,11 @@
     if (Array.isArray(value)) return "[" + value.map(function (v) { return v === undefined ? "null" : canonicalJson(v); }).join(",") + "]";
     if (t === "object") {
       var keys = Object.keys(value).filter(function (k) { return value[k] !== undefined; }).sort();
+      for (var ki = 0; ki < keys.length; ki++) {
+        if (keys[ki] === "__proto__" || keys[ki] === "constructor" || keys[ki] === "prototype") {
+          throw new TypeError('canonicalJson: forbidden prototype key "' + keys[ki] + '"');
+        }
+      }
       return "{" + keys.map(function (k) { return JSON.stringify(k) + ":" + canonicalJson(value[k]); }).join(",") + "}";
     }
     throw new TypeError('canonicalJson: unsupported value type "' + t + '"');
@@ -179,33 +184,72 @@
     }
     return out;
   }
+  var STABLE_LEG_MINTS = {
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": 1,
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": 1,
+    "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo": 1,
+    "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH": 1
+  };
+  function extractRouterArray(routers) {
+    if (Array.isArray(routers)) return routers.filter(function (r) { return r && typeof r === "object"; });
+    if (routers && typeof routers === "object") return [routers];
+    return [];
+  }
   function normalizeRouterLeg(routers) {
-    if (!routers || typeof routers !== "object") return null;
-    var amount1Raw = parseAmountStr(routers.amount1_str !== undefined && routers.amount1_str !== null ? routers.amount1_str : routers.amount1);
-    var amount2Raw = parseAmountStr(routers.amount2_str !== undefined && routers.amount2_str !== null ? routers.amount2_str : routers.amount2);
-    var d1 = Number.isInteger(Number(routers.token1_decimals)) ? Number(routers.token1_decimals) : null;
-    var d2 = Number.isInteger(Number(routers.token2_decimals)) ? Number(routers.token2_decimals) : null;
+    var arr = extractRouterArray(routers);
+    if (arr.length === 0) return null;
+    var first = arr[0];
+    var last = arr[arr.length - 1];
+    var amount1Raw = parseAmountStr(first.amount1_str !== undefined && first.amount1_str !== null ? first.amount1_str : first.amount1);
+    var amount2Raw = parseAmountStr(last.amount2_str !== undefined && last.amount2_str !== null ? last.amount2_str : last.amount2);
+    var d1 = Number.isInteger(Number(first.token1_decimals)) ? Number(first.token1_decimals) : null;
+    var d2 = Number.isInteger(Number(last.token2_decimals)) ? Number(last.token2_decimals) : null;
+    var childCount = Math.max(0, arr.length - 1);
+    for (var i = 0; i < arr.length; i++) {
+      if (Array.isArray(arr[i].child_routers)) childCount += arr[i].child_routers.length;
+    }
     return {
-      token1: routers.token1 || null,
+      token1: first.token1 || null,
       token1Decimals: d1,
       amount1Raw: amount1Raw,
       amount1Ui: d1 !== null ? formatRawAmount(amount1Raw, d1) : null,
-      amount1Exact: routers.amount1_str !== undefined && amount1Raw !== null,
-      token2: routers.token2 || null,
+      amount1Exact: first.amount1_str !== undefined && amount1Raw !== null,
+      token2: last.token2 || null,
       token2Decimals: d2,
       amount2Raw: amount2Raw,
       amount2Ui: d2 !== null ? formatRawAmount(amount2Raw, d2) : null,
-      amount2Exact: routers.amount2_str !== undefined && amount2Raw !== null,
-      childRouterCount: Array.isArray(routers.child_routers) ? routers.child_routers.length : 0
+      amount2Exact: last.amount2_str !== undefined && amount2Raw !== null,
+      legCount: arr.length,
+      childRouterCount: childCount
     };
   }
-  function usdOf(act) {
+  function usdWithProv(act) {
     var direct = Number(act.value !== undefined && act.value !== null ? act.value : act.amount_usd);
-    if (Number.isFinite(direct) && direct > 0) return direct;
-    var r = act.routers || {};
-    var routed = Number(r.value !== undefined && r.value !== null ? r.value : r.amount_usd);
-    return Number.isFinite(routed) && routed > 0 ? routed : 0;
+    if (Number.isFinite(direct) && direct > 0) return { usd: direct, provenance: "direct" };
+    var arr = extractRouterArray(act.routers);
+    var routedSum = 0;
+    for (var i = 0; i < arr.length; i++) {
+      var rv = Number(arr[i].value !== undefined && arr[i].value !== null ? arr[i].value : arr[i].amount_usd);
+      if (Number.isFinite(rv) && rv > 0) routedSum += rv;
+    }
+    if (routedSum > 0) return { usd: routedSum, provenance: "router-value" };
+    for (var j = 0; j < arr.length; j++) {
+      var r = arr[j];
+      var legs = [
+        [r.token1, parseAmountStr(r.amount1_str !== undefined && r.amount1_str !== null ? r.amount1_str : r.amount1), Number(r.token1_decimals)],
+        [r.token2, parseAmountStr(r.amount2_str !== undefined && r.amount2_str !== null ? r.amount2_str : r.amount2), Number(r.token2_decimals)]
+      ];
+      for (var k = 0; k < legs.length; k++) {
+        var tok = legs[k][0], raw = legs[k][1], dec = legs[k][2];
+        if (STABLE_LEG_MINTS[String(tok || "")] && raw !== null && Number.isInteger(dec) && dec >= 0 && dec <= 12) {
+          var ui = Number(formatRawAmount(raw, dec));
+          if (Number.isFinite(ui) && ui > 0) return { usd: ui, provenance: "stable-leg" };
+        }
+      }
+    }
+    return { usd: 0, provenance: "unavailable" };
   }
+  function usdOf(act) { return usdWithProv(act).usd; }
   function normalizeSolscanDefiActivities(rows) {
     var input = Array.isArray(rows) ? rows : [];
     var byTx = new Map();
@@ -548,9 +592,23 @@
   function computeBundleSha256(o) {
     return sha256Hex(canonicalJson({ schema: o.schema, toolVersion: o.toolVersion, generatedAt: o.generatedAt, subject: o.subject, layerHashes: o.layerHashes }));
   }
+  var FORBIDDEN_PROTO = { "__proto__": 1, "constructor": 1, "prototype": 1 };
+  function hasForbiddenProtoKey(obj) {
+    if (!obj || typeof obj !== "object") return false;
+    if (Array.isArray(obj)) return obj.some(hasForbiddenProtoKey);
+    var ks = Object.keys(obj);
+    for (var i = 0; i < ks.length; i++) {
+      if (FORBIDDEN_PROTO[ks[i]]) return true;
+      if (hasForbiddenProtoKey(obj[ks[i]])) return true;
+    }
+    return false;
+  }
   function layerBody(layer) {
-    var body = {};
-    Object.keys(layer).forEach(function (k) { if (k !== "prevLayerHash" && k !== "layerHash") body[k] = layer[k]; });
+    var body = Object.create(null);
+    Object.keys(layer).forEach(function (k) {
+      if (FORBIDDEN_PROTO[k]) throw new Error('Forbidden prototype key "' + k + '" in bundle layer');
+      if (k !== "prevLayerHash" && k !== "layerHash") body[k] = layer[k];
+    });
     return body;
   }
   function sealAuditBundle(o) {
@@ -632,7 +690,15 @@
       brokenAt = "bundleSha256";
       errors.push("Top-level bundleSha256 mismatch");
     }
-    var chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every(function (c, i) { return c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i]; });
+    if (bundle.hashAlgorithm !== "sha256" || bundle.canonicalization !== "json-sorted-keys-utf8") {
+      errors.push("Invalid bundle hashAlgorithm or canonicalization metadata");
+      if (brokenAt === null) brokenAt = "metadata";
+    }
+    if (hasForbiddenProtoKey(bundle)) {
+      errors.push("Forbidden prototype-polluting key detected in audit bundle");
+      if (brokenAt === null) brokenAt = "prototype";
+    }
+    var chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every(function (c, i) { return c && c.index === i && c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i]; });
     if (!chainOk && brokenAt === null) {
       brokenAt = "chain";
       errors.push("chain[] index does not match recomputed layer hashes");

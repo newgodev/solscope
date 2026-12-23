@@ -158,8 +158,8 @@ function decodeTlvExtension(typeId, payload) {
 
   try {
     switch (typeId) {
-      case 1: { // TransferFeeConfig (108 bytes)
-        if (payload.length >= 108) {
+      case 1: { // TransferFeeConfig (108 bytes canonical)
+        if (payload.length === 108) {
           const transferFeeConfigAuthority = readOptionalPubkey32(payload, 0);
           const withdrawWithheldAuthority = readOptionalPubkey32(payload, 32);
           const withheldAmount = payload.readBigUInt64LE(64);
@@ -185,6 +185,9 @@ function decodeTlvExtension(typeId, payload) {
             },
             activeBasisPoints: Math.max(olderBps, newerBps)
           };
+        } else {
+          base.decodeError = `Malformed TransferFeeConfig payload (${payload.length}B != 108B)`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }
@@ -194,21 +197,31 @@ function decodeTlvExtension(typeId, payload) {
         }
         break;
       }
-      case 4: { // ConfidentialTransferMint (65 bytes)
-        if (payload.length >= 65) {
+      case 4: { // ConfidentialTransferMint (65 bytes canonical)
+        if (payload.length === 65 && (payload.readUInt8(32) === 0 || payload.readUInt8(32) === 1)) {
+          const authority = readOptionalPubkey32(payload, 0);
+          const autoApproveNewAccounts = payload.readUInt8(32) === 1;
+          const auditorElgamalPubkey = readOptionalPubkey32(payload, 33);
           base.data = {
-            authority: readOptionalPubkey32(payload, 0),
-            autoApproveNewAccounts: payload.readUInt8(32) === 1,
-            auditorElgamalPubkey: readOptionalPubkey32(payload, 33)
+            authority,
+            autoApproveNewAccounts,
+            auditorElgamalPubkey,
+            isDormant: authority === null && !autoApproveNewAccounts && auditorElgamalPubkey === null
           };
+        } else {
+          base.decodeError = `Malformed ConfidentialTransferMint payload (${payload.length}B)`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }
-      case 6: { // DefaultAccountState (1 byte)
-        if (payload.length >= 1) {
+      case 6: { // DefaultAccountState (1 byte canonical: 0..2)
+        if (payload.length === 1 && payload.readUInt8(0) <= 2) {
           const states = ["Uninitialized", "Initialized", "Frozen"];
           const code = payload.readUInt8(0);
-          base.data = { state: states[code] || `Unknown(${code})` };
+          base.data = { state: states[code] };
+        } else {
+          base.decodeError = `Malformed DefaultAccountState payload (${payload.length}B)`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }
@@ -246,7 +259,7 @@ function decodeTlvExtension(typeId, payload) {
         break;
       }
       case 16: { // ConfidentialTransferFeeConfig (129 bytes canonical)
-        if (payload.length >= 129) {
+        if (payload.length >= 129 && (payload.readUInt8(64) === 0 || payload.readUInt8(64) === 1)) {
           base.data = {
             authority: readOptionalPubkey32(payload, 0),
             withdrawWithheldAuthorityElgamalPubkey: readOptionalPubkey32(payload, 32),
@@ -359,20 +372,31 @@ function decodeTlvExtension(typeId, payload) {
         }
         break;
       }
-      case 26: { // Pausable (33 bytes)
-        if (payload.length >= 33) {
+      case 26: { // Pausable (33 bytes canonical: 32B authority + 1B bool 0|1)
+        if (payload.length === 33 && (payload.readUInt8(32) === 0 || payload.readUInt8(32) === 1)) {
           base.data = {
             authority: readOptionalPubkey32(payload, 0),
             paused: payload.readUInt8(32) === 1
           };
+        } else {
+          base.decodeError = `Malformed Pausable payload (${payload.length}B, flag=${payload.length > 32 ? payload.readUInt8(32) : "missing"})`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }
-      case 28: { // PermissionedBurn (32 bytes)
-        if (payload.length >= 32) {
+      case 27: { // PausableAccount is a Token-Account-only extension, NEVER valid on a Mint!
+        base.decodeError = "Account-only extension PausableAccount (type 27) present on Mint account";
+        base.data = { rawByteLength: payload.length, malformed: true };
+        break;
+      }
+      case 28: { // PermissionedBurn (32 bytes canonical)
+        if (payload.length === 32) {
           base.data = {
             authority: readOptionalPubkey32(payload, 0)
           };
+        } else {
+          base.decodeError = `Malformed PermissionedBurn payload (${payload.length}B != 32B)`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }

@@ -367,9 +367,22 @@ export function collectNotConfirmed({ tokenReport, mintLayer, clusterLayer, exec
   return out;
 }
 
+const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+function hasForbiddenProtoKey(obj) {
+  if (!obj || typeof obj !== "object") return false;
+  if (Array.isArray(obj)) return obj.some((x) => hasForbiddenProtoKey(x));
+  for (const k of Object.keys(obj)) {
+    if (FORBIDDEN_PROTO_KEYS.has(k)) return true;
+    if (hasForbiddenProtoKey(obj[k])) return true;
+  }
+  return false;
+}
 function layerBody(layer) {
-  const body = {};
-  for (const [k, v] of Object.entries(layer)) if (k !== "prevLayerHash" && k !== "layerHash") body[k] = v;
+  const body = Object.create(null);
+  for (const [k, v] of Object.entries(layer)) {
+    if (FORBIDDEN_PROTO_KEYS.has(k)) throw new Error(`Forbidden prototype key "${k}" in bundle layer`);
+    if (k !== "prevLayerHash" && k !== "layerHash") body[k] = v;
+  }
   return body;
 }
 
@@ -512,7 +525,15 @@ export function verifyAuditBundle(bundle) {
     brokenAt = "bundleSha256";
     errors.push("Top-level bundleSha256 mismatch");
   }
-  const chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every((c, i) => c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i]);
+  if (bundle.hashAlgorithm !== "sha256" || bundle.canonicalization !== "json-sorted-keys-utf8") {
+    errors.push("Invalid bundle hashAlgorithm or canonicalization metadata");
+    if (brokenAt === null) brokenAt = "metadata";
+  }
+  if (hasForbiddenProtoKey(bundle)) {
+    errors.push("Forbidden prototype-polluting key detected in audit bundle");
+    if (brokenAt === null) brokenAt = "prototype";
+  }
+  const chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every((c, i) => c && c.index === i && c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i]);
   if (!chainOk && brokenAt === null) {
     brokenAt = "chain";
     errors.push("chain[] index does not match recomputed layer hashes");

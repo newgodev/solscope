@@ -494,7 +494,7 @@ export function createSolScopeServer(overrides = {}) {
             findings: report.findings.map((f) => ({ id: f.id, severity: f.severity, title: f.title })),
             decodedOutflow: report.decodedOutflow
           },
-          gate
+          gate: { ...gate, sessionTrust: body.session ? "caller-supplied-unverified" : "default-empty" }
         });
       } catch (err) {
         if (err instanceof AgentPolicyInputError) throw new HttpError(400, err.message);
@@ -642,8 +642,23 @@ export function createSolScopeServer(overrides = {}) {
     }
   };
 
+  const isAllowedLocalHost = (hostHdr) => {
+    if (!hostHdr) return true;
+    const h = String(hostHdr).trim().toLowerCase();
+    return /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(h);
+  };
+  const LIVE_SEC_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag; frame-ancestors 'none'; base-uri 'self'",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer"
+  };
+
   const server = createServer(async (req, res) => {
     try {
+      if (!isAllowedLocalHost(req.headers?.host)) {
+        return sendJson(res, 403, { error: "Forbidden Host header (local loopback only)" });
+      }
       const url = new URL(req.url || "/", "http://localhost");
       const pathname = url.pathname;
 
@@ -687,7 +702,7 @@ export function createSolScopeServer(overrides = {}) {
         const fpath = resolve(DOCS_DIR, fname);
         const body = await readFile(fpath);
         const ext = extname(fname);
-        res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream", "Cache-Control": "no-store", ...LIVE_SEC_HEADERS });
         return res.end(req.method === "HEAD" ? "" : body);
       }
 

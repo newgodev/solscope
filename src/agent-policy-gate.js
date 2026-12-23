@@ -55,6 +55,16 @@ function readNonNegative(obj, key, fallback) {
   return n;
 }
 
+function readStrictBoolean(obj, key, fallback) {
+  if (obj[key] === undefined || obj[key] === null) return fallback;
+  if (typeof obj[key] !== "boolean") throw new AgentPolicyInputError(`Invalid ${key} "${obj[key]}": must be a boolean`);
+  return obj[key];
+}
+
+function isDecimalUintStr(v) {
+  return typeof v === "string" && /^\d+$/.test(v);
+}
+
 /** Validate + normalize a (partial) policy config onto DEFAULT_AGENT_POLICY. Throws AgentPolicyInputError. */
 export function normalizeAgentPolicy(policyConfig = {}) {
   const cfg = policyConfig && typeof policyConfig === "object" ? policyConfig : {};
@@ -73,9 +83,9 @@ export function normalizeAgentPolicy(policyConfig = {}) {
     dailySolCap: readNonNegative(cfg, "dailySolCap", DEFAULT_AGENT_POLICY.dailySolCap),
     minReserveFloorSol: readNonNegative(cfg, "minReserveFloorSol", DEFAULT_AGENT_POLICY.minReserveFloorSol),
     maxPriorityFeeLamports: Math.floor(readNonNegative(cfg, "maxPriorityFeeLamports", DEFAULT_AGENT_POLICY.maxPriorityFeeLamports)),
-    blockUnknownPrograms: cfg.blockUnknownPrograms === undefined ? DEFAULT_AGENT_POLICY.blockUnknownPrograms : Boolean(cfg.blockUnknownPrograms),
+    blockUnknownPrograms: readStrictBoolean(cfg, "blockUnknownPrograms", DEFAULT_AGENT_POLICY.blockUnknownPrograms),
     recipientAllowlist: allow,
-    killSwitchActive: Boolean(cfg.killSwitchActive)
+    killSwitchActive: readStrictBoolean(cfg, "killSwitchActive", false)
   };
 }
 
@@ -89,25 +99,52 @@ function shortAddr(a) {
  * Returns everything except the SHA-256 digest (hashing is runtime-specific).
  */
 export function evaluateAgentPolicyCore(txReport, policy, sessionState) {
-  const session = sessionState && typeof sessionState === "object" ? sessionState : {};
-  const spentNum = Number(session.spentTodaySol ?? 0);
-  const spentLam = solToLamports(Number.isFinite(spentNum) && spentNum > 0 ? spentNum : 0);
-  const balRaw = session.walletSolBalance;
-  const hasBalance = balRaw !== undefined && balRaw !== null && balRaw !== "" && Number.isFinite(Number(balRaw)) && Number(balRaw) >= 0;
-  const balanceLam = hasBalance ? solToLamports(Number(balRaw)) : null;
-
-  const out = txReport && typeof txReport === "object" ? txReport.decodedOutflow || null : null;
-  const firewallVerdict = txReport && typeof txReport === "object" ? String(txReport.verdict || "UNKNOWN") : "MISSING";
-  const findingIds = [...new Set(((txReport && txReport.findings) || []).map((f) => f.id))].sort();
-  const solOutLam = out ? BigInt(out.solOutLamports || "0") : 0n;
-  const feeLam = out ? BigInt(out.signatureFeeLamports || "0") + BigInt(out.priorityFeeLamports || "0") : 0n;
-  const projectedLam = spentLam + solOutLam;
-  const capLam = solToLamports(policy.dailySolCap);
-
   const violations = [];
   const warnings = [];
   const notEvaluated = [];
   const deny = (code, rule, message, limit, actual) => violations.push({ code, rule, message, limit, actual });
+
+  const session = sessionState === undefined || sessionState === null ? {} : (typeof sessionState === "object" && !Array.isArray(sessionState) ? sessionState : null);
+  let spentLam = 0n;
+  let balanceLam = null;
+  if (session === null) {
+    deny("MALFORMED_SESSION", "session", "Session state must be a plain object (fail-closed).", "object", typeof sessionState);
+  } else {
+    const spentRaw = session.spentTodaySol;
+    if (spentRaw !== undefined && spentRaw !== null && spentRaw !== "") {
+      const n = Number(spentRaw);
+      if (typeof spentRaw === "boolean" || !Number.isFinite(n) || n < 0) {
+        deny("MALFORMED_SESSION", "dailySolCap", `Invalid spentTodaySol "${spentRaw}" (must be a finite number >= 0 — never coerced to 0).`, ">= 0", String(spentRaw));
+      } else {
+        spentLam = solToLamports(n);
+      }
+    }
+    const balRaw = session.walletSolBalance;
+    if (balRaw !== undefined && balRaw !== null && balRaw !== "") {
+      const b = Number(balRaw);
+      if (typeof balRaw === "boolean" || !Number.isFinite(b) || b < 0) {
+        deny("MALFORMED_SESSION", "minReserveFloorSol", `Invalid walletSolBalance "${balRaw}" (must be a finite number >= 0 — never skipped).`, ">= 0", String(balRaw));
+      } else {
+        balanceLam = solToLamports(b);
+      }
+    }
+  }
+
+  const out = txReport && typeof txReport === "object" ? txReport.decodedOutflow || null : null;
+  const firewallVerdict = txReport && typeof txReport === "object" ? String(txReport.verdict || "UNKNOWN") : "MISSING";
+  const findingIds = [...new Set(((txReport && txReport.findings) || []).map((f) => f.id))].sort();
+  const outSchemaValid = Boolean(
+    out && typeof out === "object" &&
+    isDecimalUintStr(out.solOutLamports) &&
+    isDecimalUintStr(out.signatureFeeLamports ?? "0") &&
+    isDecimalUintStr(out.priorityFeeLamports ?? "0") &&
+    Array.isArray(out.recipients) &&
+    Array.isArray(out.unknownPrograms)
+  );
+  const solOutLam = outSchemaValid ? BigInt(out.solOutLamports) : 0n;
+  const feeLam = outSchemaValid ? BigInt(out.signatureFeeLamports ?? "0") + BigInt(out.priorityFeeLamports ?? "0") : 0n;
+  const projectedLam = spentLam + solOutLam;
+  const capLam = solToLamports(policy.dailySolCap);
 
   if (policy.killSwitchActive) {
     deny("KILL_SWITCH_ACTIVE", "killSwitchActive", "Emergency kill switch is ACTIVE — every signing request is denied until an operator resets it.", false, true);
@@ -119,7 +156,12 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState) {
     }
     if (!out) {
       deny("OUTFLOW_NOT_DECODED", "firewall", "Transaction outflow could not be decoded from wire bytes (fail-closed).", "decodedOutflow", null);
+    } else if (!outSchemaValid) {
+      deny("MALFORMED_OUTFLOW", "firewall", "Decoded transaction outflow object failed strict schema validation (fail-closed).", "valid decodedOutflow", "malformed");
     } else {
+      if (Array.isArray(out.unparsedSystemOpcodes) && out.unparsedSystemOpcodes.length > 0) {
+        deny("UNPARSED_SYSTEM_OPCODE", "firewall", `Transaction contains unparsed System Program opcode(s): ${out.unparsedSystemOpcodes.join(", ")} (fail-closed).`, 0, out.unparsedSystemOpcodes.length);
+      }
       const maxTxLam = solToLamports(policy.maxSolPerTx);
       if (solOutLam > maxTxLam) {
         deny("MAX_SOL_PER_TX", "maxSolPerTx", `Transaction moves ${lamportsToSol(solOutLam)} SOL, above the ${policy.maxSolPerTx} SOL per-transaction limit.`, policy.maxSolPerTx, lamportsToSol(solOutLam));
@@ -129,6 +171,9 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState) {
       }
       if (balanceLam === null) {
         notEvaluated.push({ rule: "minReserveFloorSol", reason: "wallet_balance_unknown" });
+        if (policy.minReserveFloorSol > 0) {
+          warnings.push({ code: "RESERVE_BALANCE_UNKNOWN", message: `Wallet SOL balance unknown — cannot verify ${policy.minReserveFloorSol} SOL reserve floor (fail-closed: allowSign=false).` });
+        }
       } else {
         const afterLam = balanceLam - solOutLam - feeLam;
         if (afterLam < solToLamports(policy.minReserveFloorSol)) {
@@ -139,11 +184,11 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState) {
       if (prio > BigInt(policy.maxPriorityFeeLamports)) {
         deny("MAX_PRIORITY_FEE", "maxPriorityFeeLamports", `Priority fee ${prio.toString()} lamports exceeds the ${policy.maxPriorityFeeLamports} lamport limit.`, policy.maxPriorityFeeLamports, Number(prio));
       }
-      if (policy.blockUnknownPrograms && (out.unknownPrograms || []).length > 0) {
+      if (policy.blockUnknownPrograms && out.unknownPrograms.length > 0) {
         deny("UNKNOWN_PROGRAM", "blockUnknownPrograms", `Transaction invokes ${out.unknownPrograms.length} non-allowlisted program(s): ${out.unknownPrograms.map(shortAddr).join(", ")}.`, 0, out.unknownPrograms.length);
       }
       if (policy.recipientAllowlist.length > 0) {
-        const unlisted = (out.recipients || []).filter((r) => !policy.recipientAllowlist.includes(r));
+        const unlisted = out.recipients.filter((r) => !policy.recipientAllowlist.includes(r));
         if (unlisted.length > 0) {
           deny("RECIPIENT_NOT_ALLOWLISTED", "recipientAllowlist", `Transfer recipient(s) not on the allowlist: ${unlisted.map(shortAddr).join(", ")}.`, policy.recipientAllowlist.length, unlisted.length);
         }
@@ -231,11 +276,15 @@ export function evaluateAgentPolicyGate(txReport, policyConfig = {}, sessionStat
 }
 
 /** Advance a session after a decision: only an ALLOWed (signed) transaction consumes daily budget. */
-export function applyGateToSession(sessionState = {}, gate) {
-  const spent = Number(sessionState.spentTodaySol ?? 0) || 0;
+export function applyGateToSession(sessionState = {}, gate, nowIso = null) {
+  const todayUtc = String(nowIso || new Date().toISOString()).slice(0, 10);
+  const rolledOver = Boolean(sessionState.utcDay && sessionState.utcDay !== todayUtc);
+  const rawSpent = rolledOver ? 0 : Number(sessionState.spentTodaySol ?? 0);
+  const spentLam = Number.isFinite(rawSpent) && rawSpent >= 0 ? solToLamports(rawSpent) : 0n;
   const bal = sessionState.walletSolBalance;
-  if (!gate || gate.allowSign !== true) return { ...sessionState, spentTodaySol: spent };
-  const next = { ...sessionState, spentTodaySol: Math.round((spent + gate.txSolOut) * 1e9) / 1e9 };
+  if (!gate || gate.allowSign !== true) return { ...sessionState, utcDay: todayUtc, spentTodaySol: lamportsToSol(spentLam) };
+  const addLam = solToLamports(Number(gate.txSolOut || 0));
+  const next = { ...sessionState, utcDay: todayUtc, spentTodaySol: lamportsToSol(spentLam + addLam) };
   if (bal !== undefined && bal !== null && gate.projectedWalletBalanceSol !== null) next.walletSolBalance = gate.projectedWalletBalanceSol;
   return next;
 }

@@ -498,9 +498,12 @@ export function buildWalletClusterGraph({
     } else if (largestCluster) {
       verdict = "COORDINATED_OBSERVATION";
       headline = `${largestCluster.walletCount} coordinated wallets detected (${largestCluster.combinedPct}% supply; ${analyzedWalletCount} wallets -> ${effectiveActorCount} actors)`;
-    } else {
+    } else if (walletsWithFunder >= Math.max(2, Math.ceil(analyzedWalletCount * 0.5))) {
       verdict = "INDEPENDENT_PASS";
-      headline = `${analyzedWalletCount} top wallets inspected: no shared-funder or <=30-slot co-buy links detected`;
+      headline = `${analyzedWalletCount} top wallets inspected (funder ${walletsWithFunder}/${analyzedWalletCount}, timing ${walletsWithTiming}/${analyzedWalletCount}): no shared-funder or <=30-slot co-buy links detected`;
+    } else {
+      verdict = "UNAVAILABLE";
+      headline = `Insufficient funder telemetry (funder ${walletsWithFunder}/${analyzedWalletCount}, timing ${walletsWithTiming}/${analyzedWalletCount} — fail-closed)`;
     }
   }
 

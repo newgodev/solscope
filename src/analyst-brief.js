@@ -92,14 +92,15 @@ export function buildAnalystBrief(report) {
   });
 
   // Q3: Who holds it? (Explicit custodial/exchange separation + wallet-cluster collapse)
-  const top10Pct = holders.nonPoolTop10Pct ?? holders.top10Pct ?? null;
+  const top10Pct = (typeof holders.effectiveTop10Pct === "number" && (holders.verifiedProtocolVaultCount ?? 0) > 0) ? holders.effectiveTop10Pct : (holders.top10Pct ?? null);
+  const rawTop10Pct = typeof holders.top10Pct === "number" ? holders.top10Pct : null;
   const custSummary = custodial.length > 0
     ? ` Excluded ${custodial.length} labeled exchange/AMM/custodial wallet(s) (${custodial.slice(0, 3).map((c) => `${c.label}${c.pct != null ? ` ${c.pct}%` : ""}`).join(", ")}) so omnibus custody is not misread as one whale.`
     : "";
   facts.push({
     question: "Who holds it?",
     statement: top10Pct !== null
-      ? `Top non-pool holder concentration is ${Number(top10Pct).toFixed(1)}% (${nonCustodial.length} wallet(s) inspected).${custSummary}`
+      ? `Top non-pool holder concentration is ${Number(top10Pct).toFixed(1)}%${rawTop10Pct !== null && Math.abs(rawTop10Pct - top10Pct) >= 0.05 ? ` (raw top-10 incl. vaults: ${rawTop10Pct.toFixed(1)}%)` : ""} (${nonCustodial.length} wallet(s) inspected).${custSummary}`
       : `Top-holder distribution unavailable on current RPC/indexer tier (fail-closed).${custSummary}`,
     source: holders.source ? `solscope:${holders.source} @ ${utc}` : `solscope:holders @ ${utc}`,
     fetchedAt: ts
@@ -110,9 +111,15 @@ export function buildAnalystBrief(report) {
   let buyStmt = `Wallet-cluster verdict: ${cluVerdict}`;
   const cluCount = clu.analyzedWalletCount ?? clu.totalWalletsAnalyzed ?? 0;
   if (cluCount > 0 && cluVerdict !== "UNAVAILABLE") {
-    buyStmt = cluVerdict === "INDEPENDENT_PASS"
-      ? `${cluCount} wallets inspected: no shared-funder or <=30-slot co-buy links detected (collapse 0%, HHI delta +0).`
-      : `${cluCount} top wallets collapse to ${clu.effectiveActorCount} effective cluster group(s) (verdict: ${cluVerdict}, collapse ${clu.collapsePct || 0}%, HHI delta +${clu.hhiDelta || 0}).`;
+    const fCov = clu.walletsWithFunder === undefined || clu.walletsWithFunder === null ? null : Number(clu.walletsWithFunder);
+    const tCov = Number(clu.walletsWithTiming || 0);
+    const edgeList = [...new Set((clu.clusters || []).flatMap((g) => g.edgeTypes || []))];
+    const edgeNote = edgeList.length ? ` via observed edge(s): ${edgeList.join(", ")}` : "";
+    buyStmt = cluVerdict === "INDEPENDENT_PASS" && (fCov === null || fCov >= 2)
+      ? `${cluCount} wallets inspected${fCov !== null ? ` (funder ${fCov}/${cluCount}, timing ${tCov}/${cluCount})` : ""}: no shared-funder or <=30-slot co-buy links detected (collapse 0%, HHI delta +0).`
+      : cluVerdict === "INDEPENDENT_PASS"
+        ? `${cluCount} wallets inspected (funder ${fCov}/${cluCount}, timing ${tCov}/${cluCount}): timing-only check found no <=30-slot co-buys; shared-funder lineage unverified (fail-closed).`
+        : `${cluCount} top wallets collapse to ${clu.effectiveActorCount} effective cluster group(s)${edgeNote} (verdict: ${cluVerdict}, collapse ${clu.collapsePct || 0}%, HHI delta +${clu.hhiDelta || 0}, funder ${fCov}/${cluCount}, timing ${tCov}/${cluCount}).`;
   } else {
     buyStmt = `Shared-funder & co-buy slot cluster telemetry unavailable (fail-closed; never treated as pass).`;
   }

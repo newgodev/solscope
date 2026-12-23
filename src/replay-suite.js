@@ -52,7 +52,8 @@ export function replayFinalVerdict(firewall, gateDecision) {
 
 /** Canonical per-entry preimage — identical string in Node and browser. */
 export function replayEntryPreimage(prevHash, e) {
-  return `${prevHash}|${e.idx}|${e.name}|${e.firewall}|${e.gate}|${e.final}|${e.rules}|${e.allowSign}`;
+  const vios = Array.isArray(e.violations) ? e.violations.join(",") : "";
+  return `${prevHash}|${e.idx}|${e.name}|${e.firewall}|${e.gate}|${e.final}|${e.rules}|${e.allowSign}|${vios}|${e.expectFirewall || ""}|${e.expectGate || ""}|${e.expectFinal || ""}|${Boolean(e.ok)}`;
 }
 
 export function hashReplayEntry(prevHash, e) {
@@ -60,17 +61,32 @@ export function hashReplayEntry(prevHash, e) {
 }
 
 /**
- * Recompute the chain from genesis. Returns the first entry whose recomputed hash differs from its stored hash
- * ("expected hash != stored hash"), so tampering with ANY field of ANY row is pinpointed.
+ * Recompute the chain from genesis. Enforces exact 12-scenario count, contiguous 1..12 indices,
+ * complete semantic row hash (including violations, expectations, ok), and recomputed final/ok consistency.
  */
 export function verifyReplayChain(entries) {
   let prev = REPLAY_GENESIS_HASH;
   const list = Array.isArray(entries) ? entries : [];
+  if (list.length !== JUDGE_REPLAY_SCENARIOS.length) {
+    return {
+      ok: false,
+      verified: 0,
+      total: list.length,
+      expectedTotal: JUDGE_REPLAY_SCENARIOS.length,
+      brokenAt: list.length + 1,
+      reason: `Expected ${JUDGE_REPLAY_SCENARIOS.length} replay entries, found ${list.length}`
+    };
+  }
   for (let i = 0; i < list.length; i++) {
     const e = list[i];
+    if (!e || typeof e !== "object" || e.idx !== i + 1) {
+      return { ok: false, verified: i, total: list.length, brokenAt: i + 1, reason: "Non-contiguous replay index" };
+    }
+    const expectedFinal = replayFinalVerdict(e.firewall, e.gate);
+    const expectedOk = e.firewall === e.expectFirewall && e.gate === e.expectGate && e.final === e.expectFinal && expectedFinal === e.final;
     const expected = hashReplayEntry(prev, e);
-    if (e.prevHash !== prev || e.entryHash !== expected) {
-      return { ok: false, verified: i, total: list.length, brokenAt: e.idx ?? i + 1, expectedHash: expected, storedHash: e.entryHash || null };
+    if (e.prevHash !== prev || e.entryHash !== expected || e.final !== expectedFinal || Boolean(e.ok) !== Boolean(expectedOk)) {
+      return { ok: false, verified: i, total: list.length, brokenAt: e.idx, expectedHash: expected, storedHash: e.entryHash || null };
     }
     prev = e.entryHash;
   }

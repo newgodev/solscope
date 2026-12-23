@@ -430,10 +430,10 @@ function buildClusterGraph(holders, excluded) {
 
   const walletsWithFunder = nodes.filter((n) => n.fundedBy !== null).length;
   const walletsWithTiming = nodes.filter((n) => n.slot !== null).length;
-  const minCovered = Math.max(2, Math.ceil(nodes.length * 0.6));
-  const hasSufficientCoverage = nodes.length >= 2 && (walletsWithFunder >= 2 || walletsWithTiming >= minCovered);
+  const minFunderPass = Math.max(2, Math.ceil(nodes.length * 0.5));
+  const hasSufficientFunderCoverage = nodes.length >= 2 && walletsWithFunder >= minFunderPass;
   const clusters = actors.filter((a) => a.walletCount >= 2 && a.edgeTypes.length > 0);
-  const hasTelemetry = hasSufficientCoverage || clusters.length > 0;
+  const hasTelemetry = hasSufficientFunderCoverage || clusters.length > 0;
 
   const rawHhi = Math.round(nodes.reduce((s, n) => s + n.pct * n.pct, 0));
   const effHhi = Math.round(actors.reduce((s, a) => s + a.combinedPct * a.combinedPct, 0));
@@ -816,7 +816,9 @@ function analyzeRawBase64Browser(rawB64, opts) {
   });
   if (dec.altCount > 0) findings.push({ id: "DRN-007", sev: "MEDIUM", pts: 10, title: `Versioned v0 ALT (${dec.altCount} lookup table)`, detail: "Resolves opaque accounts via Address Lookup Table." });
   const score = Math.min(100, findings.reduce((s, f) => s + f.pts, 0));
-  const verdict = findings.some((f) => f.sev === "CRITICAL") || score >= 50 ? "DRAINER_BLOCK" : score >= 15 ? "WARN" : "SAFE";
+  const hasCritical = findings.some((f) => f.sev === "CRITICAL");
+  const hasHigh = findings.some((f) => f.sev === "HIGH");
+  const verdict = hasCritical || (hasHigh && score >= 50) ? "DRAINER_BLOCK" : score >= 15 ? "WARN" : "SAFE";
   const allowSign = verdict === "SAFE" && findings.length === 0 && rows.length > 0;
   const report = { source: `Raw Base64 (${dec.byteLength}B)`, version: dec.version, feePayer: dec.feePayer, accountCount: dec.accountCount, altCount: dec.altCount, score, verdict, allowSign, findings, rows, decodedOutflow: extractDecodedOutflow(dec), simulation: null };
   const fx = opts && opts.simulationFixture ? opts.simulationFixture : null;
@@ -1169,7 +1171,10 @@ function computeUnifiedRisk(input) {
     const interest = ext.interestBearing !== undefined ? ext.interestBearing : (interestExt && interestExt.data && "currentRateBps" in interestExt.data ? interestExt.data : null);
     if (interest != null) addFactor("t22-interest-bearing", "low", 4, `Token-2022 Interest-Bearing (${(interest.currentRateBps / 100).toFixed(2)}% APR)`, "InterestBearingConfig accrues UI-only interest without minting base units.");
 
-    const confPresent = ext.confidentialTransfer != null || extensions.some((e) => e && (e.name === "ConfidentialTransferMint" || e.name === "ConfidentialMintBurn" || e.name === "ConfidentialTransferFeeConfig"));
+    const confMintExt = extensions.find((e) => e && e.name === "ConfidentialTransferMint");
+    const confMintActive = Boolean(confMintExt && !confMintExt.decodeError && !(confMintExt.data && confMintExt.data.isDormant === true) && !(confMintExt.data && confMintExt.data.authority === null && !confMintExt.data.autoApproveNewAccounts && confMintExt.data.auditorElgamalPubkey === null));
+    const confSummaryActive = Boolean(ext.confidentialTransfer != null && !(ext.confidentialTransfer.authority === null && !ext.confidentialTransfer.autoApproveNewAccounts && ext.confidentialTransfer.auditorElgamalPubkey === null));
+    const confPresent = confSummaryActive || confMintActive || extensions.some((e) => e && (e.name === "ConfidentialMintBurn" || e.name === "ConfidentialTransferFeeConfig"));
     if (confPresent) addFactor("t22-confidential-transfer", isRegulatedIssuer ? "low" : "medium", isRegulatedIssuer ? 3 : 6, "Token-2022 Confidential Transfer Extensions", "Mint enables confidential balance/transfer or confidential fee extensions.");
 
     const permBurnExt = extensions.find((e) => e && e.name === "PermissionedBurn");
@@ -1214,14 +1219,23 @@ function computeUnifiedRisk(input) {
     addFactor("unverified-token", "medium", 8, "Not on Jupiter Verified List", "Token is not flagged as verified on Jupiter Tokens v2.");
   }
 
-  const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
+  const hasMalformedExtension = extensions.some((e) => Boolean(e && e.decodeError));
+  const hasHolders = Boolean(mintInfo.isNativeWrappedSol || (holders && typeof holders.top10Pct === "number"));
+  const hasPools = Boolean(mintInfo.isNativeWrappedSol || (pools && typeof pools.totalLiquidityUsd === "number"));
+  const hasSlippage = Boolean(mintInfo.isNativeWrappedSol || (slippage && (typeof slippage.effective10kRoundTripBps === "number" || (Array.isArray(slippage.rows) && slippage.rows.some((r) => r.tradeUsd === 10000 && (r.jupiterLive?.available || r.constantProduct?.available))))));
+  const missingTelemetry = [];
+  if (!hasHolders) missingTelemetry.push("holders");
+  if (!hasPools) missingTelemetry.push("pools");
+  if (!hasSlippage) missingTelemetry.push("slippage");
+  const telemetryCoverage = { hasHolders, hasPools, hasSlippage, coveredCount: 3 - missingTelemetry.length, totalCount: 3, missing: missingTelemetry };
+  const clampedScore = Math.max(0, Math.min(100, Math.round(hasMalformedExtension ? Math.max(score, 55) : score)));
   let tier = "LOW";
   let color = "#14f195";
   if (clampedScore >= 70) { tier = "CRITICAL"; color = "#ff4d6d"; }
   else if (clampedScore >= 50) { tier = "HIGH"; color = "#ff7b54"; }
   else if (clampedScore >= 30) { tier = "ELEVATED"; color = "#f7b801"; }
   else if (clampedScore >= 15) { tier = "MODERATE"; color = "#38bdf8"; }
-  return { score: clampedScore, tier, color, isRegulatedStable, isRegulatedRwa, activeRiskFlagsCount: factors.filter((f) => f.points > 0).length, factors };
+  return { score: clampedScore, tier, color, isRegulatedStable, isRegulatedRwa, hasMalformedExtension, telemetryCoverage, activeRiskFlagsCount: factors.filter((f) => f.points > 0).length, factors };
 }
 
 /** Mirrors src/risk-engine.js deriveExecutionVerdict(): ALLOW / LIMIT / BLOCK + transfer-tax >= 100 bps floor. */
@@ -1241,10 +1255,15 @@ function deriveExecutionVerdict(args) {
     if (ext.isPaused) hardBlocks.push("t22-paused");
     if (ext.defaultAccountState === "Frozen") hardBlocks.push("t22-default-frozen");
     if (ext.permanentDelegate && !isRegulatedIssuer) hardBlocks.push("t22-permanent-delegate");
+    if ((Array.isArray(mintInfo.extensions) && mintInfo.extensions.some((e) => Boolean(e && e.decodeError))) || (risk && risk.hasMalformedExtension)) {
+      hardBlocks.push("t22-malformed-extension");
+    }
   }
+  const missingTelemetry = Array.isArray(risk && risk.telemetryCoverage && risk.telemetryCoverage.missing) ? risk.telemetryCoverage.missing : [];
+  const coverageFloorApplied = missingTelemetry.length > 0 && hardBlocks.length === 0 && score < 30 && activeFeeBps < TRANSFER_TAX_FLOOR_BPS;
   const transferTaxFloorApplied = activeFeeBps >= TRANSFER_TAX_FLOOR_BPS && hardBlocks.length === 0 && score < 30;
-  const verdict = hardBlocks.length > 0 || score >= 50 ? "BLOCK" : score >= 30 || activeFeeBps >= TRANSFER_TAX_FLOOR_BPS ? "LIMIT" : "ALLOW";
-  return { verdict, hardBlocks, transferTaxFloorApplied, activeFeeBps };
+  const verdict = hardBlocks.length > 0 || score >= 50 ? "BLOCK" : score >= 30 || activeFeeBps >= TRANSFER_TAX_FLOOR_BPS || coverageFloorApplied ? "LIMIT" : "ALLOW";
+  return { verdict, hardBlocks, transferTaxFloorApplied, coverageFloorApplied, missingTelemetry, activeFeeBps };
 }
 
 /** Mirrors src/trade-ticket.js buildTradeTicketCore(): identical DRAIN / TAX / CABAL / EXIT COST cells. */
@@ -1444,31 +1463,67 @@ function normalizeAgentPolicy(policyConfig) {
     dailySolCap: readNonNegative("dailySolCap", DEFAULT_AGENT_POLICY.dailySolCap),
     minReserveFloorSol: readNonNegative("minReserveFloorSol", DEFAULT_AGENT_POLICY.minReserveFloorSol),
     maxPriorityFeeLamports: Math.floor(readNonNegative("maxPriorityFeeLamports", DEFAULT_AGENT_POLICY.maxPriorityFeeLamports)),
-    blockUnknownPrograms: cfg.blockUnknownPrograms === undefined ? DEFAULT_AGENT_POLICY.blockUnknownPrograms : Boolean(cfg.blockUnknownPrograms),
+    blockUnknownPrograms: (() => {
+      if (cfg.blockUnknownPrograms === undefined || cfg.blockUnknownPrograms === null) return DEFAULT_AGENT_POLICY.blockUnknownPrograms;
+      if (typeof cfg.blockUnknownPrograms !== "boolean") throw new Error(`Invalid blockUnknownPrograms "${cfg.blockUnknownPrograms}": must be a boolean`);
+      return cfg.blockUnknownPrograms;
+    })(),
     recipientAllowlist: allow,
-    killSwitchActive: Boolean(cfg.killSwitchActive)
+    killSwitchActive: (() => {
+      if (cfg.killSwitchActive === undefined || cfg.killSwitchActive === null) return false;
+      if (typeof cfg.killSwitchActive !== "boolean") throw new Error(`Invalid killSwitchActive "${cfg.killSwitchActive}": must be a boolean`);
+      return cfg.killSwitchActive;
+    })()
   };
 }
 function evaluateAgentPolicyCore(txReport, policy, sessionState) {
-  const session = sessionState && typeof sessionState === "object" ? sessionState : {};
-  const spentNum = Number(session.spentTodaySol ?? 0);
-  const spentLam = solToLamportsBig(Number.isFinite(spentNum) && spentNum > 0 ? spentNum : 0);
-  const balRaw = session.walletSolBalance;
-  const hasBalance = balRaw !== undefined && balRaw !== null && balRaw !== "" && Number.isFinite(Number(balRaw)) && Number(balRaw) >= 0;
-  const balanceLam = hasBalance ? solToLamportsBig(Number(balRaw)) : null;
-
-  const out = txReport && typeof txReport === "object" ? txReport.decodedOutflow || null : null;
-  const firewallVerdict = txReport && typeof txReport === "object" ? String(txReport.verdict || "UNKNOWN") : "MISSING";
-  const findingIds = [...new Set(((txReport && txReport.findings) || []).map((f) => f.id))].sort();
-  const solOutLam = out ? BigInt(out.solOutLamports || "0") : 0n;
-  const feeLam = out ? BigInt(out.signatureFeeLamports || "0") + BigInt(out.priorityFeeLamports || "0") : 0n;
-  const projectedLam = spentLam + solOutLam;
-  const capLam = solToLamportsBig(policy.dailySolCap);
-
   const violations = [];
   const warnings = [];
   const notEvaluated = [];
   const deny = (code, rule, message, limit, actual) => violations.push({ code, rule, message, limit, actual });
+  const isDecUint = (v) => typeof v === "string" && /^\d+$/.test(v);
+
+  const session = sessionState === undefined || sessionState === null ? {} : (typeof sessionState === "object" && !Array.isArray(sessionState) ? sessionState : null);
+  let spentLam = 0n;
+  let balanceLam = null;
+  if (session === null) {
+    deny("MALFORMED_SESSION", "session", "Session state must be a plain object (fail-closed).", "object", typeof sessionState);
+  } else {
+    const spentRaw = session.spentTodaySol;
+    if (spentRaw !== undefined && spentRaw !== null && spentRaw !== "") {
+      const n = Number(spentRaw);
+      if (typeof spentRaw === "boolean" || !Number.isFinite(n) || n < 0) {
+        deny("MALFORMED_SESSION", "dailySolCap", `Invalid spentTodaySol "${spentRaw}" (must be a finite number >= 0 — never coerced to 0).`, ">= 0", String(spentRaw));
+      } else {
+        spentLam = solToLamportsBig(n);
+      }
+    }
+    const balRaw = session.walletSolBalance;
+    if (balRaw !== undefined && balRaw !== null && balRaw !== "") {
+      const b = Number(balRaw);
+      if (typeof balRaw === "boolean" || !Number.isFinite(b) || b < 0) {
+        deny("MALFORMED_SESSION", "minReserveFloorSol", `Invalid walletSolBalance "${balRaw}" (must be a finite number >= 0 — never skipped).`, ">= 0", String(balRaw));
+      } else {
+        balanceLam = solToLamportsBig(b);
+      }
+    }
+  }
+
+  const out = txReport && typeof txReport === "object" ? txReport.decodedOutflow || null : null;
+  const firewallVerdict = txReport && typeof txReport === "object" ? String(txReport.verdict || "UNKNOWN") : "MISSING";
+  const findingIds = [...new Set(((txReport && txReport.findings) || []).map((f) => f.id))].sort();
+  const outSchemaValid = Boolean(
+    out && typeof out === "object" &&
+    isDecUint(out.solOutLamports) &&
+    isDecUint(out.signatureFeeLamports ?? "0") &&
+    isDecUint(out.priorityFeeLamports ?? "0") &&
+    Array.isArray(out.recipients) &&
+    Array.isArray(out.unknownPrograms)
+  );
+  const solOutLam = outSchemaValid ? BigInt(out.solOutLamports) : 0n;
+  const feeLam = outSchemaValid ? BigInt(out.signatureFeeLamports ?? "0") + BigInt(out.priorityFeeLamports ?? "0") : 0n;
+  const projectedLam = spentLam + solOutLam;
+  const capLam = solToLamportsBig(policy.dailySolCap);
 
   if (policy.killSwitchActive) {
     deny("KILL_SWITCH_ACTIVE", "killSwitchActive", "Emergency kill switch is ACTIVE — every signing request is denied until an operator resets it.", false, true);
@@ -1480,7 +1535,12 @@ function evaluateAgentPolicyCore(txReport, policy, sessionState) {
     }
     if (!out) {
       deny("OUTFLOW_NOT_DECODED", "firewall", "Transaction outflow could not be decoded from wire bytes (fail-closed).", "decodedOutflow", null);
+    } else if (!outSchemaValid) {
+      deny("MALFORMED_OUTFLOW", "firewall", "Decoded transaction outflow object failed strict schema validation (fail-closed).", "valid decodedOutflow", "malformed");
     } else {
+      if (Array.isArray(out.unparsedSystemOpcodes) && out.unparsedSystemOpcodes.length > 0) {
+        deny("UNPARSED_SYSTEM_OPCODE", "firewall", `Transaction contains unparsed System Program opcode(s): ${out.unparsedSystemOpcodes.join(", ")} (fail-closed).`, 0, out.unparsedSystemOpcodes.length);
+      }
       const maxTxLam = solToLamportsBig(policy.maxSolPerTx);
       if (solOutLam > maxTxLam) {
         deny("MAX_SOL_PER_TX", "maxSolPerTx", `Transaction moves ${lamportsBigToSol(solOutLam)} SOL, above the ${policy.maxSolPerTx} SOL per-transaction limit.`, policy.maxSolPerTx, lamportsBigToSol(solOutLam));
@@ -1490,6 +1550,9 @@ function evaluateAgentPolicyCore(txReport, policy, sessionState) {
       }
       if (balanceLam === null) {
         notEvaluated.push({ rule: "minReserveFloorSol", reason: "wallet_balance_unknown" });
+        if (policy.minReserveFloorSol > 0) {
+          warnings.push({ code: "RESERVE_BALANCE_UNKNOWN", message: `Wallet SOL balance unknown — cannot verify ${policy.minReserveFloorSol} SOL reserve floor (fail-closed: allowSign=false).` });
+        }
       } else {
         const afterLam = balanceLam - solOutLam - feeLam;
         if (afterLam < solToLamportsBig(policy.minReserveFloorSol)) {
@@ -1500,11 +1563,11 @@ function evaluateAgentPolicyCore(txReport, policy, sessionState) {
       if (prio > BigInt(policy.maxPriorityFeeLamports)) {
         deny("MAX_PRIORITY_FEE", "maxPriorityFeeLamports", `Priority fee ${prio.toString()} lamports exceeds the ${policy.maxPriorityFeeLamports} lamport limit.`, policy.maxPriorityFeeLamports, Number(prio));
       }
-      if (policy.blockUnknownPrograms && (out.unknownPrograms || []).length > 0) {
+      if (policy.blockUnknownPrograms && out.unknownPrograms.length > 0) {
         deny("UNKNOWN_PROGRAM", "blockUnknownPrograms", `Transaction invokes ${out.unknownPrograms.length} non-allowlisted program(s): ${out.unknownPrograms.map(shortAddr).join(", ")}.`, 0, out.unknownPrograms.length);
       }
       if (policy.recipientAllowlist.length > 0) {
-        const unlisted = (out.recipients || []).filter((r) => !policy.recipientAllowlist.includes(r));
+        const unlisted = out.recipients.filter((r) => !policy.recipientAllowlist.includes(r));
         if (unlisted.length > 0) {
           deny("RECIPIENT_NOT_ALLOWLISTED", "recipientAllowlist", `Transfer recipient(s) not on the allowlist: ${unlisted.map(shortAddr).join(", ")}.`, policy.recipientAllowlist.length, unlisted.length);
         }
@@ -1627,6 +1690,8 @@ function extractDecodedOutflow(dec) {
   const tokenTransfers = [];
   const unknownPrograms = [];
   const programs = [];
+  const unparsedSystemOpcodes = [];
+  const KNOWN_SYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   for (const ix of dec.ixs || []) {
     const data = ix.data;
     const info = KNOWN_PROGRAMS[ix.programId];
@@ -1636,15 +1701,60 @@ function extractDecodedOutflow(dec) {
     if (ix.programId === COMPUTE_BUDGET_ID && data.length >= 1) {
       if (data[0] === 2 && data.length >= 5) cuLimit = BigInt(readU32(data, 1));
       else if (data[0] === 3 && data.length >= 9) cuPriceMicro = readU64(data, 1);
-    } else if (ix.programId === SYSTEM_ID && data.length >= 12) {
-      const disc = readU32(data, 0);
-      if (disc === 2 || disc === 0) {
-        const lamports = readU64(data, 4);
-        const from = ix.accounts[0] || null;
-        const to = ix.accounts[1] || null;
-        const leavesSigners = signers.has(from) && !signers.has(to);
-        if (leavesSigners) solOut += lamports;
-        solTransfers.push({ kind: disc === 2 ? "System::Transfer" : "System::CreateAccount", from, to, lamports: lamports.toString(), countedAsOutflow: leavesSigners });
+    } else if (ix.programId === SYSTEM_ID) {
+      if (data.length < 4) {
+        unparsedSystemOpcodes.push("truncated");
+      } else {
+        const disc = readU32(data, 0);
+        if (disc === 2 && data.length >= 12) {
+          const lamports = readU64(data, 4);
+          const from = ix.accounts[0] || null;
+          const to = ix.accounts[1] || null;
+          const counted = Boolean(signers.has(from) && to && from !== to);
+          if (counted) solOut += lamports;
+          solTransfers.push({ kind: "System::Transfer", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+        } else if (disc === 0 && data.length >= 52) {
+          const lamports = readU64(data, 4);
+          const from = ix.accounts[0] || null;
+          const to = ix.accounts[1] || null;
+          const counted = Boolean(from && to && from !== to);
+          if (counted) solOut += lamports;
+          solTransfers.push({ kind: "System::CreateAccount", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+        } else if (disc === 3) {
+          let parsed = false;
+          if (data.length >= 44) {
+            const seedLenBig = readU64(data, 36);
+            if (seedLenBig <= 64n) {
+              const lamOff = 44 + Number(seedLenBig);
+              if (data.length >= lamOff + 8) {
+                const lamports = readU64(data, lamOff);
+                const from = ix.accounts[0] || null;
+                const to = ix.accounts[1] || null;
+                const counted = Boolean(from && to && from !== to);
+                if (counted) solOut += lamports;
+                solTransfers.push({ kind: "System::CreateAccountWithSeed", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+                parsed = true;
+              }
+            }
+          }
+          if (!parsed) unparsedSystemOpcodes.push(3);
+        } else if (disc === 5 && data.length >= 12) {
+          const lamports = readU64(data, 4);
+          const from = ix.accounts[0] || null;
+          const to = ix.accounts[1] || null;
+          const counted = Boolean(to && from !== to);
+          if (counted) solOut += lamports;
+          solTransfers.push({ kind: "System::WithdrawNonceAccount", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+        } else if (disc === 11 && data.length >= 12) {
+          const lamports = readU64(data, 4);
+          const from = ix.accounts[0] || null;
+          const to = ix.accounts[2] || ix.accounts[1] || null;
+          const counted = Boolean(to && from !== to);
+          if (counted) solOut += lamports;
+          solTransfers.push({ kind: "System::TransferWithSeed", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
+        } else if (!KNOWN_SYS.has(disc) || ((disc === 0 || disc === 2 || disc === 5 || disc === 11) && data.length < 12)) {
+          unparsedSystemOpcodes.push(disc);
+        }
       }
     } else if ((ix.programId === SPL_TOKEN_ID || ix.programId === TOKEN_2022_ID) && data.length >= 9 && (data[0] === 3 || data[0] === 12)) {
       const checked = data[0] === 12;
@@ -1679,7 +1789,7 @@ function extractDecodedOutflow(dec) {
     computeUnitPriceMicroLamports: cuPriceMicro !== null ? cuPriceMicro.toString() : null,
     priorityFeeLamports: priorityFee.toString(),
     signatureFeeLamports: signatureFee.toString(),
-    unknownPrograms, programs
+    unknownPrograms, programs, unparsedSystemOpcodes
   };
 }
 function tokenAmountFromAccountB64(b64) {
@@ -1901,17 +2011,26 @@ function replayFinalVerdict(firewall, gateDecision) {
   return "SAFE";
 }
 function hashReplayEntry(prevHash, e) {
-  return sha256HexSync(`${prevHash}|${e.idx}|${e.name}|${e.firewall}|${e.gate}|${e.final}|${e.rules}|${e.allowSign}`);
+  const vios = Array.isArray(e.violations) ? e.violations.join(",") : "";
+  return sha256HexSync(`${prevHash}|${e.idx}|${e.name}|${e.firewall}|${e.gate}|${e.final}|${e.rules}|${e.allowSign}|${vios}|${e.expectFirewall || ""}|${e.expectGate || ""}|${e.expectFinal || ""}|${Boolean(e.ok)}`);
 }
-/** Recompute the chain from genesis and pinpoint the first entry where expected hash != stored hash. */
+/** Recompute the chain from genesis, enforcing exact 12-entry length, contiguous 1..12 indices, complete row hash & recomputed ok. */
 function verifyReplayChain(entries) {
   let prev = REPLAY_GENESIS_HASH;
   const list = Array.isArray(entries) ? entries : [];
+  if (list.length !== JUDGE_REPLAY_SCENARIOS.length) {
+    return { ok: false, verified: 0, total: list.length, expectedTotal: JUDGE_REPLAY_SCENARIOS.length, brokenAt: list.length + 1, reason: `Expected ${JUDGE_REPLAY_SCENARIOS.length} entries, found ${list.length}` };
+  }
   for (let i = 0; i < list.length; i++) {
     const e = list[i];
+    if (!e || typeof e !== "object" || e.idx !== i + 1) {
+      return { ok: false, verified: i, total: list.length, brokenAt: i + 1, reason: "Non-contiguous replay index" };
+    }
+    const expectedFinal = replayFinalVerdict(e.firewall, e.gate);
+    const expectedOk = e.firewall === e.expectFirewall && e.gate === e.expectGate && e.final === e.expectFinal && expectedFinal === e.final;
     const expected = hashReplayEntry(prev, e);
-    if (e.prevHash !== prev || e.entryHash !== expected) {
-      return { ok: false, verified: i, total: list.length, brokenAt: e.idx ?? i + 1, expectedHash: expected, storedHash: e.entryHash || null };
+    if (e.prevHash !== prev || e.entryHash !== expected || e.final !== expectedFinal || Boolean(e.ok) !== Boolean(expectedOk)) {
+      return { ok: false, verified: i, total: list.length, brokenAt: e.idx, expectedHash: expected, storedHash: e.entryHash || null };
     }
     prev = e.entryHash;
   }
@@ -2559,7 +2678,7 @@ function nextTourIndex(current, delta) {
 }
 
 // --- Browser audit-bundle layer bodies (sealed by docs/audit-bundle.js SolScopeBundle.sealAuditBundle) ---
-const APP_VERSION = "1.4.0";
+const APP_VERSION = "1.4.2";
 const DRN_RULE_IDS = ["DRN-001", "DRN-002", "DRN-003", "DRN-004", "DRN-005", "DRN-006", "DRN-007", "DRN-008"];
 function buildBrowserBundleLayers(state) {
   const st = state || {};
@@ -2755,7 +2874,7 @@ function renderAnalystBrief(rep) {
   const alerts = (rep.signals || []).filter((s) => s.state === "alert");
   const obs = (rep.signals || []).filter((s) => s.state === "observation");
   const cluInf = clu.verdict === "CABAL_ALERT"
-    ? "Coordinated Sybil Cabal detected: shared SOL funder + <=30-slot co-buy links merge multiple wallets into 1 controlling group."
+    ? (() => { const es = [...new Set((clu.clusters || []).flatMap((g) => g.edgeTypes || []))]; const ed = es.includes("shared-funder") && es.includes("co-buy-slot") ? "shared SOL funder + <=30-slot co-buy links" : es.includes("shared-funder") ? "shared SOL funder links" : es.includes("co-buy-slot") ? "chained <=30-slot ATA co-buy timing links (0 shared funders traced)" : "observed wallet links"; return `Coordinated Sybil Cabal detected via ${ed}, merging multiple wallets into 1 controlling group.`; })()
     : clu.verdict === "UNAVAILABLE"
       ? "Cluster coverage incomplete on public browser RPC — cannot rule out coordinated holders (fail-closed)."
       : obs.length
@@ -2773,7 +2892,7 @@ function renderAnalystBrief(rep) {
   for (const g of gaps.slice(0, 5)) gBox.appendChild(h("div", { class: "analyst-row r-gap" }, g));
 
   lastAnalystMarkdown = [
-    `# SolScope v1.4.0 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
+    `# SolScope v1.4.2 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
     `Mint: ${rep.mint} | Generated: ${nowIso}`,
     "", "## 1. Observed On-Chain Facts", ...facts.map((f) => `- **${f.q}** ${f.s} [${f.c}]`),
     "", "## 2. Risk Inference (Separated)", ...infs.map((x) => `- ${x}`),
@@ -2894,6 +3013,7 @@ function renderXray(rep) {
 
 function renderTokenReport(rep) {
   lastTokenReport = rep;
+  lastBundle = null;
   $("tokenEmptyState")?.classList.add("hidden");
   $("tokenResults")?.classList.remove("hidden");
   if (typeof document !== "undefined" && document.body) document.body.classList.add("results-active");
@@ -3089,7 +3209,30 @@ async function runLiveMainnetInspect(mint) {
 
     const knownMap = rugRes?.knownAccounts || {};
     const excludedHolders = [];
-    const rawHolders = (rugRes?.topHolders || [])
+    let holderSourceRows = Array.isArray(rugRes?.topHolders) && rugRes.topHolders.length > 0 ? rugRes.topHolders : [];
+    // v1.4.2 NR-03 fix: when RugCheck omits topHolders (e.g. PYUSD), fall back to Solana Mainnet RPC getTokenLargestAccounts
+    if (holderSourceRows.length === 0 && mintInfo.supplyRaw && BigInt(mintInfo.supplyRaw) > 0n) {
+      try {
+        const lgCtrl = new AbortController();
+        const lgTid = setTimeout(() => lgCtrl.abort(), 5000);
+        const lgRes = await fetch("https://api.mainnet-beta.solana.com", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTokenLargestAccounts", params: [clean] }),
+          signal: lgCtrl.signal
+        }).then((r) => r.ok ? r.json() : null).finally(() => clearTimeout(lgTid));
+        const vals = Array.isArray(lgRes?.result?.value) ? lgRes.result.value : [];
+        const supplyFloat = Number(mintInfo.supplyRaw) / (10 ** Number(mintInfo.decimals || 0));
+        if (vals.length > 0 && Number.isFinite(supplyFloat) && supplyFloat > 0) {
+          holderSourceRows = vals.slice(0, 12).map((v) => {
+            const ui = Number(v.uiAmountString ?? v.uiAmount ?? 0);
+            const pct = Math.min(100, Math.max(0, (ui / supplyFloat) * 100));
+            return { address: v.address, owner: v.address, pct: Math.round(pct * 100) / 100 };
+          });
+        }
+      } catch {}
+    }
+    const rawHolders = holderSourceRows
       .filter((x) => {
         const ka = knownMap[x.owner] || knownMap[x.address] || {};
         const lbl = `${ka.name || ""} ${ka.type || ""}`;
@@ -3157,16 +3300,25 @@ async function runLiveMainnetInspect(mint) {
     // 2) Non-blocking enrichment: live Jupiter CLMM exit quotes (4s timeout), Jupiter verified flag and
     //    TransferHook upgrade authority. Any failure degrades to the model — it never blocks or fakes data.
     const hookProgram = toUnifiedMintInfo(mintInfo, clean).extensionSummary.transferHookProgram;
-    Promise.all([
-      fetchJupiterExitQuotes(clean, { signal: sig }).catch(() => ({ status: "unavailable", reason: "network error", rows: [] })),
-      fetchJupiterVerified(clean).catch(() => null),
-      hookProgram ? inspectHookProgramBrowser(hookProgram, sig) : Promise.resolve(null)
-    ]).then(([quotes, jupMeta, hookInfo]) => {
+    const enrichCtrl = new AbortController();
+    const enrichTimer = setTimeout(() => enrichCtrl.abort(), 5500);
+    const enrichState = { jupiterQuotes: null, jupiterMeta: null, transferHookProgram: null };
+    const applyEnrich = () => {
       if (seq !== activeInspectSeq) return;
-      renderTokenReport(assembleTokenReport(base, clu, { ...ctx, jupiterQuotes: quotes, jupiterMeta: jupMeta, transferHookProgram: hookInfo }));
-      const liveTxt = quotes.status === "live" ? "live Jupiter CLMM exit quote applied" : `x*y=k exit model (Jupiter unavailable${quotes.reason ? `: ${quotes.reason}` : ""})`;
+      renderTokenReport(assembleTokenReport(base, clu, { ...ctx, ...enrichState }));
+      const q = enrichState.jupiterQuotes;
+      const liveTxt = q && q.status === "live" ? "live Jupiter CLMM exit quote applied" : `x*y=k exit model (Jupiter ${q && q.reason ? q.reason : "unavailable"})`;
       banner.textContent = `Live mainnet audit complete in ${elapsedMs}ms — decoded ${mintInfo.accountBytes}B raw binary (${mintInfo.extensions.length} Token-2022 TLV extensions) directly in browser · ${liveTxt}.`;
-    }).catch(() => {});
+    };
+    const pQuotes = fetchJupiterExitQuotes(clean, { signal: enrichCtrl.signal, timeoutMs: 4500 })
+      .catch(() => ({ status: "unavailable", reason: "timeout/network", rows: [] }))
+      .then((q) => { enrichState.jupiterQuotes = q; applyEnrich(); });
+    const pVer = fetchJupiterVerified(clean).catch(() => null)
+      .then((jm) => { if (jm) { enrichState.jupiterMeta = jm; applyEnrich(); } });
+    const pHook = hookProgram
+      ? inspectHookProgramBrowser(hookProgram, enrichCtrl.signal).catch(() => null).then((hi) => { if (hi) { enrichState.transferHookProgram = hi; applyEnrich(); } })
+      : Promise.resolve();
+    Promise.allSettled([pQuotes, pVer, pHook]).finally(() => clearTimeout(enrichTimer));
     try { const u = new URL(window.location.href); u.searchParams.set("mint", clean); window.history.replaceState({}, "", u.toString()); } catch {}
     banner.textContent = `Live mainnet audit complete in ${elapsedMs}ms — decoded ${mintInfo.accountBytes}B raw binary (${mintInfo.extensions.length} Token-2022 TLV extensions) directly in browser.`;
   } catch (err) {
@@ -3274,6 +3426,14 @@ function renderKillSwitch() {
   b.textContent = agentKillSwitch ? "EMERGENCY KILL SWITCH: ACTIVE — ALL SIGNING DENIED" : "EMERGENCY KILL SWITCH: OFF";
 }
 /** Evaluate the current policy against the last decoded tx and paint the Policy Bar (fail-closed on bad input). */
+function syncTxAllowSignKpi(gate, invalidPolicy) {
+  const el = $("txKpiAllowSign");
+  if (!el || !lastTxReport) return;
+  if (invalidPolicy) { el.textContent = "NO (INVALID POLICY)"; return; }
+  if (gate && gate.allowSign === false) { el.textContent = `NO (${gate.decisionLabel})`; return; }
+  const ok = lastTxReport.allowSign === true && (!gate || gate.allowSign === true);
+  el.textContent = ok ? "YES*" : "NO (BLOCKED)";
+}
 function evaluateAndRenderGate() {
   const badge = $("apDecisionBadge"), detail = $("apDecisionDetail"), dig = $("apDigest"), line = $("txGateLine");
   renderKillSwitch();
@@ -3282,12 +3442,14 @@ function evaluateAndRenderGate() {
     policy = normalizeAgentPolicy(readPolicyFromUi());
   } catch (err) {
     lastTxGate = null;
+    lastBundle = null;
     renderSpendMeter($("apDailyCap").value);
     badge.textContent = "INVALID POLICY · DENY";
     badge.className = "badge b-danger";
     detail.replaceChildren(h("span", { class: "viol" }, `Policy input rejected (fail-closed): ${err.message}`));
     dig.classList.add("hidden");
     if (line) line.replaceChildren();
+    syncTxAllowSignKpi(null, true);
     return null;
   }
   renderSpendMeter(policy.dailySolCap);
@@ -3311,6 +3473,8 @@ function evaluateAndRenderGate() {
   }
   const gate = evaluateAgentPolicyGate(lastTxReport, policy, readSessionFromUi());
   lastTxGate = gate;
+  lastBundle = null;
+  syncTxAllowSignKpi(gate, false);
   badge.textContent = `${gate.decisionLabel} · allowSign=${gate.allowSign}`;
   badge.className = `badge ${gate.decision === "DENY" ? "b-danger" : gate.decision === "WARN" ? "b-warn" : "b-ok"}`;
   const kids = [h("div", null, `Tx SOL out ${gate.txSolOut} · projected daily spend ${gate.projectedDailySpendSol} / ${gate.policy.dailySolCap} SOL · remaining ${gate.remainingDailySol} SOL${gate.projectedWalletBalanceSol !== null ? ` · wallet after tx ${gate.projectedWalletBalanceSol} SOL` : ""}`)];
@@ -3394,7 +3558,7 @@ function renderTxReport(report, statusText) {
     h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Instructions"), h("div", { class: "mini-kpi-v" }, report.rows.length)),
     h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Accounts / ALTs"), h("div", { class: "mini-kpi-v" }, `${report.accountCount} / ${report.altCount}`)),
     h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Decoded SOL Out"), h("div", { class: "mini-kpi-v" }, report.decodedOutflow ? `${report.decodedOutflow.solOutSol}` : "N/A")),
-    h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Allow Sign"), h("div", { class: "mini-kpi-v" }, signOk ? "YES*" : "NO (BLOCKED)"))
+    h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Allow Sign"), h("div", { class: "mini-kpi-v", id: "txKpiAllowSign" }, signOk ? "YES*" : "NO (BLOCKED)"))
   );
   $("txFlowSvg").replaceChildren(report.rows.length ? svgSpecToDom(buildTxFlowSpec(report)) : h("div", { class: "status-banner" }, "No decoded instructions to diagram."));
   const bd = report.simulation && report.simulation.balanceDelta && report.simulation.balanceDelta.evaluated ? report.simulation.balanceDelta : null;
@@ -3432,7 +3596,9 @@ async function analyzeTxInput() {
         findings.push({ id: "DRN-007", sev: "MEDIUM", pts: 15, title: `Newer Transaction Version (${verStr})`, detail: "Versioned >=1 transaction; verify account tables & inner CPI carefully." });
       }
       const score = Math.min(100, findings.reduce((s, f) => s + f.pts, 0));
-      const verdict = findings.some((f) => f.sev === "CRITICAL") || score >= 50 ? "DRAINER_BLOCK" : score >= 15 ? "WARN" : "SAFE";
+      const hasCritical = findings.some((f) => f.sev === "CRITICAL");
+  const hasHigh = findings.some((f) => f.sev === "HIGH");
+  const verdict = hasCritical || (hasHigh && score >= 50) ? "DRAINER_BLOCK" : score >= 15 ? "WARN" : "SAFE";
       const allowSign = verdict === "SAFE" && findings.length === 0 && rows.length > 0;
       report = { source: `Mainnet Slot ${tx.slot} (via Public RPC)`, version: verStr, feePayer: keys[0], accountCount: keys.length, altCount: (msg.addressTableLookups || []).length, score, verdict, allowSign, findings, rows, decodedOutflow: null, simulation: null };
     } else {
@@ -3515,9 +3681,9 @@ function renderReplay(entries, opts) {
   const total = entries.length;
   const passed = entries.filter((e) => e.ok).length;
   $("txReplayCard").classList.remove("hidden");
-  $("txReplayBadge").textContent = `${passed} / ${total} PASS`;
-  $("txReplayBadge").className = `badge ${passed === total ? "b-ok" : "b-danger"}`;
   const v = verifyReplayChain(entries);
+  $("txReplayBadge").textContent = !v.ok ? `TAMPERED AT #${v.brokenAt}` : `${passed} / ${total} PASS`;
+  $("txReplayBadge").className = `badge ${v.ok && passed === total ? "b-ok" : "b-danger"}`;
   const banner = $("txReplayIntegrity");
   banner.classList.remove("hidden");
   if (v.ok) {
@@ -3734,15 +3900,27 @@ function tamperBundle() {
 }
 
 // --- Receipt card wiring (docs/receipt-card.js) ---
-function currentBundleShaFor(kind) {
-  if (!lastBundle) return null;
-  if (kind === "token") return lastTokenReport && lastBundle.subject.mint === lastTokenReport.mint ? lastBundle.bundleSha256 : null;
-  return lastBundle.executionLayer && lastBundle.executionLayer.included ? lastBundle.bundleSha256 : null;
+function currentVerifiedBundleShaFor(kind) {
+  if (!lastBundle || !globalThis.SolScopeBundle) return null;
+  const ver = globalThis.SolScopeBundle.verifyAuditBundle(lastBundle);
+  if (!ver || !ver.ok) return null;
+  if (kind === "token") {
+    return lastTokenReport && lastBundle.subject && lastBundle.subject.mint === lastTokenReport.mint && lastBundle.mintLayer && lastBundle.mintLayer.riskScore === lastTokenReport.riskScore ? lastBundle.bundleSha256 : null;
+  }
+  const ex = lastBundle.executionLayer;
+  if (!ex || !ex.included || !lastTxReport) return null;
+  const gateMatch = !lastTxGate || ex.policyDigest === lastTxGate.policyDigest;
+  const verMatch = ex.firewallVerdict === lastTxReport.verdict;
+  return gateMatch && verMatch ? lastBundle.bundleSha256 : null;
 }
 function currentReceiptData(kind) {
   const utc = new Date().toISOString();
-  if (kind === "token") return lastTokenReport ? buildTokenReceiptData(lastTokenReport, utc, currentBundleShaFor("token")) : null;
-  return lastTxReport ? buildTxReceiptData(lastTxReport, lastTxGate, utc, currentBundleShaFor("tx")) : null;
+  const sha = currentVerifiedBundleShaFor(kind);
+  const data = kind === "token"
+    ? (lastTokenReport ? buildTokenReceiptData(lastTokenReport, utc, sha) : null)
+    : (lastTxReport ? buildTxReceiptData(lastTxReport, lastTxGate, utc, sha) : null);
+  if (data && sha) data.bundleVerified = true;
+  return data;
 }
 async function handleReceipt(kind, action, statusId) {
   const st = $(statusId);
@@ -3765,11 +3943,11 @@ async function handleReceipt(kind, action, statusId) {
 function populateCasebook() {
   const rows = [
     ["USDG", "Token-2022 (866B)", "PermanentDelegate ACTIVE; TransferFee 0bps (configured); TransferHook programId=null", "44 ELEV (CLI)", "$29.3M total / $18.4M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
-    ["NVDAx", "Token-2022 (679B)", "Regulated RWA Custody (PermDelegate + ScaledUi 1.003×); Pausable (not paused); Hook null", "53 HIGH (RWA · CLI/Web)", "$4.63M total / $2.35M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
+    ["NVDAx", "Token-2022 (679B)", "Regulated RWA Custody (PermDelegate + ScaledUi 1.003×); Pausable (not paused); Hook null", "48 ELEVATED (RWA · Live Quote)", "$4.63M total / $2.35M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
     ["PYUSD", "Token-2022 (866B)", "8 TLV exts (PermanentDelegate ACTIVE, 0bps TransferFee, TransferHook null, MintClose)", "44 ELEV (CLI)", "$37.65M total", "UNAVAILABLE (fail-closed)", "484979846"],
     ["WHOOPZEE", "Token-2022 (516B)", "3 TLV exts (TransferFeeConfig 300bps ACTIVE, MetadataPointer, TokenMetadata)", "75 CRIT (CLI)", "$8.1K total", "UNAVAILABLE / pool excl.", "484979915"],
     ["BERN", "Token-2022 (278B)", "1 TLV ext (Epoch-aware TransferFeeConfig 269bps ACTIVE since epoch 698)", "49 ELEV (CLI)", "$234.4K total", "UNAVAILABLE (fail-closed)", "484979858"],
-    ["RAY", "SPL Token (82B)", "None (classic SPL)", "23 MOD (CLI)", "$11.52M total", "UNAVAILABLE (owner dedup)", "484979868"],
+    ["RAY", "SPL Token (82B)", "None (classic SPL)", "18 MOD (Live Quote)", "$11.52M total", "UNAVAILABLE (owner dedup)", "484979868"],
     ["BONK", "SPL Token (82B)", "None (classic SPL)", "23 MOD (CLI)", "$615.2K total", "UNAVAILABLE (0% funder cov.)", "484979888"]
   ];
   $("casebookBody").replaceChildren(...rows.map((r) => h("tr", null, ...r.map((c) => h("td", null, c)))));
@@ -3808,7 +3986,7 @@ $("copyAnalystMdBtn")?.addEventListener("click", async () => { try { await navig
 $("copyTokenSummaryBtn").addEventListener("click", async () => {
   if (!lastTokenReport) return;
   const r = lastTokenReport;
-  const msg = `SolScope v1.4.0 Audit: ${r.symbol} (${r.mint})\nUnified Risk: ${r.riskScore}/100 ${r.riskTier || ""} | Advisory: ${r.guardDecision} | Std: ${r.mintInfo.standard} (${r.mintInfo.extensions.length} TLV exts)\nClusters: ${r.walletClusters.verdict} (${r.walletClusters.actorBoundStatement || `${r.walletClusters.analyzedWalletCount} owners`})`;
+  const msg = `SolScope v1.4.2 Audit: ${r.symbol} (${r.mint})\nUnified Risk: ${r.riskScore}/100 ${r.riskTier || ""} | Advisory: ${r.guardDecision} | Std: ${r.mintInfo.standard} (${r.mintInfo.extensions.length} TLV exts)\nClusters: ${r.walletClusters.verdict} (${r.walletClusters.actorBoundStatement || `${r.walletClusters.analyzedWalletCount} owners`})`;
   try { await navigator.clipboard.writeText(msg); $("copyTokenSummaryBtn").textContent = "Copied Alert!"; setTimeout(() => { $("copyTokenSummaryBtn").textContent = "Copy Telegram/Discord Alert"; }, 1200); } catch {}
 });
 $("copyTokenJsonBtn").addEventListener("click", async () => {
