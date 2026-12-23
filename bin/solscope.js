@@ -1,9 +1,16 @@
 #!/usr/bin/env node
-// SolScope CLI — Zero-API-key Solana Token Risk, Token-2022 TLV & Multi-Size Slippage Inspector
+// SolScope CLI — Zero-API-key Solana Pre-Execution Firewall: Token Risk, Token-2022 TLV, Slippage,
+// Pre-Sign Tx Firewall, Agent Policy Gate, Wallet Clusters & Hash-Linked Audit Bundles
 //
 // Exit codes: 0 = success / policy pass, 2 = policy or regression gate failed, 1 = usage or runtime error.
 
 import { readFile } from "node:fs/promises";
+import { AgentPolicyInputError, evaluateAgentPolicyGate } from "../src/agent-policy-gate.js";
+import { verifyAuditBundle } from "../src/audit-bundle.js";
+import { isTxFixturePreset, runAuditBundle, summarizeAuditBundle } from "../src/audit-bundle-runner.js";
+import { runMcpTokenBenchmark } from "../src/mcp-benchmark.js";
+import { runJudgeReplaySuite } from "../src/replay-suite.js";
+import { buildTradeTicket } from "../src/trade-ticket.js";
 import { formatUsd } from "../src/bigint-math.js";
 import { CliUsageError, parseCliArgs } from "../src/cli-args.js";
 import {
@@ -73,7 +80,13 @@ ${C.bold}Usage:${C.reset}
   solscope program <PROGRAM_ID> [options]                 Loader + upgrade authority of any program
   solscope diff <before.json> <after.json | --live>       Regression diff of two JSON snapshots
   solscope guard <mint> [--amount 1000] [--action swap] [--json]  LazorKit AI-Agent Guardrail
-  solscope tx <TX_SIG | BASE64_TX> [--simulate] [--mock [drainer|safe|v0-approve]] [--json]
+  solscope tx <TX_SIG | BASE64_TX> [--simulate] [--mock [drainer|safe|v0-approve|hidden-cpi]] [--json]
+  solscope gate <BASE64_TX | preset> [--mock] [--max-sol 1] [--daily-cap 5] [--reserve 0.5]
+                [--spent 0] [--balance 10] [--allow A,B] [--kill-switch] [--json]   Agent signer policy gate
+  solscope bundle <MINT> [--mock] [--tx <b64|preset>] [--partner-fixtures] [--json]   Hash-linked audit bundle
+  solscope bundle --verify <bundle.json>                          Re-verify every SHA-256 layer hash
+  solscope replay [--json]                                        12/12 real wire-byte judge replay + hash chain
+  solscope benchmark [--json]                                     Measured MCP brief-vs-full token savings
   solscope clusters <MINT | --csv signals.csv [--trades trades.csv]> [--mock] [--json]
   solscope scan [--platform pumpfun|meteora|all] [--min-liq 5000] [--mock]  Launchpad new-token radar
   solscope mcp                                                    Token-frugal MCP stdio server
@@ -122,6 +135,10 @@ ${C.bold}Examples:${C.reset}
   solscope program TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
   solscope RAY --json > before.json && solscope diff before.json --live --fail-on-regression
   solscope EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v --json
+  solscope bundle SOLC --mock --tx drainer --partner-fixtures --json > solscope-audit-bundle.json
+  solscope bundle --verify solscope-audit-bundle.json
+  solscope gate safe --mock --kill-switch
+  solscope clusters --csv fixtures/signals.csv --trades fixtures/trades.csv
 `);
 }
 
@@ -155,27 +172,15 @@ function renderPretty(r) {
       `${tc}${C.bold}RISK ${r.risk.score}/100 (${r.risk.tier})${C.reset}`
   );
   console.log(`${C.bold}${C.cyan}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${C.reset}`);
-  const feeBps = Number(r.mint?.extensionSummary?.transferFeeBps || 0);
-  const permDel = r.mint?.extensionSummary?.permanentDelegate;
-  const drainTxt = permDel
-    ? (r.mint.mint === "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" || r.mint.mint === "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo"
-      ? "ISSUER-CONTROLLED (regulated PermanentDelegate)"
-      : "YES — PermanentDelegate can seize/burn")
-    : (r.mint?.freezeAuthority ? "CAUTION — active FreezeAuthority" : "NO — no permanent delegate");
-  const taxTxt = feeBps > 0 ? `${(feeBps / 100).toFixed(2)}% (${feeBps} bps ACTIVE)` : "0% (0 bps)";
-  const cabalTxt = r.clusters?.verdict ? `${r.clusters.verdict} (cov: ${r.clusters.telemetryCoverage?.walletsWithFunder ?? 0} funders)` : "UNAVAILABLE (0-key RPC)";
-  const row1k = (r.slippage?.rows || r.slippage?.table || []).find((x) => x.tradeUsd === 1000);
-  const row10k = (r.slippage?.rows || r.slippage?.table || []).find((x) => x.tradeUsd === 10000);
-  const rt1k = row1k?.jupiterLive?.roundTripBps ?? row1k?.constantProduct?.roundTripModelBps ?? null;
-  const rt10k = r.slippage?.effective10kRoundTripBps ?? row10k?.jupiterLive?.roundTripBps ?? row10k?.constantProduct?.roundTripModelBps ?? null;
-  const exitTxt = rt1k != null || rt10k != null
-    ? `$1k: ${rt1k != null ? (rt1k / 100).toFixed(2) + "%" : "N/A"} | $10k: ${rt10k != null ? (rt10k / 100).toFixed(2) + "%" : "N/A"}`
-    : "N/A (no indexed DEX pool)";
-  console.log(`  ${C.bold}3-SECOND TRADE TICKET${C.reset}`);
-  console.log(`    DRAIN:     ${drainTxt}`);
-  console.log(`    TAX:       ${taxTxt}`);
-  console.log(`    CABAL:     ${cabalTxt}`);
-  console.log(`    EXIT COST: ${exitTxt}`);
+  // v1.4.0: the CLI prints the SAME unified ticket model the browser renders (src/trade-ticket.js).
+  const ticket = buildTradeTicket(r);
+  const tcol = (st) => (st === "danger" ? C.red : st === "warn" || st === "unknown" ? C.yellow : C.green);
+  const vcol = ticket.verdict === "BLOCK" ? C.red : ticket.verdict === "LIMIT" ? C.yellow : C.green;
+  console.log(`  ${C.bold}3-SECOND TRADE TICKET${C.reset}  ${vcol}${C.bold}${ticket.verdict}${C.reset} ${C.dim}(advisory · ${ticket.riskScore}/100 ${ticket.riskTier})${C.reset}`);
+  console.log(`    DRAIN:     ${tcol(ticket.drain.status)}${ticket.drain.value}${C.reset} ${C.dim}— ${ticket.drain.detail}${C.reset}`);
+  console.log(`    TAX:       ${tcol(ticket.tax.status)}${ticket.tax.value}${C.reset} ${C.dim}— ${ticket.tax.detail}${C.reset}`);
+  console.log(`    CABAL:     ${tcol(ticket.cabal.status)}${ticket.cabal.value}${C.reset} ${C.dim}— ${ticket.cabal.detail}${C.reset}`);
+  console.log(`    EXIT COST: ${tcol(ticket.exitCost.status)}${ticket.exitCost.value}${C.reset} ${C.dim}— ${ticket.exitCost.detail}${C.reset}`);
   console.log(`  Mint:       ${r.mint.mint}`);
   console.log(
     `  Price:      ${r.identity.priceUsd != null ? formatUsd(r.identity.priceUsd) : "N/A"}   ` +
@@ -550,11 +555,26 @@ async function runClusters(opts) {
     }
     console.log(`
 ${C.bold}${C.cyan}SolScope Wallet-Cluster Signal Audit${C.reset}  ${C.dim}(offline CSV mode)${C.reset}`);
-    console.log(`  Alerts: ${audit.totalAlerts} | Sybil-Cluster Alerts: ${audit.sybilAlertCount} (${audit.sybilAlertPct}%) | Co-Buy Pairs: ${audit.strongCoBuyPairs.length}
+    console.log(`  Alerts: ${audit.totalAlerts} | Sybil-Cluster Alerts: ${audit.sybilAlertCount} (${audit.sybilAlertPct}%) | Co-Buy Pairs: ${audit.strongCoBuyPairs.length}`);
+    const g = audit.preSignalGating;
+    console.log(`  Pre-Signal Gating: ${g.enabled ? "ON" : "OFF"} (${g.alertsGated} gated, ${g.tradesExcludedAsLeakage} post-signal trade(s) excluded as leakage, ${g.invalidTimestampRows} invalid-timestamp row(s) never linked)
 `);
     for (const a of audit.alerts) {
       const col = a.sybilSuspected ? C.red : C.green;
-      console.log(`  #${a.index} ${a.token}  wallets=${a.alertedWallets} -> effectiveActors=${a.effectiveActors}  ${col}${a.verdict}${C.reset}`);
+      const fo = a.followerOutcome;
+      const ret = fo.gross24hPct !== null ? `  24h gross ${fo.gross24hPct}% -> net ${fo.net24hPct}%` : "";
+      const unres = a.unresolvedWallets.length ? `  ${C.dim}unresolved: ${a.unresolvedWallets.map((u) => `${u.wallet}(${u.reason})`).join(", ")}${C.reset}` : "";
+      console.log(`  #${a.index} ${a.token}  wallets=${a.alertedWallets} -> at most ${a.atMostEffectiveActors} effective actor(s)  ${col}${a.verdict}${C.reset}${ret}${unres}`);
+    }
+    const fr = audit.followerOutcomeReplay;
+    const sy = fr.cohorts.SYBIL_CLUSTER;
+    const og = fr.cohorts.ORGANIC_UNLINKED;
+    if (sy.withReturns24h > 0 || og.withReturns24h > 0) {
+      console.log(`
+  ${C.bold}Follower Outcome Replay${C.reset} ${C.dim}(${fr.model.feePerSidePct}%/side = ~${fr.model.nominalRoundTripPct}% round trip${fr.model.entryDragApplied ? ` + ${fr.model.entryDragWindowSec}s entry drag` : ""})${C.reset}`);
+      console.log(`    SYBIL_CLUSTER    n=${sy.alerts}  24h median gross ${sy.grossMedian24hPct}% -> net ${C.red}${sy.netMedian24hPct}%${C.reset}  net win rate ${sy.netWinRate24hPct}%`);
+      console.log(`    ORGANIC_UNLINKED n=${og.alerts}  24h median gross ${og.grossMedian24hPct}% -> net ${C.green}${og.netMedian24hPct}%${C.reset}  net win rate ${og.netWinRate24hPct}%`);
+      console.log(`    Verdict: ${fr.verdict}`);
     }
     console.log("");
     return 0;
@@ -575,6 +595,7 @@ ${C.bold}${C.cyan}SolScope Wallet-Cluster Signal Audit${C.reset}  ${C.dim}(offli
 ${C.bold}${C.cyan}SolScope Live Wallet-Cluster Forensics${C.reset}  ${C.bold}${report.identity.symbol}${C.reset} (${report.identity.mint})`);
   console.log(`  Verdict: ${color}${clu.verdict}${C.reset} — ${clu.headline}`);
   console.log(`  Wallets Analyzed: ${clu.analyzedWalletCount} -> Effective Actors: ${clu.effectiveActorCount} | Collapse: ${(clu.collapseRatio * 100).toFixed(1)}% | HHI: ${clu.rawHhi} -> ${clu.effectiveHhi} (+${clu.hhiDelta})`);
+  console.log(`  ${clu.actorBoundStatement} | funder ${clu.funderCoverage.covered}/${clu.funderCoverage.total} · timing ${clu.timingCoverage.covered}/${clu.timingCoverage.total}${clu.unresolvedWallets.length ? ` | unresolved ${clu.unresolvedWallets.length}` : ""}`);
   if (clu.clusters.length > 0) {
     console.log("");
     for (const c of clu.clusters) {
@@ -602,8 +623,118 @@ ${C.bold}${C.cyan}SolScope Pre-Sign Transaction Firewall${C.reset}  (${report.ve
   for (const f of report.findings) {
     console.log(`  ${C.red}[${f.id} ${f.severity}]${C.reset} ${f.title}: ${f.detail}`);
   }
+  if (report.simulation?.balanceDelta?.evaluated) {
+    console.log(`  ${C.dim}Balance-delta diff (${report.simulation.source}): ${report.simulation.balanceDelta.summary}${C.reset}`);
+  }
   console.log("");
   return report.verdict === "DRAINER_BLOCK" ? 2 : 0;
+}
+
+async function resolveGateTxReport(opts) {
+  const input = opts.targets[0];
+  const fixture = Boolean(opts.mock) || isTxFixturePreset(input);
+  return inspectTransaction(input, { mock: fixture, simulate: false, rpcUrl: opts.rpcUrl });
+}
+
+async function runGate(opts) {
+  const report = await resolveGateTxReport(opts);
+  const gate = evaluateAgentPolicyGate(report, opts.agentPolicy || {}, opts.agentSession || {});
+  if (opts.format === "json") {
+    console.log(JSON.stringify({ txFirewall: { verdict: report.verdict, allowSign: report.allowSign, riskScore: report.riskScore, firewallDigest: report.firewallDigest, findings: report.findings.map((f) => ({ id: f.id, severity: f.severity, title: f.title })), decodedOutflow: report.decodedOutflow }, gate }, null, 2));
+    return gate.allowSign ? 0 : 2;
+  }
+  const col = gate.decision === "ALLOW" ? C.green : gate.decision === "WARN" ? C.yellow : C.red;
+  console.log(`
+${C.bold}${C.cyan}SolScope Agent Signer Policy Gate${C.reset}  ${col}${C.bold}[${gate.decisionLabel}]${C.reset} allowSign=${gate.allowSign}  ${C.dim}(advisoryOnly · ${gate.enforcementMode} · not on-chain)${C.reset}`);
+  console.log(`  Firewall:      ${report.verdict} (${report.riskScore}/100) rules=[${gate.firewallFindingIds.join(", ") || "none"}]`);
+  console.log(`  Tx SOL Out:    ${gate.txSolOut} SOL  |  Spent Today: ${gate.spentTodaySol} SOL -> Projected: ${gate.projectedDailySpendSol} / ${gate.policy.dailySolCap} SOL  |  Remaining: ${gate.remainingDailySol} SOL`);
+  console.log(`  Limits:        max ${gate.policy.maxSolPerTx} SOL/tx · reserve floor ${gate.policy.minReserveFloorSol} SOL · priority fee <= ${gate.policy.maxPriorityFeeLamports} lamports · unknown programs ${gate.policy.blockUnknownPrograms ? "BLOCKED" : "allowed"} · kill switch ${gate.killSwitchActive ? `${C.red}ACTIVE${C.reset}` : "off"}`);
+  for (const v of gate.violations) console.log(`  ${C.red}[${v.code}]${C.reset} ${v.message}`);
+  for (const w of gate.warnings) console.log(`  ${C.yellow}[${w.code}]${C.reset} ${w.message}`);
+  for (const n of gate.notEvaluated) console.log(`  ${C.dim}[not evaluated] ${n.rule}: ${n.reason}${C.reset}`);
+  console.log(`  Policy Digest: ${gate.policyDigest}
+`);
+  return gate.allowSign ? 0 : 2;
+}
+
+async function runBundle(opts) {
+  if (opts.verifyPath) {
+    const bundle = await readJsonFile(opts.verifyPath, "audit bundle");
+    const v = verifyAuditBundle(bundle);
+    if (opts.format === "json") {
+      console.log(JSON.stringify(v, null, 2));
+    } else {
+      console.log(`
+${C.bold}${C.cyan}SolScope Audit Bundle Verification${C.reset}  ${v.ok ? `${C.green}${C.bold}VERIFIED INTACT${C.reset}` : `${C.red}${C.bold}CHAIN INTEGRITY BROKEN AT ${String(v.brokenAt).toUpperCase()}${C.reset}`}`);
+      for (const l of v.layers) console.log(`  [${l.ok ? `${C.green}OK${C.reset}` : `${C.red}BROKEN${C.reset}`}] ${l.name.padEnd(15)} ${l.storedHash || "(missing)"}`);
+      console.log(`  bundleSha256: ${bundle.bundleSha256} ${v.bundleSha256Matches ? `${C.green}(matches)${C.reset}` : `${C.red}(expected ${v.expectedBundleSha256})${C.reset}`}
+`);
+    }
+    return v.ok ? 0 : 2;
+  }
+  const { bundle, verification } = await runAuditBundle({
+    mint: opts.targets[0],
+    mock: Boolean(opts.mock),
+    tx: opts.tx,
+    partnerFixtures: Boolean(opts.partnerFixtures),
+    simulate: Boolean(opts.simulate),
+    policy: opts.agentPolicy,
+    session: opts.agentSession,
+    rpcUrl: opts.rpcUrl,
+    enableLiveQuotes: opts.enableLiveQuotes
+  });
+  if (opts.format === "json") {
+    console.log(JSON.stringify(bundle, null, 2));
+    return verification.ok ? 0 : 1;
+  }
+  const sum = summarizeAuditBundle(bundle, verification);
+  console.log(`
+${C.bold}${C.cyan}SolScope Hash-Linked Audit Bundle${C.reset}  ${C.bold}${sum.subject.symbol}${C.reset} (${sum.subject.mint})  ${verification.ok ? `${C.green}SELF-VERIFIED${C.reset}` : `${C.red}VERIFY FAILED${C.reset}`}`);
+  console.log(`  bundleSha256:  ${C.bold}${bundle.bundleSha256}${C.reset}`);
+  console.log(`  Risk:          ${sum.risk.score}/100 ${sum.risk.tier} -> ${sum.risk.verdict}  |  Cluster: ${sum.cluster.verdict} (at most ${sum.cluster.atMostEffectiveActors} actors, ${sum.cluster.unresolved} unresolved)`);
+  console.log(`  Ticket:        DRAIN ${sum.ticket.drain} · TAX ${sum.ticket.tax} · CABAL ${sum.ticket.cabal} · EXIT ${sum.ticket.exitCost}`);
+  if (sum.execution) console.log(`  Execution:     ${sum.execution.verdict} allowSign=${sum.execution.allowSign} rules=[${sum.execution.rules.join(", ")}] gate=${sum.execution.gate} (advisoryOnly)`);
+  console.log(`  Partner:       Solscan=${sum.partner.solscan} · Birdeye=${sum.partner.birdeye} · RPC=${sum.partner.rpc}`);
+  for (const c of bundle.chain) console.log(`  ${C.dim}layer ${c.index} ${c.name.padEnd(15)} ${c.layerHash}${C.reset}`);
+  console.log(`  ${C.yellow}notConfirmed (${bundle.notConfirmed.length}):${C.reset}`);
+  for (const n of bundle.notConfirmed) console.log(`    - ${n.code} ${C.dim}[${n.layer}]${C.reset}`);
+  console.log(`  ${C.dim}Re-run with --json > solscope-audit-bundle.json, then: solscope bundle --verify solscope-audit-bundle.json${C.reset}
+`);
+  return verification.ok ? 0 : 1;
+}
+
+async function runReplay(opts) {
+  const res = await runJudgeReplaySuite();
+  if (opts.format === "json") {
+    console.log(JSON.stringify(res, null, 2));
+    return res.allPassed ? 0 : 2;
+  }
+  console.log(`
+${C.bold}${C.cyan}SolScope Judge Replay Workbench${C.reset}  ${res.allPassed ? C.green : C.red}${C.bold}${res.passed} / ${res.total} PASS${C.reset}  ${C.dim}(real Legacy/v0 wire bytes -> firewall -> agent policy gate -> SHA-256 chain)${C.reset}`);
+  for (const e of res.entries) {
+    console.log(`  #${String(e.idx).padStart(2)} ${e.ok ? `${C.green}PASS${C.reset}` : `${C.red}FAIL${C.reset}`} ${e.final.padEnd(14)} fw=${e.firewall.padEnd(13)} gate=${e.gate.padEnd(5)} allowSign=${String(e.allowSign).padEnd(5)} ${C.dim}${e.rules} · ${e.name}${C.reset}`);
+  }
+  console.log(`  Chain head: ${res.chainHead}  ${res.verification.ok ? `${C.green}${res.verification.verified} / ${res.verification.total} VERIFIED INTACT${C.reset}` : `${C.red}BROKEN AT ENTRY #${res.verification.brokenAt}${C.reset}`}
+`);
+  return res.allPassed ? 0 : 2;
+}
+
+async function runBenchmark(opts) {
+  const res = await runMcpTokenBenchmark();
+  if (opts.format === "json") {
+    console.log(JSON.stringify(res, null, 2));
+    return 0;
+  }
+  console.log(`
+${C.bold}${C.cyan}SolScope MCP Token-Efficiency Benchmark${C.reset}  ${C.dim}(${res.method})${C.reset}`);
+  console.log(`  ${"Fixture".padEnd(10)} ${"Full JSON".padEnd(16)} ${"MCP Brief".padEnd(16)} Savings`);
+  for (const r of res.fixtures) {
+    console.log(`  ${String(r.fixture).padEnd(10)} ${`${r.fullBytes}B (~${r.fullTokensEst}t)`.padEnd(16)} ${`${r.briefBytes}B (~${r.briefTokensEst}t)`.padEnd(16)} ${C.green}${r.savingsPct}%${C.reset}`);
+  }
+  console.log(`  ${C.bold}Aggregate: ${res.aggregate.savingsPct}% smaller${C.reset} (min ${res.aggregate.minSavingsPct}% · max ${res.aggregate.maxSavingsPct}%) · audit bundle brief: ${res.auditBundle.savingsPct}% smaller`);
+  console.log(`  ${C.dim}Baseline: ${res.baseline}. Tokenizer: ${res.tokenizer}.${C.reset}
+`);
+  return 0;
 }
 
 async function runMcp() {
@@ -658,12 +789,21 @@ async function main() {
     scan: runScan,
     clusters: runClusters,
     tx: runTx,
+    bundle: runBundle,
+    gate: runGate,
+    replay: runReplay,
+    benchmark: runBenchmark,
     mcp: runMcp
   };
   try {
     // process.exitCode (not process.exit) so large JSON written to a pipe is always flushed.
     process.exitCode = await handlers[opts.command](opts);
   } catch (err) {
+    if (err instanceof AgentPolicyInputError && opts.format !== "json") {
+      console.error(`${C.red}Error:${C.reset} ${err.message}`);
+      process.exitCode = 1;
+      return;
+    }
     if (opts.format === "json") {
       console.error(JSON.stringify({ error: err.message }));
     } else {

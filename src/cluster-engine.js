@@ -1,4 +1,4 @@
-// Zero-dependency Live Coordinated Wallet & Shared-Funder Cluster Forensics Engine (v0.7.0).
+// Zero-dependency Live Coordinated Wallet & Shared-Funder Cluster Forensics Engine.
 // Answers: "N top wallets bought or hold this token. Is that N independent actors, or 1 actor with N wallets?"
 //
 // Works in THREE modes:
@@ -8,6 +8,7 @@
 
 import { fetchParsedTransactionRpc, fetchSignaturesForAddressRpc } from "./rpc-client.js";
 import { classifyHolderExclusionTags } from "./signal-engine.js";
+import { VERSION } from "./version.js";
 
 export const CLUSTER_THRESHOLDS = Object.freeze({
   slotWindow: 30,             // ~12s on Solana (Jito bundle / sniper launch window)
@@ -18,8 +19,28 @@ export const CLUSTER_THRESHOLDS = Object.freeze({
   alertCollapseRatio: 0.35,   // >=35% of top non-pool wallets collapse into shared actors -> CABAL_ALERT
   maxRpcWallets: 8,           // bounded public-RPC probes to stay fast & polite
   rpcTimeBudgetMs: 5500,
-  rpcConcurrency: 3
+  rpcConcurrency: 3,
+  followerFeePerSidePct: 2,   // v1.4.0 follower replay: 2% execution drag per side (~4% round trip)
+  followerEntryDragWindowSec: 60
 });
+
+/** v1.4.0 — machine-readable reasons a wallet could not be resolved (never silently treated as independent). */
+export const UNRESOLVED_REASONS = Object.freeze([
+  "deep_history_skipped",
+  "public_rpc_throttled",
+  "exchange_wallet_excluded",
+  "amm_pool_excluded",
+  "invalid_timestamp",
+  "no_funder_or_timing_telemetry",
+  "only_post_signal_trades",
+  "no_trade_history"
+]);
+
+function actorBoundStatement(n, unresolvedCount, fullCoverage) {
+  return fullCoverage && unresolvedCount === 0
+    ? `At most ${n} effective actor${n === 1 ? "" : "s"} (full funder + timing coverage on analyzed wallets)`
+    : `At most ${n} effective actor${n === 1 ? "" : "s"} — missing telemetry cannot prove independence`;
+}
 
 // Known public infrastructure / CEX / bridge / program addresses that should NOT be treated as a single cabal funder
 const IGNORED_FUNDER_ADDRESSES = new Set([
@@ -269,12 +290,28 @@ export function buildWalletClusterGraph({
   // Deduplicate & normalize non-pool/non-CEX top holders
   const nodes = [];
   const byOwner = new Map();
+  const unresolvedWallets = [];
+  const unresolvedSeen = new Set();
+  const markUnresolved = (wallet, reason) => {
+    if (!wallet || unresolvedSeen.has(wallet)) return;
+    unresolvedSeen.add(wallet);
+    unresolvedWallets.push({ wallet, reason });
+  };
+  const rawTimingInvalid = new Set();
+  const isBadTiming = (v) => v !== null && v !== undefined && v !== "" && !(Number.isFinite(Number(v)) && Number(v) > 0);
   for (const h of Array.isArray(topHolders) ? topHolders : []) {
     const tags = classifyHolderExclusionTags(h);
-    if (excludePools && tags.isPoolOrDex) continue;
-    if (excludeCex && tags.isCex) continue;
+    if (excludePools && tags.isPoolOrDex) {
+      markUnresolved(h.owner || h.address, "amm_pool_excluded");
+      continue;
+    }
+    if (excludeCex && tags.isCex) {
+      markUnresolved(h.owner || h.address, "exchange_wallet_excluded");
+      continue;
+    }
     const wallet = h.owner || h.address;
     if (!wallet) continue;
+    if (isBadTiming(h.firstSeenSlot) || isBadTiming(h.firstSeenTime)) rawTimingInvalid.add(wallet);
     const prev = byOwner.get(wallet);
     if (prev) {
       prev.pct = round2(Number(prev.pct || 0) + Number(h.pct || 0));
@@ -315,6 +352,21 @@ export function buildWalletClusterGraph({
   const walletsWithTiming = nodes.filter((n) => n.firstSeenSlot !== null || n.firstSeenTime !== null).length;
   const minTimeCov = Math.max(2, Math.ceil(nodes.length * 0.6));
   const hasAnyTelemetry = walletsWithFunder >= 2 || walletsWithTiming >= minTimeCov;
+
+  // v1.4.0: every analyzed wallet with NO usable funder AND NO usable timing is listed with a reason code.
+  const rpcErrors = Array.isArray(rpcEnrichment?.telemetry?.errors) ? rpcEnrichment.telemetry.errors : [];
+  for (const n of nodes) {
+    if (n.fundedBy !== null || n.firstSeenSlot !== null || n.firstSeenTime !== null) continue;
+    const extra = enrichedMap.get(n.wallet);
+    const errLine = rpcErrors.find((e) => String(e).startsWith(`${n.short}`));
+    let reason = "no_funder_or_timing_telemetry";
+    if (rawTimingInvalid.has(n.wallet)) reason = "invalid_timestamp";
+    else if (n.ignoredFunder) reason = "exchange_wallet_excluded";
+    else if (extra && extra.isGenesisWindow === false) reason = "deep_history_skipped";
+    else if (errLine && /429|rate|limit|timed out|timeout/i.test(String(errLine))) reason = "public_rpc_throttled";
+    else if (rpcEnrichment && !extra) reason = rpcErrors.length > 0 ? "public_rpc_throttled" : "deep_history_skipped";
+    markUnresolved(n.wallet, reason);
+  }
 
   const uf = new UnionFind(nodes.map((n) => n.wallet));
   const edges = [];
@@ -452,13 +504,25 @@ export function buildWalletClusterGraph({
     }
   }
 
+  const pctOf = (covered) => (analyzedWalletCount > 0 ? round2((covered / analyzedWalletCount) * 100) : 0);
+  const analyzedUnresolved = unresolvedWallets.filter((u) => nodes.some((n) => n.wallet === u.wallet)).length;
+  const fullCoverage = analyzedWalletCount > 0 && walletsWithFunder === analyzedWalletCount && walletsWithTiming === analyzedWalletCount;
+
   return {
-    version: "0.7.0",
+    version: VERSION,
     verdict,
     headline,
     hasTelemetry: hasAnyTelemetry,
     analyzedWalletCount,
     effectiveActorCount,
+    // v1.4.0 evidence bound: the collapse count is an UPPER bound — unlinked wallets are "not proven linked",
+    // never "proven independent".
+    atMostEffectiveActors: effectiveActorCount,
+    actorBound: "at_most",
+    actorBoundStatement: actorBoundStatement(effectiveActorCount, analyzedUnresolved, fullCoverage),
+    funderCoverage: { covered: walletsWithFunder, total: analyzedWalletCount, pct: pctOf(walletsWithFunder) },
+    timingCoverage: { covered: walletsWithTiming, total: analyzedWalletCount, pct: pctOf(walletsWithTiming) },
+    unresolvedWallets,
     collapsedWallets,
     collapseRatio,
     rawTopPct,
@@ -543,105 +607,228 @@ function parseTimestampSec(val) {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
+function medianOf(values) {
+  const arr = values.filter((v) => typeof v === "number" && Number.isFinite(v)).sort((x, y) => x - y);
+  if (arr.length === 0) return null;
+  const mid = Math.floor(arr.length / 2);
+  return round2(arr.length % 2 === 1 ? arr[mid] : (arr[mid - 1] + arr[mid]) / 2);
+}
+
+function winRatePct(values) {
+  const arr = values.filter((v) => typeof v === "number" && Number.isFinite(v));
+  if (arr.length === 0) return null;
+  return round2((arr.filter((v) => v > 0).length / arr.length) * 100);
+}
+
+/**
+ * v1.4.0 — Fee-adjusted follower return: what a wallet COPYING the alert actually keeps.
+ *   net = (1 + gross) / (1 + entryDrag) x (1 - feePerSide)^2 - 1
+ * `entryDragPct` is the optional measured price move during the entry-delay window (default 60s).
+ */
+export function followerNetReturnPct(grossPct, { feePerSidePct = CLUSTER_THRESHOLDS.followerFeePerSidePct, entryDragPct = null } = {}) {
+  if (typeof grossPct !== "number" || !Number.isFinite(grossPct)) return null;
+  const fee = Math.max(0, Number(feePerSidePct) || 0) / 100;
+  const drag = typeof entryDragPct === "number" && Number.isFinite(entryDragPct) && entryDragPct > -100 ? entryDragPct / 100 : 0;
+  return round2((((1 + grossPct / 100) / (1 + drag)) * (1 - fee) * (1 - fee) - 1) * 100);
+}
+
+function readPctCell(v) {
+  if (v === undefined || v === null || String(v).trim() === "") return null;
+  const n = Number(String(v).trim().replace(/^\+/, ""));
+  return Number.isFinite(n) ? round2(n) : null;
+}
+
 /**
  * Offline Signal-Alert & Co-Buying Auditor (strictly subsumes CSV-only wallet cluster detectors).
- * Given signals.csv (token,timestamp,wallets[,return_1h_pct,return_24h_pct]) and optional
+ * Given signals.csv (token,timestamp,wallets[,return_1h_pct,return_24h_pct,entry_drag_60s_pct]) and optional
  * trades.csv (wallet,token,timestamp[,funder]), detects repeat co-buying wallet clusters via
  * Jaccard co-occurrence + shared-funder edges and reports effective independent actors per alert.
+ *
+ * v1.4.0 evidence bounds:
+ *   - Co-buy links are NEVER created from a row with a missing / invalid timestamp.
+ *   - Strict pre-signal gating: for each alert only trades STRICTLY BEFORE `alert.timestamp` count toward
+ *     co-buy edges and Jaccard (no current-alert data leakage from followers piling in after the signal).
+ *   - `atMostEffectiveActors` + `unresolvedWallets[]` per alert (reason-coded).
+ *   - Fee-adjusted follower outcome replay comparing SYBIL_CLUSTER vs ORGANIC_UNLINKED alerts.
  */
 export function auditAlertSignalsCsv({
   signalsCsv,
   tradesCsv = "",
   coBuyWindowSec = CLUSTER_THRESHOLDS.csvCoBuyWindowSec,
   minSharedTokens = 2,
-  minJaccard = 0.4
+  minJaccard = 0.4,
+  preSignalGating = true,
+  feePerSidePct = CLUSTER_THRESHOLDS.followerFeePerSidePct,
+  entryDragWindowSec = CLUSTER_THRESHOLDS.followerEntryDragWindowSec
 } = {}) {
   const signalRows = parseCsvRecords(signalsCsv);
   const tradeRows = tradesCsv ? parseCsvRecords(tradesCsv) : [];
 
-  // Index wallet -> Set(token) & token -> [{wallet, ts}] + optional funder
-  const walletTokens = new Map();
+  // Index trades: wallet -> token -> earliest VALID timestamp; token -> [{wallet, ts}] (valid ts only)
+  const walletTokenFirstTs = new Map();
+  const walletTokensAll = new Map();
   const tokenEvents = new Map();
   const walletFunder = new Map();
+  const walletInvalidTs = new Map();
+  const walletRowCount = new Map();
+  let invalidTimestampRows = 0;
 
   for (const tr of tradeRows) {
     const wallet = tr.wallet || tr.address || tr.trader;
     const token = tr.token || tr.mint;
-    const ts = parseTimestampSec(tr.timestamp || tr.block_time || tr.time);
     if (!wallet || !token) continue;
-    if (!walletTokens.has(wallet)) walletTokens.set(wallet, new Set());
-    walletTokens.get(wallet).add(token);
+    walletRowCount.set(wallet, (walletRowCount.get(wallet) || 0) + 1);
+    if (tr.funder) walletFunder.set(wallet, tr.funder);
+    const ts = parseTimestampSec(tr.timestamp || tr.block_time || tr.time);
+    if (ts === null) {
+      // v1.4.0 (was cluster-engine.js:585): an untimed row can never prove a synchronized co-buy.
+      invalidTimestampRows += 1;
+      walletInvalidTs.set(wallet, (walletInvalidTs.get(wallet) || 0) + 1);
+      continue;
+    }
+    if (!walletTokensAll.has(wallet)) walletTokensAll.set(wallet, new Set());
+    walletTokensAll.get(wallet).add(token);
+    if (!walletTokenFirstTs.has(wallet)) walletTokenFirstTs.set(wallet, new Map());
+    const m = walletTokenFirstTs.get(wallet);
+    if (!m.has(token) || ts < m.get(token)) m.set(token, ts);
     if (!tokenEvents.has(token)) tokenEvents.set(token, []);
     tokenEvents.get(token).push({ wallet, ts });
-    if (tr.funder) walletFunder.set(wallet, tr.funder);
   }
 
-  // Count co-buying pairs across trades
-  const pairCoBuys = new Map();
+  // For every wallet pair + token: the earliest moment a synchronized co-buy was ESTABLISHED (max of the 2 buys)
+  const pairTokenEstablished = new Map();
   for (const [token, evs] of tokenEvents.entries()) {
+    evs.sort((x, y) => x.ts - y.ts || (x.wallet < y.wallet ? -1 : 1));
     for (let i = 0; i < evs.length; i++) {
       for (let j = i + 1; j < evs.length; j++) {
+        if (evs[j].ts - evs[i].ts > coBuyWindowSec) break;
         if (evs[i].wallet === evs[j].wallet) continue;
-        if (evs[i].ts !== null && evs[j].ts !== null && Math.abs(evs[i].ts - evs[j].ts) > coBuyWindowSec) continue;
         const [a, b] = evs[i].wallet < evs[j].wallet ? [evs[i].wallet, evs[j].wallet] : [evs[j].wallet, evs[i].wallet];
         const key = `${a}|${b}`;
-        if (!pairCoBuys.has(key)) pairCoBuys.set(key, new Set());
-        pairCoBuys.get(key).add(token);
+        if (!pairTokenEstablished.has(key)) pairTokenEstablished.set(key, new Map());
+        const tm = pairTokenEstablished.get(key);
+        const established = evs[j].ts;
+        if (!tm.has(token) || established < tm.get(token)) tm.set(token, established);
       }
     }
   }
 
-  // Build global wallet-cluster Union-Find from historical trades + funders
-  const allWallets = new Set(walletTokens.keys());
+  const allWallets = new Set([...walletRowCount.keys()]);
   for (const s of signalRows) {
-    const ws = String(s.wallets || "").split(/[;| ]+/).map((w) => w.trim()).filter(Boolean);
-    ws.forEach((w) => allWallets.add(w));
+    String(s.wallets || "").split(/[;| ]+/).map((w) => w.trim()).filter(Boolean).forEach((w) => allWallets.add(w));
   }
-  const uf = new UnionFind([...allWallets]);
-  const strongPairs = [];
+  const walletList = [...allWallets].sort();
 
-  for (const [key, sharedSet] of pairCoBuys.entries()) {
-    const [a, b] = key.split("|");
-    const shared = sharedSet.size;
-    if (shared < minSharedTokens) continue;
-    const unionSize = new Set([...(walletTokens.get(a) || []), ...(walletTokens.get(b) || [])]).size;
-    const jaccard = unionSize > 0 ? round2(shared / unionSize) : 0;
-    if (jaccard >= minJaccard) {
-      uf.union(a, b);
-      strongPairs.push({ walletA: a, walletB: b, sharedTokens: shared, jaccard });
-    }
-  }
-
-  // Shared funders in trades.csv
+  // Shared funders in trades.csv (a funding relation is a static fact, so it is not time-gated)
   const funderMap = new Map();
   for (const [w, f] of walletFunder.entries()) {
     if (IGNORED_FUNDER_ADDRESSES.has(f)) continue;
     if (!funderMap.has(f)) funderMap.set(f, []);
     funderMap.get(f).push(w);
   }
-  for (const ws of funderMap.values()) {
-    for (let i = 0; i < ws.length - 1; i++) uf.union(ws[i], ws[i + 1]);
-  }
+
+  const tokensBefore = (wallet, cutoff) => {
+    const m = walletTokenFirstTs.get(wallet);
+    const out = new Set();
+    if (m) for (const [tok, ts] of m.entries()) if (ts < cutoff) out.add(tok);
+    return out;
+  };
+
+  /** Strong co-buy pairs using only evidence established strictly before `cutoff` (Infinity = ungated). */
+  const strongPairsBefore = (cutoff) => {
+    const pairs = [];
+    for (const [key, tm] of pairTokenEstablished.entries()) {
+      let shared = 0;
+      for (const est of tm.values()) if (est < cutoff) shared += 1;
+      if (shared < minSharedTokens) continue;
+      const [a, b] = key.split("|");
+      const unionSize = new Set([...tokensBefore(a, cutoff), ...tokensBefore(b, cutoff)]).size;
+      const jaccard = unionSize > 0 ? round2(shared / unionSize) : 0;
+      if (jaccard >= minJaccard) pairs.push({ walletA: a, walletB: b, sharedTokens: shared, jaccard });
+    }
+    return pairs;
+  };
+
+  const buildUf = (pairs) => {
+    const uf = new UnionFind(walletList);
+    for (const p of pairs) uf.union(p.walletA, p.walletB);
+    for (const ws of funderMap.values()) for (let i = 0; i < ws.length - 1; i++) uf.union(ws[i], ws[i + 1]);
+    return uf;
+  };
+
+  const strongPairs = strongPairsBefore(Infinity);
+  let alertsGated = 0;
+  let alertsUngated = 0;
+  let tradesExcludedAsLeakage = 0;
+  const unresolvedUnion = new Map();
 
   const auditedAlerts = signalRows.map((row, index) => {
     const wallets = [...new Set(String(row.wallets || "").split(/[;| ]+/).map((w) => w.trim()).filter(Boolean))];
+    const alertTs = parseTimestampSec(row.timestamp);
+    const gated = Boolean(preSignalGating) && alertTs !== null;
+    if (gated) alertsGated += 1;
+    else alertsUngated += 1;
+    const cutoff = gated ? alertTs : Infinity;
+    const pairs = gated ? strongPairsBefore(cutoff) : strongPairs;
+    const uf = buildUf(pairs);
+
     const actors = new Set(wallets.map((w) => uf.find(w)));
     const effectiveActors = actors.size;
     const collapsedCount = Math.max(0, wallets.length - effectiveActors);
     const sybilSuspected = wallets.length >= 2 && effectiveActors < wallets.length;
-    const ret1h = row.return_1h_pct !== undefined && row.return_1h_pct !== "" ? Number(row.return_1h_pct) : null;
-    const ret24h = row.return_24h_pct !== undefined && row.return_24h_pct !== "" ? Number(row.return_24h_pct) : null;
+
+    // Leakage accounting + reason-coded unresolved wallets
+    let excluded = 0;
+    const unresolvedWallets = [];
+    for (const w of wallets) {
+      const m = walletTokenFirstTs.get(w);
+      let pre = 0;
+      let post = 0;
+      if (m) for (const ts of m.values()) { if (ts < cutoff) pre += 1; else post += 1; }
+      excluded += post;
+      const funder = walletFunder.get(w) || null;
+      const usableFunder = funder && !IGNORED_FUNDER_ADDRESSES.has(funder);
+      if (pre > 0 || usableFunder) continue;
+      let reason = "no_trade_history";
+      if ((walletInvalidTs.get(w) || 0) > 0) reason = "invalid_timestamp";
+      else if (funder && IGNORED_FUNDER_ADDRESSES.has(funder)) reason = "exchange_wallet_excluded";
+      else if (post > 0) reason = "only_post_signal_trades";
+      unresolvedWallets.push({ wallet: w, reason });
+      if (!unresolvedUnion.has(w)) unresolvedUnion.set(w, reason);
+    }
+    tradesExcludedAsLeakage += excluded;
+
+    const ret1h = readPctCell(row.return_1h_pct);
+    const ret24h = readPctCell(row.return_24h_pct);
+    const entryDragPct = readPctCell(row.entry_drag_60s_pct ?? row.entry_drag_pct);
+    const netOpts = { feePerSidePct, entryDragPct };
+    const alertPairs = pairs.filter((p) => wallets.includes(p.walletA) && wallets.includes(p.walletB)).length;
+
     return {
       index: index + 1,
       token: row.token || row.mint || "unknown",
       timestamp: row.timestamp || null,
       alertedWallets: wallets.length,
       effectiveActors,
+      atMostEffectiveActors: effectiveActors,
+      actorBoundStatement: actorBoundStatement(effectiveActors, unresolvedWallets.length, false),
       collapsedCount,
       sybilSuspected,
       verdict: sybilSuspected ? "SYBIL_CLUSTER" : "INDEPENDENT",
-      return1hPct: Number.isFinite(ret1h) ? round2(ret1h) : null,
-      return24hPct: Number.isFinite(ret24h) ? round2(ret24h) : null
+      cohort: sybilSuspected ? "SYBIL_CLUSTER" : "ORGANIC_UNLINKED",
+      preSignalGated: gated,
+      preSignalCoBuyPairs: alertPairs,
+      tradesAtOrAfterSignalExcluded: gated ? excluded : 0,
+      unresolvedWallets,
+      return1hPct: ret1h,
+      return24hPct: ret24h,
+      followerOutcome: {
+        entryDragPct,
+        gross1hPct: ret1h,
+        net1hPct: followerNetReturnPct(ret1h, netOpts),
+        gross24hPct: ret24h,
+        net24hPct: followerNetReturnPct(ret24h, netOpts)
+      }
     };
   });
 
@@ -649,6 +836,35 @@ export function auditAlertSignalsCsv({
   const r1h = auditedAlerts.map((a) => a.return1hPct).filter((v) => v !== null);
   const r24h = auditedAlerts.map((a) => a.return24hPct).filter((v) => v !== null);
   const avg = (arr) => (arr.length ? round2(arr.reduce((s, v) => s + v, 0) / arr.length) : null);
+
+  const cohortStats = (name) => {
+    const rows = auditedAlerts.filter((a) => a.cohort === name);
+    const g1 = rows.map((a) => a.followerOutcome.gross1hPct);
+    const n1 = rows.map((a) => a.followerOutcome.net1hPct);
+    const g24 = rows.map((a) => a.followerOutcome.gross24hPct);
+    const n24 = rows.map((a) => a.followerOutcome.net24hPct);
+    return {
+      alerts: rows.length,
+      withReturns1h: g1.filter((v) => v !== null).length,
+      withReturns24h: g24.filter((v) => v !== null).length,
+      grossMedian1hPct: medianOf(g1),
+      netMedian1hPct: medianOf(n1),
+      grossWinRate1hPct: winRatePct(g1),
+      netWinRate1hPct: winRatePct(n1),
+      grossMedian24hPct: medianOf(g24),
+      netMedian24hPct: medianOf(n24),
+      grossWinRate24hPct: winRatePct(g24),
+      netWinRate24hPct: winRatePct(n24)
+    };
+  };
+  const sybilStats = cohortStats("SYBIL_CLUSTER");
+  const organicStats = cohortStats("ORGANIC_UNLINKED");
+  const fee = Math.max(0, Number(feePerSidePct) || 0) / 100;
+  const dragApplied = auditedAlerts.some((a) => a.followerOutcome.entryDragPct !== null);
+  let outcomeVerdict = "INSUFFICIENT_RETURN_DATA";
+  if (sybilStats.netMedian24hPct !== null && organicStats.netMedian24hPct !== null) {
+    outcomeVerdict = sybilStats.netMedian24hPct < organicStats.netMedian24hPct ? "SYBIL_ALERTS_UNDERPERFORM" : "NO_SYBIL_PENALTY_DETECTED";
+  }
 
   return {
     mode: "offline-csv-audit",
@@ -658,6 +874,29 @@ export function auditAlertSignalsCsv({
     strongCoBuyPairs: strongPairs.sort((a, b) => b.jaccard - a.jaccard || b.sharedTokens - a.sharedTokens),
     avgReturn1hPct: avg(r1h),
     avgReturn24hPct: avg(r24h),
+    preSignalGating: {
+      enabled: Boolean(preSignalGating),
+      rule: "co-buy edges only count trades strictly before alert.timestamp",
+      alertsGated,
+      alertsUngated,
+      tradesExcludedAsLeakage,
+      invalidTimestampRows
+    },
+    atMostEffectiveActors: auditedAlerts.reduce((s, a) => s + a.atMostEffectiveActors, 0),
+    unresolvedWallets: [...unresolvedUnion.entries()].map(([wallet, reason]) => ({ wallet, reason })),
+    followerOutcomeReplay: {
+      model: {
+        feePerSidePct: round2(fee * 100),
+        nominalRoundTripPct: round2(fee * 200),
+        compoundedRoundTripPct: round2((1 - (1 - fee) * (1 - fee)) * 100),
+        entryDragWindowSec,
+        entryDragColumn: "entry_drag_60s_pct",
+        entryDragApplied: dragApplied,
+        formula: "net = (1 + gross) / (1 + entryDrag) x (1 - feePerSide)^2 - 1"
+      },
+      cohorts: { SYBIL_CLUSTER: sybilStats, ORGANIC_UNLINKED: organicStats },
+      verdict: outcomeVerdict
+    },
     alerts: auditedAlerts
   };
 }

@@ -544,3 +544,40 @@ export function computeExecutionRisk({
     factors
   };
 }
+
+/**
+ * v1.4.0 — Unified ALLOW / LIMIT / BLOCK execution verdict shared verbatim by the CLI, MCP, audit bundle,
+ * and the browser (`docs/live-app.js` mirrors this function line-for-line; parity is enforced by
+ * `test/v14.test.js`).
+ *
+ * Rules (deterministic, evaluated in order):
+ *   BLOCK  — any hard block (CABAL_ALERT cluster, NonTransferable, paused mint, DefaultAccountState=Frozen,
+ *            non-regulated PermanentDelegate) OR score >= 50 (HIGH / CRITICAL tier).
+ *   LIMIT  — score >= 30 (ELEVATED tier) OR the active transfer-tax floor: an ACTIVE Token-2022 transfer fee
+ *            >= TRANSFER_TAX_FLOOR_BPS (1%) can never be shown as ALLOW, whatever the numeric score is.
+ *   ALLOW  — everything else.
+ */
+export const TRANSFER_TAX_FLOOR_BPS = 100;
+
+export function deriveExecutionVerdict({ risk, mintInfo, walletClusters } = {}) {
+  const score = Number(risk?.score ?? 100);
+  const ext = mintInfo?.extensionSummary || {};
+  const isRegulatedStable = REGULATED_STABLECOIN_MINTS.has(mintInfo?.mint);
+  const activeFeeBps = ext.hasActiveTransferFee ? Number(ext.transferFeeBps || 0) : 0;
+  const hardBlocks = [];
+  if (walletClusters?.verdict === "CABAL_ALERT") hardBlocks.push("cabal-alert");
+  if (mintInfo?.isToken2022) {
+    if (ext.isNonTransferable) hardBlocks.push("t22-non-transferable");
+    if (ext.isPaused) hardBlocks.push("t22-paused");
+    if (ext.defaultAccountState === "Frozen") hardBlocks.push("t22-default-frozen");
+    if (ext.permanentDelegate && !isRegulatedStable) hardBlocks.push("t22-permanent-delegate");
+  }
+  const transferTaxFloorApplied = activeFeeBps >= TRANSFER_TAX_FLOOR_BPS && hardBlocks.length === 0 && score < 30;
+  const verdict =
+    hardBlocks.length > 0 || score >= 50
+      ? "BLOCK"
+      : score >= 30 || activeFeeBps >= TRANSFER_TAX_FLOOR_BPS
+        ? "LIMIT"
+        : "ALLOW";
+  return { verdict, hardBlocks, transferTaxFloorApplied, activeFeeBps };
+}

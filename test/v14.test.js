@@ -1,0 +1,612 @@
+// SolScope v1.4.0 Comprehensive Regression, Cross-Runtime Parity & Collateral-Freeze Suite (30 tests -> 210/210)
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { execFileSync } from "node:child_process";
+
+import { VERSION } from "../src/version.js";
+import { sha256Hex, canonicalJson, assertNoBigInt } from "../src/canonical.js";
+import { computeExecutionRisk, deriveExecutionVerdict } from "../src/risk-engine.js";
+import { decodeMintAccount } from "../src/mint-decoder.js";
+import { buildTradeTicket, ticketInputFromReport } from "../src/trade-ticket.js";
+import { buildMockInspectionReport } from "../src/inspector.js";
+import {
+  evaluateAgentPolicyGate,
+  applyGateToSession,
+  buildLazorKitPolicySpec
+} from "../src/agent-policy-gate.js";
+import {
+  inspectRawTransactionBase64,
+  evaluateSimulatedBalanceDelta,
+  HIDDEN_CPI_SIM_FIXTURE
+} from "../src/tx-firewall.js";
+import { runJudgeReplaySuite, verifyReplayChain } from "../src/replay-suite.js";
+import {
+  loadPartnerContractFixtures,
+  buildPartnerReplay
+} from "../src/partner-contracts.js";
+import { verifyAuditBundle } from "../src/audit-bundle.js";
+import { runAuditBundle } from "../src/audit-bundle-runner.js";
+import {
+  buildWalletClusterGraph,
+  auditAlertSignalsCsv,
+  followerNetReturnPct
+} from "../src/cluster-engine.js";
+import {
+  SOLSCAN_SWAP_ACTIVITY_TYPES,
+  fetchSolscanTokenBundle
+} from "../src/solscan-client.js";
+import { fetchBirdeyeTokenBundle } from "../src/birdeye-client.js";
+import { redactRpcUrl, detectRpcProvider } from "../src/rpc-client.js";
+import { MCP_TOOLS, handleMcpRequest } from "../src/mcp-server.js";
+import { runMcpTokenBenchmark } from "../src/mcp-benchmark.js";
+import { createSolScopeServer } from "../src/server.js";
+
+function loadBrowserCoreV14() {
+  const src = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
+  const idx = src.indexOf("function renderTradeTicket(");
+  const sb = src.indexOf("// --- Interactive Build & Break Tx Sandbox");
+  const se = src.indexOf("let sandboxChainHead");
+  assert.ok(idx > 0 && sb > idx && se > sb);
+  const names = [
+    "sha256HexSync", "canonicalJson", "runJudgeReplayCore", "verifyReplayChain",
+    "auditCsvBrowser", "CSV_SAMPLE_SIGNALS", "CSV_SAMPLE_TRADES",
+    "evaluateAgentPolicyGate", "applyGateToSession", "buildLazorKitPolicySpec",
+    "analyzeRawBase64Browser", "TX_PRESETS", "HIDDEN_CPI_SIM_FIXTURE",
+    "decodeMintBinary", "computeBrowserRisk", "computeUnifiedRisk",
+    "deriveExecutionVerdict", "toUnifiedMintInfo", "TOKEN_2022_ID",
+    "buildSandboxTxB64", "buildTlvByteMap", "buildSyntheticMintBytes",
+    "transferFeePayload", "buildTxFlowModel", "buildTxFlowSpec",
+    "svgSpecToString", "buildFollowerChartSpec", "buildTlvXraySpec",
+    "buildJupiterQuoteUrl", "fetchJupiterExitQuotes", "buildTradeTicketCore",
+    "buildTokenReceiptData", "nextTourIndex"
+  ].join(",");
+  const sandbox = {
+    globalThis: {}, console, BigInt, Uint8Array, DataView, Map, Set, Math,
+    Number, String, Array, Object, Boolean, RegExp, Date, Error,
+    AbortController, setTimeout, clearTimeout, URL,
+    atob: (b) => Buffer.from(b, "base64").toString("binary"),
+    btoa: (s) => Buffer.from(s, "binary").toString("base64")
+  };
+  vm.runInNewContext(
+    src.slice(0, idx) + "\n" + src.slice(sb, se) + `\n;globalThis.__v14 = { ${names} };`,
+    sandbox
+  );
+  return sandbox.globalThis.__v14;
+}
+
+function loadBrowserHelperModules() {
+  const sb = {
+    console, BigInt, Uint8Array, DataView, Map, Set, Math, Number, String,
+    Array, Object, Boolean, RegExp, Date, Error, URL,
+    atob: (b) => Buffer.from(b, "base64").toString("binary"),
+    btoa: (s) => Buffer.from(s, "binary").toString("base64")
+  };
+  sb.globalThis = sb;
+  for (const f of ["docs/receipt-card.js", "docs/partner-fixtures.js", "docs/audit-bundle.js"]) {
+    vm.runInNewContext(fs.readFileSync(path.resolve(f), "utf8"), sb);
+  }
+  return sb;
+}
+
+const B = loadBrowserCoreV14();
+const H = loadBrowserHelperModules();
+
+// --- PILLAR 1: Cross-Runtime Risk Parity, Jupiter Quotes & MCP Sync ---
+
+test("v1.4 [1/30]: Browser sha256HexSync & canonicalJson match Node crypto bit-for-bit", () => {
+  for (const s of ["", "abc", "SolScope v1.4.0 ✓ 🚀", "x".repeat(1200)]) {
+    assert.equal(B.sha256HexSync(s), sha256Hex(s));
+  }
+  const obj = { z: 1, a: [3, { y: "hi", x: null }], m: true };
+  assert.equal(B.canonicalJson(obj), canonicalJson(obj));
+});
+
+test("v1.4 [2/30]: Cross-runtime Browser = CLI unified risk parity across 9 mint archetypes", () => {
+  const cases = [
+    { mint: "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", mintAuthority: "Auth1111111111111111111111111111111111111111", freezeAuthority: "Auth1111111111111111111111111111111111111111", isToken2022: true, permanentDelegate: "Auth1111111111111111111111111111111111111111", transferFeeBps: 0, liq: 18_400_000, rt10k: 5 },
+    { mint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", mintAuthority: "Auth1111111111111111111111111111111111111111", freezeAuthority: "Auth1111111111111111111111111111111111111111", isToken2022: true, permanentDelegate: "Auth1111111111111111111111111111111111111111", transferFeeBps: 0, liq: 2_350_000, rt10k: 40 },
+    { mint: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", mintAuthority: "Auth1111111111111111111111111111111111111111", freezeAuthority: "Auth1111111111111111111111111111111111111111", isToken2022: true, permanentDelegate: "Auth1111111111111111111111111111111111111111", transferFeeBps: 0, liq: 37_650_000, rt10k: 2 },
+    { mint: "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo", mintAuthority: null, freezeAuthority: null, isToken2022: true, transferFeeBps: 269, liq: 234_400, rt10k: 650 },
+    { mint: "68ZWJjjnC6f6r6x9h9v5q5a5z5x5c5v5b5n5m5ZdTXKa", mintAuthority: null, freezeAuthority: null, isToken2022: true, transferFeeBps: 300, liq: 8_100, rt10k: 5500 },
+    { mint: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", mintAuthority: "6iQKfEyhr3bZMotVkW6beNZz5CPAkiwvgV2CTje9pVSS", freezeAuthority: null, isToken2022: false, transferFeeBps: 0, liq: 20_000_000, rt10k: 3 },
+    { mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", mintAuthority: null, freezeAuthority: null, isToken2022: false, transferFeeBps: 0, liq: 11_520_000, rt10k: 8 },
+    { mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", mintAuthority: null, freezeAuthority: null, isToken2022: false, transferFeeBps: 0, liq: 615_200, rt10k: 12 },
+    { mint: "MultiDanger111111111111111111111111111111111", mintAuthority: "Auth1111111111111111111111111111111111111111", freezeAuthority: "Auth1111111111111111111111111111111111111111", isToken2022: true, permanentDelegate: "Auth1111111111111111111111111111111111111111", transferFeeBps: 500, isNonTransferable: true, isPaused: true, liq: 4_000, rt10k: 8000 }
+  ];
+  for (const c of cases) {
+    const mintInfo = {
+      mint: c.mint,
+      mintAuthority: c.mintAuthority,
+      freezeAuthority: c.freezeAuthority,
+      isToken2022: c.isToken2022,
+      extensions: [],
+      extensionSummary: {
+        hasActiveTransferFee: c.transferFeeBps > 0,
+        transferFeeBps: c.transferFeeBps,
+        permanentDelegate: c.permanentDelegate || null,
+        isNonTransferable: Boolean(c.isNonTransferable),
+        isPaused: Boolean(c.isPaused),
+        defaultAccountState: null,
+        transferHookProgram: null,
+        hasConfidentialTransfers: false,
+        hasMintCloseAuthority: false,
+        hasPermissionedBurn: false,
+        scaledUiAmount: null,
+        interestBearingRateBps: null
+      }
+    };
+    const input = {
+      mintInfo,
+      holders: { topHolders: [], effectiveTop10Pct: 18 },
+      pools: { totalLiquidityUsd: c.liq, topPoolLiquidityUsd: c.liq },
+      slippage: { effective10kRoundTripBps: c.rt10k, rows: [] },
+      jupiterMeta: { verified: c.liq >= 500_000 }
+    };
+    const nodeRisk = computeExecutionRisk(input);
+    const brRisk = B.computeUnifiedRisk(input);
+    assert.equal(brRisk.score, nodeRisk.score, `Score mismatch for ${c.mint}`);
+    assert.equal(brRisk.tier, nodeRisk.tier, `Tier mismatch for ${c.mint}`);
+    const nodeVerdict = deriveExecutionVerdict(nodeRisk, mintInfo);
+    const brVerdict = B.deriveExecutionVerdict(brRisk, mintInfo);
+    assert.equal(brVerdict.decision, nodeVerdict.decision, `Decision mismatch for ${c.mint}`);
+    if (c.transferFeeBps >= 100) assert.notEqual(brVerdict.decision, "ALLOW");
+  }
+});
+
+test("v1.4 [3/30]: Synthetic raw Token-2022 binary decodes identically in Node and Browser", () => {
+  const k = (b) => Uint8Array.from({ length: 32 }, () => b);
+  const bytes = B.buildSyntheticMintBytes({
+    supplyRaw: 10n ** 15n,
+    decimals: 6,
+    extensions: [
+      { typeId: 1, payload: B.transferFeePayload({ configAuthority: k(9), olderEpoch: 0, olderBps: 420, newerEpoch: 698, newerBps: 269, maxFee: 10n ** 12n }) }
+    ]
+  });
+  const b64 = Buffer.from(bytes).toString("base64");
+  const nDec = decodeMintAccount("CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo", b64, B.TOKEN_2022_ID, { currentEpoch: 1122 });
+  const bDec = B.decodeMintBinary(bytes, B.TOKEN_2022_ID, 1122);
+  assert.equal(nDec.extensionSummary.transferFeeBps, 269);
+  assert.equal(bDec.transferFeeBps, 269);
+});
+
+test("v1.4 [4/30]: Shared 3-Second Trade Ticket builds identical structure across Node & Browser", () => {
+  const rep = buildMockInspectionReport("SOLC");
+  const tNode = buildTradeTicket(rep);
+  const tBr = B.buildTradeTicketCore(ticketInputFromReport(rep));
+  assert.equal(tNode.verdict, tBr.verdict);
+  assert.equal(tNode.riskScore, tBr.riskScore);
+  assert.equal(tNode.drain.value, tBr.drain.value);
+  assert.equal(tNode.tax.value, tBr.tax.value);
+  assert.equal(tNode.cabal.value, tBr.cabal.value);
+});
+
+test("v1.4 [5/30]: Browser Jupiter Lite Quote URL builder & graceful abort/offline fallback", async () => {
+  const url = B.buildJupiterQuoteUrl("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", "1000000000");
+  assert.match(url, /^https:\/\/lite-api\.jup\.ag\/swap\/v1\/quote\?/);
+  assert.match(url, /amount=1000000000/);
+  const res = await B.fetchJupiterExitQuotes("2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", {
+    fetchImpl: async () => { throw new Error("network disabled in unit test"); },
+    timeoutMs: 200
+  });
+  assert.equal(res.status, "unavailable");
+  assert.equal(res.rows.every((r) => r.available === false), true);
+});
+
+test("v1.4 [6/30]: MCP server exposes 9 tools, supports solscope_inspect_token alias, 16-rule desc & mock guard", async () => {
+  assert.equal(MCP_TOOLS.length, 9);
+  assert.ok(MCP_TOOLS.some((t) => t.name === "solscope_audit_bundle"));
+  const t1 = MCP_TOOLS.find((t) => t.name === "solscope_check_token");
+  assert.match(t1.description, /16-rule/);
+  assert.doesNotMatch(t1.description, /14-rule/);
+
+  const aliasRes = await handleMcpRequest({
+    jsonrpc: "2.0", id: 101, method: "tools/call",
+    params: { name: "solscope_inspect_token", arguments: { mint: "SOLC", mock: true } }
+  });
+  assert.ok(!aliasRes.error && !aliasRes.result?.isError);
+  const aliasData = JSON.parse(aliasRes.result.content[0].text);
+  assert.equal(aliasData.sym, "SOLC");
+
+  const guardRes = await handleMcpRequest({
+    jsonrpc: "2.0", id: 102, method: "tools/call",
+    params: { name: "solscope_lazorkit_guard", arguments: { mint: "SOLC", mock: true, amountUsd: 500 } }
+  });
+  assert.ok(!guardRes.error && !guardRes.result?.isError);
+  const guardData = JSON.parse(guardRes.result.content[0].text);
+  assert.equal(guardData.advisoryOnly, true);
+});
+
+// --- PILLAR 2: Enforceable Agent Policy Gate, DRN-008 Balance-Delta, 12/12 Replay & Tamper Check ---
+
+test("v1.4 [7/30]: Agent Policy Gate enforces maxSolPerTx, dailySolCap, reserve floor, allowlist & Kill Switch", async () => {
+  const safeTx = await inspectRawTransactionBase64(B.TX_PRESETS.safe);
+
+  const okGate = evaluateAgentPolicyGate(safeTx, {}, { walletSolBalance: 10, spentTodaySol: 0 });
+  assert.equal(okGate.decision, "ALLOW");
+  assert.equal(okGate.allowSign, true);
+  assert.equal(okGate.advisoryOnly, true);
+  assert.equal(okGate.enforcementMode, "client-signer-gate");
+
+  const killed = evaluateAgentPolicyGate(safeTx, { killSwitchActive: true }, { walletSolBalance: 10 });
+  assert.equal(killed.decision, "DENY");
+  assert.equal(killed.allowSign, false);
+  assert.equal(killed.killSwitchActive, true);
+
+  const capped = evaluateAgentPolicyGate(safeTx, { maxSolPerTx: 0.001, dailySolCap: 5 }, { walletSolBalance: 0.3, spentTodaySol: 4.999 });
+  assert.equal(capped.decision, "DENY");
+  assert.ok(capped.violations.length >= 2);
+
+  // Allowlist with a DIFFERENT recipient blocks safeTx (which sends to 9xQeWv...)
+  const allowBlocked = evaluateAgentPolicyGate(safeTx, { recipientAllowlist: ["So11111111111111111111111111111111111111112"] }, { walletSolBalance: 5 });
+  assert.equal(allowBlocked.decision, "DENY");
+  // Allowlist containing exact recipient allows safeTx
+  const allowPassed = evaluateAgentPolicyGate(safeTx, { recipientAllowlist: ["9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"] }, { walletSolBalance: 5 });
+  assert.equal(allowPassed.decision, "ALLOW");
+
+  const nextSess = applyGateToSession({ walletSolBalance: 10, spentTodaySol: 1 }, okGate);
+  assert.ok(nextSess.spentTodaySol > 1);
+});
+
+test("v1.4 [8/30]: Agent Policy Gate & LazorKit Policy Spec match bit-for-bit across Node & Browser", async () => {
+  const safeN = await inspectRawTransactionBase64(B.TX_PRESETS.safe);
+  const safeB = B.analyzeRawBase64Browser(B.TX_PRESETS.safe);
+  const pairs = [
+    [{}, { walletSolBalance: 10 }],
+    [{ killSwitchActive: true }, {}],
+    [{ maxSolPerTx: 0.001 }, { spentTodaySol: 4.999, walletSolBalance: 0.3 }],
+    [{ recipientAllowlist: ["So11111111111111111111111111111111111111112"] }, { walletSolBalance: 5 }]
+  ];
+  for (const [pol, ses] of pairs) {
+    const g1 = evaluateAgentPolicyGate(safeN, pol, ses);
+    const g2 = B.evaluateAgentPolicyGate(safeB, pol, ses);
+    assert.equal(g1.policyDigest, g2.policyDigest);
+    assert.equal(g1.decision, g2.decision);
+    assert.equal(g1.allowSign, g2.allowSign);
+  }
+  const specN = buildLazorKitPolicySpec({});
+  const specB = B.buildLazorKitPolicySpec({});
+  assert.equal(specN.advisoryOnly, true);
+  assert.equal(specN.policyDigest, specB.policyDigest);
+});
+
+test("v1.4 [9/30]: DRN-008 detects Hidden CPI simulated balance-delta mismatch", async () => {
+  const rep = await inspectRawTransactionBase64(B.TX_PRESETS.safe, { simulate: true, simulationFixture: HIDDEN_CPI_SIM_FIXTURE });
+  assert.equal(rep.verdict, "DRAINER_BLOCK");
+  assert.equal(rep.allowSign, false);
+  assert.ok(rep.findings.some((f) => f.id === "DRN-008" && f.severity === "CRITICAL"));
+  assert.equal(rep.simulation?.balanceDelta?.mismatch, true);
+});
+
+test("v1.4 [10/30]: 12/12 Judge Replay Workbench passes 100% with exact Node = Browser SHA-256 chainHead", async () => {
+  const nr = await runJudgeReplaySuite();
+  const br = B.runJudgeReplayCore();
+  assert.equal(nr.total, 12);
+  assert.equal(nr.passed, 12);
+  assert.equal(br.total, 12);
+  assert.equal(br.passed, 12);
+  assert.equal(br.chainHead, nr.chainHead);
+  for (let i = 0; i < 12; i++) {
+    assert.equal(br.entries[i].entryHash, nr.entries[i].entryHash, `Hash mismatch on scenario #${i + 1}`);
+  }
+});
+
+test("v1.4 [11/30]: Replay chain tamper verification pinpoints mutated entry #3 in both Node & Browser", async () => {
+  const nr = await runJudgeReplaySuite();
+  assert.equal(verifyReplayChain(nr.entries).ok, true);
+  assert.equal(B.verifyReplayChain(nr.entries).ok, true);
+
+  const tampered = JSON.parse(JSON.stringify(nr.entries));
+  tampered[2].final = "SAFE";
+  const vn = verifyReplayChain(tampered);
+  const vb = B.verifyReplayChain(tampered);
+  assert.equal(vn.ok, false);
+  assert.equal(vn.brokenAt, 3);
+  assert.equal(vb.ok, false);
+  assert.equal(vb.brokenAt, 3);
+});
+
+// --- PILLAR 3: Hardened Partner Clients (F10), RPC Redaction & Hash-Linked auditBundle ---
+
+test("v1.4 [12/30]: Solscan v2 queries both SWAP & AGG_TOKEN_SWAP and fails closed on 401/429", async () => {
+  assert.ok(SOLSCAN_SWAP_ACTIVITY_TYPES.includes("ACTIVITY_TOKEN_SWAP"));
+  assert.ok(SOLSCAN_SWAP_ACTIVITY_TYPES.includes("ACTIVITY_AGG_TOKEN_SWAP"));
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ success: false }) });
+  try {
+    const res = await fetchSolscanTokenBundle("2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", { apiKey: "bad-key-test" });
+    assert.equal(res.enabled, false);
+    assert.notEqual(res.mode, "hybrid-solscan");
+    assert.deepEqual(res.endpointsCalled, []);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("v1.4 [13/30]: Birdeye client fails closed on 401/429 (never claims hybrid-birdeye)", async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: false, status: 429, json: async () => ({ success: false }) });
+  try {
+    const res = await fetchBirdeyeTokenBundle("2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", { apiKey: "bad-key-test" });
+    assert.equal(res.enabled, false);
+    assert.notEqual(res.mode, "hybrid-birdeye");
+    assert.deepEqual(res.endpointsCalled, []);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("v1.4 [14/30]: RPC URL provider detection (FluxRPC/Helius/Public/Custom) & credential redaction match Node = Browser", () => {
+  const urls = [
+    ["https://mainnet.helius-rpc.com/?api-key=SECRET123", "Helius"],
+    ["https://user:pw@eu.fluxrpc.com/abc", "FluxRPC"],
+    ["https://x.quiknode.pro/0123456789abcdef0123456789abcdef/", "Custom RPC"],
+    ["https://solana-rpc.publicnode.com", "Solana Public RPC"]
+  ];
+  for (const [u, expectedProvider] of urls) {
+    const rN = redactRpcUrl(u);
+    const rB = H.SolScopeBundle.redactRpcUrl(u);
+    assert.equal(rN, rB);
+    assert.doesNotMatch(rN, /SECRET123|user:pw|0123456789abcdef/);
+    assert.equal(detectRpcProvider(u), expectedProvider);
+    assert.equal(H.SolScopeBundle.detectRpcProvider(u), expectedProvider);
+  }
+});
+
+test("v1.4 [15/30]: Offline partner contract fixtures match docs/partner-fixtures.js & replay identically in Node & Browser", () => {
+  const fx = loadPartnerContractFixtures();
+  assert.deepEqual(JSON.parse(JSON.stringify(H.SolScopePartnerFixtures)), fx);
+  const nodeReplay = buildPartnerReplay(fx);
+  const brReplay = JSON.parse(JSON.stringify(H.SolScopeBundle.buildPartnerReplay(H.SolScopePartnerFixtures)));
+  assert.deepEqual(brReplay, JSON.parse(JSON.stringify(nodeReplay)));
+  assert.equal(nodeReplay.sourceMode, "offline-contract-fixture");
+  assert.equal(nodeReplay.solscan.defi.duplicateRowsDropped, 3);
+  assert.equal(nodeReplay.solscan.defi.dedupedCount, 4);
+  assert.equal(nodeReplay.solscan.defi.beyondSafeIntegerLegs, 1);
+  assert.equal(nodeReplay.birdeye.liquidityCrossCheck.diverges, true);
+  assert.equal(nodeReplay.birdeye.liquidityCrossCheck.divergenceRatio, 2.5);
+  assert.ok(nodeReplay.birdeye.rpcAuthorityRescue.rescuedFields.includes("mintAuthority"));
+});
+
+test("v1.4 [16/30]: auditBundle seals 5 SHA-256 layers, verifies bidirectionally Node <-> Browser, and detects tampering", async () => {
+  const { bundle } = await runAuditBundle({ mint: "SOLC", mock: true, tx: "hidden-cpi", partnerFixtures: true });
+  assert.equal(bundle.schema, "solscope.audit-bundle.v1");
+  assert.equal(bundle.toolVersion, VERSION);
+  assertNoBigInt(bundle);
+  assert.equal(verifyAuditBundle(bundle).ok, true);
+  assert.equal(H.SolScopeBundle.verifyAuditBundle(JSON.parse(JSON.stringify(bundle))).ok, true);
+
+  const mutated = JSON.parse(JSON.stringify(bundle));
+  mutated.mintLayer.riskScore = 0;
+  assert.equal(verifyAuditBundle(mutated).ok, false);
+  assert.equal(H.SolScopeBundle.verifyAuditBundle(mutated).ok, false);
+
+  const brSealed = H.SolScopeBundle.sealAuditBundle({
+    subject: { mint: "x", symbol: "X", mockMode: true },
+    generatedAt: "2026-12-24T00:00:00.000Z",
+    toolVersion: VERSION,
+    mintLayer: { a: 1 },
+    clusterLayer: { b: 2 },
+    executionLayer: { included: false },
+    partnerLayer: H.SolScopeBundle.buildPartnerReplay(H.SolScopePartnerFixtures),
+    notConfirmed: [{ code: "test_gap", layer: "mintLayer", detail: "test" }]
+  });
+  assert.equal(verifyAuditBundle(JSON.parse(JSON.stringify(brSealed))).ok, true);
+});
+
+test("v1.4 [17/30]: MCP Tool #9 solscope_audit_bundle returns verifiable SHA-256 bundle (summary & full)", async () => {
+  const res = await handleMcpRequest({
+    jsonrpc: "2.0", id: 109, method: "tools/call",
+    params: { name: "solscope_audit_bundle", arguments: { mint: "SOLC", mock: true, tx: "drainer", partnerFixtures: true } }
+  });
+  assert.ok(!res.error && !res.result?.isError);
+  const parsed = JSON.parse(res.result.content[0].text);
+  assert.equal(parsed.schema, "solscope.audit-bundle.v1");
+  assert.equal(parsed.verified, true);
+  assert.match(parsed.bundleSha256, /^[0-9a-f]{64}$/);
+
+  const fullRes = await handleMcpRequest({
+    jsonrpc: "2.0", id: 110, method: "tools/call",
+    params: { name: "solscope_audit_bundle", arguments: { mint: "SOLC", mock: true, tx: "drainer", partnerFixtures: true, detail: "full" } }
+  });
+  const fullParsed = JSON.parse(fullRes.result.content[0].text);
+  assert.equal(verifyAuditBundle(fullParsed).ok, true);
+});
+
+test("v1.4 [18/30]: HTTP /api/audit-bundle serves verifiable mock bundle (200), blocks SSRF rpcUrl (400), and /live/ serves all v1.4 assets", async () => {
+  const server = createSolScopeServer();
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  try {
+    const ok = await fetch(`http://127.0.0.1:${port}/api/audit-bundle?mint=SOLC&mock=1&tx=drainer&partnerFixtures=1`);
+    assert.equal(ok.status, 200);
+    const body = await ok.json();
+    assert.equal(verifyAuditBundle(body).ok, true);
+
+    const ssrf = await fetch(`http://127.0.0.1:${port}/api/audit-bundle?mint=SOLC&mock=1&rpcUrl=http://169.254.169.254`);
+    assert.equal(ssrf.status, 400);
+
+    for (const asset of ["index.html", "live-app.js", "live-styles.css", "receipt-card.js", "partner-fixtures.js", "audit-bundle.js"]) {
+      const r = await fetch(`http://127.0.0.1:${port}/live/${asset}`);
+      assert.equal(r.status, 200, `/live/${asset} should return 200`);
+    }
+    const blocked = await fetch(`http://127.0.0.1:${port}/live/deck.pdf`);
+    assert.equal(blocked.status, 404);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("v1.4 [19/30]: CLI `solscope bundle SOLC --mock --tx drainer --partner-fixtures --json` succeeds", () => {
+  const out = execFileSync(
+    process.execPath,
+    ["bin/solscope.js", "bundle", "SOLC", "--mock", "--tx", "drainer", "--partner-fixtures", "--json"],
+    { encoding: "utf8" }
+  );
+  const parsed = JSON.parse(out);
+  assert.equal(parsed.schema, "solscope.audit-bundle.v1");
+  assert.equal(verifyAuditBundle(parsed).ok, true);
+});
+
+// --- PILLAR 4: Evidence-Bounded Cluster Forensics, Follower Replay, Receipt Card & Guided Tour ---
+
+test("v1.4 [20/30]: Cluster engine fixes null-timestamp bug, stamps VERSION 1.4.0, and tracks atMostEffectiveActors + unresolvedWallets", () => {
+  const holders = [
+    { address: "A1", owner: "O1", pct: 5, firstSeenSlot: null, fundedBy: null },
+    { address: "A2", owner: "O2", pct: 4, firstSeenSlot: null, fundedBy: null },
+    { address: "A3", owner: "O3", pct: 3, firstSeenSlot: null, fundedBy: null }
+  ];
+  const g = buildWalletClusterGraph({ topHolders: holders });
+  assert.equal(g.version, VERSION);
+  assert.equal(g.atMostEffectiveActors, 3);
+  assert.ok(Array.isArray(g.unresolvedWallets) && g.unresolvedWallets.length === 3);
+
+  // Null timestamps in trades CSV must NEVER link wallets!
+  const csvRes = auditAlertSignalsCsv({
+    signalsCsv: "token,timestamp,wallets\nT1,2026-12-20T00:00:00Z,W1;W2\n",
+    tradesCsv: "wallet,token,timestamp\nW1,X1,invalid-ts\nW2,X1,2026-12-19T00:00:00Z\nW1,X2,not-a-date\nW2,X2,2026-12-19T01:00:00Z\n"
+  });
+  assert.equal(csvRes.sybilAlertCount, 0);
+});
+
+test("v1.4 [21/30]: Strict pre-signal gating prevents post-alert trades from leaking into Sybil verdict", () => {
+  const csvRes = auditAlertSignalsCsv({
+    signalsCsv: "token,timestamp,wallets\nT1,2026-12-10T00:00:00Z,W1;W2\n",
+    tradesCsv: "wallet,token,timestamp\nW1,POST1,2026-12-15T00:00:00Z\nW2,POST1,2026-12-15T00:00:10Z\nW1,POST2,2026-12-16T00:00:00Z\nW2,POST2,2026-12-16T00:00:10Z\n"
+  });
+  assert.equal(csvRes.sybilAlertCount, 0);
+});
+
+test("v1.4 [22/30]: 8-alert bundled CSV benchmark & 2%/side Follower Outcome Replay match identically in Node & Browser", () => {
+  const sig = fs.readFileSync(path.resolve("fixtures/signals.csv"), "utf8");
+  const tr = fs.readFileSync(path.resolve("fixtures/trades.csv"), "utf8");
+  const na = auditAlertSignalsCsv({ signalsCsv: sig, tradesCsv: tr });
+  const ba = JSON.parse(JSON.stringify(B.auditCsvBrowser({ signalsCsv: sig, tradesCsv: tr })));
+  assert.deepEqual(ba, JSON.parse(JSON.stringify(na)));
+  assert.equal(na.totalAlerts, 8);
+  assert.equal(na.sybilAlertCount, 4);
+  assert.equal(B.CSV_SAMPLE_SIGNALS.trim(), sig.replace(/\r\n/g, "\n").trim());
+  assert.equal(B.CSV_SAMPLE_TRADES.trim(), tr.replace(/\r\n/g, "\n").trim());
+  assert.equal(na.followerOutcomeReplay.verdict, "SYBIL_ALERTS_UNDERPERFORM");
+  assert.ok(na.followerOutcomeReplay.cohorts.SYBIL_CLUSTER.netMedian24hPct < na.followerOutcomeReplay.cohorts.ORGANIC_UNLINKED.netMedian24hPct);
+  assert.ok(followerNetReturnPct(10, 2) < 10);
+});
+
+test("v1.4 [23/30]: 1200x630 Audit Receipt Card builds deterministic valid SVG & clean X/TG share post", () => {
+  const data = {
+    kind: "token", symbol: "USDG", name: "Global Dollar",
+    mint: "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH",
+    slot: 485061120, timestampUtc: "2026-12-24T00:00:00Z",
+    verdict: "LIMIT", riskScore: 44, riskTier: "ELEVATED",
+    cells: [
+      { label: "DRAIN / CLAWBACK", status: "warn", value: "ISSUER-CONTROLLED", detail: "Regulated issuer PermanentDelegate" },
+      { label: "TRANSFER TAX", status: "ok", value: "0% (0 bps)", detail: "Configured 0 bps" },
+      { label: "CABAL / BUNDLES", status: "unknown", value: "UNKNOWN", detail: "0/8 funder cov." },
+      { label: "EXIT COST (RT)", status: "ok", value: "LIVE $1k: 0.02%", detail: "Jupiter CLMM" }
+    ],
+    bundleSha256: "a".repeat(64)
+  };
+  const svg = H.SolScopeReceipt.buildReceiptSvgString(data);
+  assert.match(svg, /^<svg[^>]+viewBox="0 0 1200 630"/);
+  assert.match(svg, /USDG/);
+  assert.match(svg, /ISSUER-CONTROLLED/);
+  assert.match(svg, /UNKNOWN/);
+  const post = H.SolScopeReceipt.formatSocialShareText(data);
+  assert.match(post, /https:\/\/newgodev\.github\.io\/solscope\/\?mint=/);
+});
+
+// --- CREATIVE POWER BONUSES: TLV Byte-Map X-Ray, Tx Flow SVG, Follower Chart, Guided Tour & MCP Benchmark ---
+
+test("v1.4 [24/30]: Creative Bonus — Token-2022 Binary TLV Byte-Map X-Ray decodes exact byte offsets & SVG spec", () => {
+  const k = (b) => Uint8Array.from({ length: 32 }, () => b);
+  const bytes = B.buildSyntheticMintBytes({
+    supplyRaw: 10n ** 15n,
+    decimals: 6,
+    extensions: [
+      { typeId: 1, payload: B.transferFeePayload({ configAuthority: k(9), olderEpoch: 0, olderBps: 300, newerEpoch: 0, newerBps: 300, maxFee: 10n ** 12n }) }
+    ]
+  });
+  const dec = B.decodeMintBinary(bytes, B.TOKEN_2022_ID, 1122);
+  const bmap = B.buildTlvByteMap(bytes, B.TOKEN_2022_ID);
+  assert.equal(bmap.accountBytes, bytes.length);
+  assert.ok(bmap.entries.some((e) => e.offset === 166) || bmap.regions.some((r) => r.start === 166));
+  const svgStr = B.svgSpecToString(B.buildTlvXraySpec(bmap));
+  assert.match(svgStr, /^<svg/);
+  assert.match(svgStr, /TransferFeeConfig/);
+});
+
+test("v1.4 [25/30]: Creative Bonus — Visual Transaction Instruction & Lamport-Flow SVG renders danger paths", () => {
+  const drainerRep = B.analyzeRawBase64Browser(B.TX_PRESETS.drainer);
+  const model = B.buildTxFlowModel(drainerRep);
+  assert.ok(model.lanes.length >= 2);
+  const svgStr = B.svgSpecToString(B.buildTxFlowSpec(drainerRep));
+  assert.match(svgStr, /^<svg/);
+  assert.match(svgStr, /DRN-001|SetAuthority/);
+});
+
+test("v1.4 [26/30]: Creative Bonus — Follower Outcome Comparison SVG Chart renders cleanly", () => {
+  const sig = fs.readFileSync(path.resolve("fixtures/signals.csv"), "utf8");
+  const tr = fs.readFileSync(path.resolve("fixtures/trades.csv"), "utf8");
+  const audit = B.auditCsvBrowser({ signalsCsv: sig, tradesCsv: tr });
+  const svgStr = B.svgSpecToString(B.buildFollowerChartSpec(audit));
+  assert.match(svgStr, /^<svg/);
+  assert.match(svgStr, /Sybil|Organic/i);
+});
+
+test("v1.4 [27/30]: Creative Bonus — 30-Second Judge Guided Tour step indexing wraps safely", () => {
+  assert.equal(B.nextTourIndex(0, 1), 1);
+  assert.equal(B.nextTourIndex(0, -1), 0);
+  assert.equal(B.nextTourIndex(3, 1), 3);
+});
+
+test("v1.4 [28/30]: Creative Bonus — Deterministic MCP Token-Efficiency Benchmark proves >90% measured savings", async () => {
+  const bench = await runMcpTokenBenchmark();
+  assert.equal(bench.schema, "solscope.mcp-benchmark.v1");
+  assert.ok(bench.fixtures.length >= 2);
+  for (const row of bench.fixtures) {
+    assert.ok(row.savingsPct >= 90, `Expected >=90% savings for ${row.fixture}, got ${row.savingsPct}`);
+    assert.ok(row.briefBytes < row.fullBytes);
+  }
+  const cliOut = execFileSync(process.execPath, ["bin/solscope.js", "benchmark", "--json"], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(cliOut), bench);
+});
+
+// --- SECURITY & COLLATERAL-FREEZE GATES ---
+
+test("v1.4 [29/30]: Security & Classic-Script Gate — 0 unsafe DOM sinks across ALL browser JS, 0 import/export in live-app.js", () => {
+  const sinks = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"];
+  for (const dir of ["public", "docs"]) {
+    for (const fn of fs.readdirSync(path.resolve(dir))) {
+      if (!fn.endsWith(".js")) continue;
+      const src = fs.readFileSync(path.resolve(dir, fn), "utf8");
+      for (const bad of sinks) {
+        assert.equal(src.includes(bad), false, `Forbidden DOM sink "${bad}" found in ${dir}/${fn}`);
+      }
+    }
+  }
+  const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
+  assert.equal(/^\s*(import|export)\s/m.test(la), false, "docs/live-app.js must stay classic-script compatible");
+});
+
+test("v1.4 [30/30]: Collateral-Freeze Gate — package.json, version.js, docs/index.html, README.md & MAINNET_CASEBOOK.md synced to v1.4.0", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+  const idxHtml = fs.readFileSync(path.resolve("docs/index.html"), "utf8");
+  const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
+  const casebook = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
+
+  assert.equal(VERSION, "1.4.0");
+  assert.equal(pkg.version, "1.4.0");
+  assert.doesNotMatch(idxHtml, /__TESTCOUNT__/);
+  assert.match(idxHtml, /v1\.4\.0/);
+  assert.match(idxHtml, /210 \/ 210 PASS/);
+  assert.match(idxHtml, /9-Tool AI Agent MCP Server/);
+  assert.match(readme, /SolScope v1\.4\.0/);
+  assert.match(readme, /210%2F210_PASS|210 \/ 210/);
+  assert.match(readme, /solscope_audit_bundle/);
+  assert.match(casebook, /SolScope v1\.4\.0/);
+  for (const doc of [idxHtml, readme, casebook]) {
+    assert.doesNotMatch(doc, /155 \/ 155|155\/155|14-rule/);
+  }
+});

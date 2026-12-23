@@ -3,6 +3,8 @@
 //   - Default detail="brief" emits a compact decision packet including 5-state signal counts.
 //   - Batch tool screens up to 10 mints in a single round-trip.
 //   - v0.6.0 adds solscope_scan_tokens for Launchpad new-token radar screening.
+//   - v1.4.0 adds tool #9 solscope_audit_bundle (hash-linked cross-layer proof packet), an enforceable agent
+//     policy gate on solscope_inspect_tx, and the backward-compatible alias solscope_inspect_token -> solscope_check_token.
 
 import { inspectToken } from "./inspector.js";
 import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
@@ -13,7 +15,12 @@ import { auditAlertSignalsCsv } from "./cluster-engine.js";
 import { inspectTransaction } from "./tx-firewall.js";
 import { buildAnalystBrief } from "./analyst-brief.js";
 import { scanTokens } from "./solscan-client.js";
+import { evaluateAgentPolicyGate } from "./agent-policy-gate.js";
+import { runAuditBundle, summarizeAuditBundle } from "./audit-bundle-runner.js";
 import { VERSION } from "./version.js";
+
+/** Backward-compatible tool-name aliases accepted by the dispatcher (never listed twice in tools/list). */
+export const MCP_TOOL_ALIASES = Object.freeze({ solscope_inspect_token: "solscope_check_token" });
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 
@@ -21,7 +28,7 @@ export const MCP_TOOLS = Object.freeze([
   {
     name: "solscope_check_token",
     description:
-      "Audit a Solana SPL/Token-2022 mint (authorities, TLV extensions, 1-hop PDA holders, 14-rule 5-state signals, wash volume, exit slippage). Defaults to token-frugal brief mode (~85-95% fewer tokens).",
+      "Audit a Solana SPL/Token-2022 mint (authorities, TLV extensions, 1-hop PDA holders, 16-rule 5-state signals, wash volume, exit slippage). Defaults to token-frugal brief mode (~85-95% fewer tokens).",
     inputSchema: {
       type: "object",
       properties: {
@@ -51,7 +58,8 @@ export const MCP_TOOLS = Object.freeze([
           type: "string",
           enum: ["agent-wallet", "strict-listing", "defi-collateral", "regulated-stable"],
           description: "Policy preset (default agent-wallet)."
-        }
+        },
+        mock: { type: "boolean", description: "Use deterministic offline fixture mode without external network calls." }
       },
       required: ["mint"]
     }
@@ -124,13 +132,18 @@ export const MCP_TOOLS = Object.freeze([
   {
     name: "solscope_inspect_tx",
     description:
-      "Pre-sign Solana Transaction Drainer Firewall: decodes Legacy/v0 raw Base64 tx or mainnet tx signature, detecting SetAuthority takeover, System::Assign wallet hijack, unlimited Approve, and CloseAccount sweeps (SAFE/WARN/DRAINER_BLOCK).",
+      "Pre-sign Solana Transaction Drainer Firewall: decodes Legacy/v0 raw Base64 tx or mainnet tx signature, detecting SetAuthority takeover, System::Assign wallet hijack, unlimited Approve, CloseAccount sweeps and DRN-008 simulated balance-delta mismatch (SAFE/WARN/DRAINER_BLOCK). Pass `policy` to also get an enforceable client-signer policy gate decision (advisoryOnly).",
     inputSchema: {
       type: "object",
       properties: {
-        tx: { type: "string", description: "Solana mainnet tx signature, raw Base64 transaction, or mock preset (drainer|safe|v0-approve)." },
-        simulate: { type: "boolean", description: "Run live Solana RPC simulateTransaction for Base64 tx." },
-        mock: { type: "boolean", description: "Use deterministic wire-accurate synthetic fixture." }
+        tx: { type: "string", description: "Solana mainnet tx signature, raw Base64 transaction, or mock preset (drainer|safe|v0-approve|hidden-cpi|spl-transfer|daily-0.9)." },
+        simulate: { type: "boolean", description: "Run live Solana RPC simulateTransaction (accounts + innerInstructions) for Base64 tx." },
+        mock: { type: "boolean", description: "Use deterministic wire-accurate synthetic fixture." },
+        policy: {
+          type: "object",
+          description: "Optional agent signer policy: { maxSolPerTx, dailySolCap, minReserveFloorSol, maxPriorityFeeLamports, blockUnknownPrograms, recipientAllowlist[], killSwitchActive }."
+        },
+        session: { type: "object", description: "Optional session state: { spentTodaySol, walletSolBalance }." }
       }
     }
   },
@@ -144,6 +157,24 @@ export const MCP_TOOLS = Object.freeze([
         mint: { type: "string", description: "Solana mint address or preset symbol (PYUSD, BONK, RAY, USDC, or mock)." },
         mock: { type: "boolean", description: "Use deterministic offline fixture." },
         format: { type: "string", enum: ["json", "markdown"], description: "Return structured JSON or cited Markdown brief (default json)." }
+      },
+      required: ["mint"]
+    }
+  },
+  {
+    name: "solscope_audit_bundle",
+    description:
+      "Build a SHA-256 hash-linked cross-layer audit bundle (mintLayer TLV byte offsets + Trade Ticket, clusterLayer atMostEffectiveActors, executionLayer tx firewall + advisory agent policy gate, partnerLayer Solscan/Birdeye/RPC with explicit sourceMode, notConfirmed[] ledger). Returns a compact verified summary by default.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mint: { type: "string", description: "Solana mint address or preset symbol (or mock fixture such as SOLC)." },
+        mock: { type: "boolean", description: "Deterministic offline fixtures (reproducible bundleSha256, zero network)." },
+        tx: { type: "string", description: "Optional raw Base64 tx, tx signature, or fixture preset (drainer|safe|v0-approve|hidden-cpi|spl-transfer|daily-0.9)." },
+        partnerFixtures: { type: "boolean", description: "Replay offline Solscan v2 / Birdeye contract fixtures into partnerLayer." },
+        policy: { type: "object", description: "Optional agent signer policy applied when tx is supplied." },
+        session: { type: "object", description: "Optional session state: { spentTodaySol, walletSolBalance }." },
+        detail: { type: "string", enum: ["brief", "full"], description: "brief (default) = verified summary; full = entire bundle JSON." }
       },
       required: ["mint"]
     }
@@ -247,7 +278,8 @@ export async function handleMcpRequest(msg, deps = {}) {
         return { jsonrpc: "2.0", id: msg.id, result: { tools: MCP_TOOLS } };
 
       case "tools/call": {
-        const name = msg.params?.name;
+        const requestedName = msg.params?.name;
+        const name = Object.hasOwn(MCP_TOOL_ALIASES, String(requestedName)) ? MCP_TOOL_ALIASES[requestedName] : requestedName;
         const args = msg.params?.arguments || {};
 
         if (name === "solscope_check_token") {
@@ -269,7 +301,9 @@ export async function handleMcpRequest(msg, deps = {}) {
 
         if (name === "solscope_lazorkit_guard") {
           if (!args.mint) throw new Error("Missing required argument: mint");
-          const report = await inspectFn(String(args.mint), { enableLiveQuotes: true });
+          const guardInspectOpts = { enableLiveQuotes: true };
+          if (args.mock === true) guardInspectOpts.mock = true;
+          const report = await inspectFn(String(args.mint), guardInspectOpts);
           const guard = evaluateLazorKitGuard(report, {
             amountUsd: args.amountUsd,
             action: args.action,
@@ -438,6 +472,20 @@ export async function handleMcpRequest(msg, deps = {}) {
             summary: txReport.summary,
             flags: txReport.findings.map((f) => `${f.id}:${f.title}`)
           };
+          if (args.policy !== undefined || args.session !== undefined) {
+            const gate = evaluateAgentPolicyGate(txReport, args.policy || {}, args.session || {});
+            compact.gate = {
+              advisoryOnly: true,
+              enforcementMode: gate.enforcementMode,
+              decision: gate.decision,
+              allowSign: gate.allowSign,
+              killSwitchActive: gate.killSwitchActive,
+              violations: gate.violations.map((v) => v.code),
+              projectedDailySpendSol: gate.projectedDailySpendSol,
+              remainingDailySol: gate.remainingDailySol,
+              policyDigest: gate.policyDigest
+            };
+          }
           return {
             jsonrpc: "2.0",
             id: msg.id,
@@ -472,10 +520,32 @@ export async function handleMcpRequest(msg, deps = {}) {
           };
         }
 
+        if (name === "solscope_audit_bundle") {
+          const mint = String(args?.mint || "").trim();
+          if (!mint) throw new Error("Missing required argument: mint");
+          const { bundle, verification } = await runAuditBundle(
+            {
+              mint,
+              mock: Boolean(args.mock),
+              tx: args.tx,
+              partnerFixtures: Boolean(args.partnerFixtures),
+              policy: args.policy,
+              session: args.session
+            },
+            { inspectToken: inspectFn }
+          );
+          const payload = args.detail === "full" ? { ...bundle, verification: { ok: verification.ok, brokenAt: verification.brokenAt } } : summarizeAuditBundle(bundle, verification);
+          return {
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { content: [{ type: "text", text: JSON.stringify(payload) }] }
+          };
+        }
+
         return {
           jsonrpc: "2.0",
           id: msg.id,
-          error: { code: -32601, message: `Unknown tool: ${name}` }
+          error: { code: -32601, message: `Unknown tool: ${requestedName}` }
         };
       }
 

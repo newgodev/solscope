@@ -8,11 +8,12 @@
 //   - DRN-005: StakeProgram::Authorize (stake withdrawer/staker hijack)
 //   - DRN-006: Large native SOL drain (> 1 SOL transfer) or multi-transfer sweep
 //   - DRN-007: Unverified / unknown custom program invocation or opaque v0 ALT lookup
-//   - DRN-008: Live RPC simulation failure / runtime revert
+//   - DRN-008: Live RPC simulation failure / runtime revert, AND (v1.4.0) SIMULATED_BALANCE_MISMATCH:
+//              simulated pre/post balance loss materially exceeds the decoded instruction outflow (hidden CPI drain)
 
 import { createHash } from "node:crypto";
 import { decodeBase58, encodeBase58, isValidSolanaAddress } from "./base58.js";
-import { fetchParsedTransactionRpc, simulateTransactionRpc } from "./rpc-client.js";
+import { fetchParsedTransactionRpc, fetchPreSimulationAccounts, simulateTransactionRpc } from "./rpc-client.js";
 import { VERSION } from "./version.js";
 
 export const KNOWN_PROGRAMS = Object.freeze({
@@ -49,6 +50,250 @@ const AUTHORITY_TYPES = Object.freeze({
 
 const UNLIMITED_APPROVE_THRESHOLD = 1_000_000_000_000_000n; // >= 10^15 raw units
 const LARGE_SOL_LAMPORTS = 1_000_000_000n; // 1 SOL
+const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
+const LAMPORTS_PER_SIGNATURE = 5000n;
+const DEFAULT_CU_PER_INSTRUCTION = 200_000n;
+const MAX_CU_PER_TX = 1_400_000n;
+
+/** v1.4.0 — DRN-008 balance-delta materiality: rent for a few new accounts (0.01 SOL) on top of exact fees. */
+export const SIM_DELTA_TOLERANCE_LAMPORTS = 10_000_000n;
+
+function lamportsToSolNumber(lamports) {
+  const big = BigInt(lamports);
+  const neg = big < 0n;
+  const abs = neg ? -big : big;
+  const whole = abs / 1_000_000_000n;
+  const frac = abs % 1_000_000_000n;
+  const n = Number(whole) + Number(frac) / 1e9;
+  return neg ? -n : n;
+}
+
+/**
+ * v1.4.0 — Structured, exact (BigInt-string) outflow summary decoded purely from wire instructions.
+ * This is what the Agent Policy Gate enforces limits against, and what DRN-008 compares to simulation.
+ */
+export function extractDecodedOutflow(decoded) {
+  const keys = decoded?.accountKeys || [];
+  const numSigners = Number(decoded?.header?.numRequiredSignatures || 1);
+  const signers = new Set(keys.slice(0, Math.max(1, numSigners)));
+  const feePayer = decoded?.feePayer || keys[0] || null;
+  let solOut = 0n;
+  let cuLimit = null;
+  let cuPriceMicro = null;
+  let nonBudgetIx = 0;
+  const solTransfers = [];
+  const tokenTransfers = [];
+  const unknownPrograms = [];
+  const programs = [];
+
+  for (const ix of decoded?.instructions || []) {
+    const data = ix.data instanceof Uint8Array ? ix.data : new Uint8Array(0);
+    const info = KNOWN_PROGRAMS[ix.programId];
+    if (!programs.includes(ix.programId)) programs.push(ix.programId);
+    if (!(info && info.trusted) && !unknownPrograms.includes(ix.programId)) unknownPrograms.push(ix.programId);
+    if (ix.programId !== COMPUTE_BUDGET_PROGRAM) nonBudgetIx += 1;
+
+    if (ix.programId === COMPUTE_BUDGET_PROGRAM && data.length >= 1) {
+      if (data[0] === 2 && data.length >= 5) cuLimit = BigInt(readU32LE(data, 1));
+      else if (data[0] === 3 && data.length >= 9) cuPriceMicro = readU64LE(data, 1);
+    } else if (ix.programId === SYSTEM_PROGRAM && data.length >= 12) {
+      const disc = readU32LE(data, 0);
+      if (disc === 2 || disc === 0) {
+        const lamports = readU64LE(data, 4);
+        const from = ix.accounts[0] || null;
+        const to = ix.accounts[1] || null;
+        const leavesSigners = signers.has(from) && !signers.has(to);
+        if (leavesSigners) solOut += lamports;
+        solTransfers.push({
+          kind: disc === 2 ? "System::Transfer" : "System::CreateAccount",
+          from,
+          to,
+          lamports: lamports.toString(),
+          countedAsOutflow: leavesSigners
+        });
+      }
+    } else if (TOKEN_PROGRAMS.has(ix.programId) && data.length >= 9 && (data[0] === 3 || data[0] === 12)) {
+      const checked = data[0] === 12;
+      const amount = readU64LE(data, 1);
+      tokenTransfers.push({
+        kind: checked ? "TransferChecked" : "Transfer",
+        source: ix.accounts[0] || null,
+        mint: checked ? ix.accounts[1] || null : null,
+        destination: ix.accounts[checked ? 2 : 1] || null,
+        authority: ix.accounts[checked ? 3 : 2] || null,
+        amountRaw: amount.toString(),
+        decimals: checked && data.length >= 10 ? data[9] : null
+      });
+    }
+  }
+
+  const effectiveCuLimit = cuLimit !== null ? cuLimit : (() => {
+    const d = DEFAULT_CU_PER_INSTRUCTION * BigInt(Math.max(1, nonBudgetIx));
+    return d > MAX_CU_PER_TX ? MAX_CU_PER_TX : d;
+  })();
+  const priorityFee = cuPriceMicro !== null ? (cuPriceMicro * effectiveCuLimit + 999_999n) / 1_000_000n : 0n;
+  const signatureFee = LAMPORTS_PER_SIGNATURE * BigInt(Math.max(1, numSigners));
+  const recipients = [];
+  for (const t of solTransfers) if (t.countedAsOutflow && t.to && !recipients.includes(t.to)) recipients.push(t.to);
+  for (const t of tokenTransfers) if (t.destination && !recipients.includes(t.destination)) recipients.push(t.destination);
+
+  return {
+    feePayer,
+    solOutLamports: solOut.toString(),
+    solOutSol: lamportsToSolNumber(solOut),
+    solTransfers,
+    tokenTransfers,
+    recipients,
+    computeUnitLimit: cuLimit !== null ? Number(cuLimit) : null,
+    computeUnitPriceMicroLamports: cuPriceMicro !== null ? cuPriceMicro.toString() : null,
+    priorityFeeLamports: priorityFee.toString(),
+    signatureFeeLamports: signatureFee.toString(),
+    unknownPrograms,
+    programs
+  };
+}
+
+/** Read the u64 token amount (offset 64) out of a base64 SPL Token / Token-2022 token account, or null. */
+export function decodeTokenAmountFromAccountData(base64Data) {
+  if (typeof base64Data !== "string" || !base64Data) return null;
+  const buf = Buffer.from(base64Data, "base64");
+  if (buf.length < 72) return null;
+  return buf.readBigUInt64LE(64).toString();
+}
+
+function accountRowsToState(rows) {
+  const lamportsByAddress = {};
+  const tokenAmountByAddress = {};
+  for (const r of rows || []) {
+    if (!r || !r.address) continue;
+    lamportsByAddress[r.address] = String(r.lamports ?? 0);
+    const data = Array.isArray(r.data) ? r.data[0] : r.data;
+    if (r.owner && TOKEN_PROGRAMS.has(r.owner)) {
+      const amt = decodeTokenAmountFromAccountData(data);
+      if (amt !== null) tokenAmountByAddress[r.address] = amt;
+    }
+    if (r.tokenAmountRaw !== undefined && r.tokenAmountRaw !== null) tokenAmountByAddress[r.address] = String(r.tokenAmountRaw);
+  }
+  return { lamportsByAddress, tokenAmountByAddress };
+}
+
+/**
+ * v1.4.0 — DRN-008 core: compare decoded expected SOL/token outflow vs simulated pre/post balance deltas.
+ * Pure + deterministic (all math in BigInt, all outputs strings/numbers). `pre` / `post` are
+ * `{ lamportsByAddress: { [addr]: string }, tokenAmountByAddress: { [addr]: string } }`.
+ */
+export function evaluateSimulatedBalanceDelta({ decodedOutflow, pre, post, toleranceLamports = SIM_DELTA_TOLERANCE_LAMPORTS } = {}) {
+  const feePayer = decodedOutflow?.feePayer || null;
+  const preLam = pre?.lamportsByAddress?.[feePayer];
+  const postLam = post?.lamportsByAddress?.[feePayer];
+  if (!feePayer || preLam === undefined || postLam === undefined) {
+    return { evaluated: false, reason: "fee_payer_pre_or_post_balance_unavailable", mismatch: false, tokenMismatches: [] };
+  }
+  const preBig = BigInt(preLam);
+  const postBig = BigInt(postLam);
+  const decodedSol = BigInt(decodedOutflow.solOutLamports || "0");
+  const fees = BigInt(decodedOutflow.signatureFeeLamports || "5000") + BigInt(decodedOutflow.priorityFeeLamports || "0");
+  const tol = BigInt(toleranceLamports);
+  const simulatedLoss = preBig - postBig; // > 0 means the fee payer lost SOL
+  const unexplained = simulatedLoss - decodedSol - fees;
+  const solMismatch = unexplained > tol;
+
+  const tokenMismatches = [];
+  const decodedBySource = new Map();
+  for (const t of decodedOutflow.tokenTransfers || []) {
+    if (!t.source) continue;
+    decodedBySource.set(t.source, (decodedBySource.get(t.source) || 0n) + BigInt(t.amountRaw || "0"));
+  }
+  for (const [addr, preAmt] of Object.entries(pre?.tokenAmountByAddress || {})) {
+    const postAmt = post?.tokenAmountByAddress?.[addr];
+    if (postAmt === undefined) continue;
+    const loss = BigInt(preAmt) - BigInt(postAmt);
+    const decodedTok = decodedBySource.get(addr) || 0n;
+    if (loss > decodedTok) {
+      tokenMismatches.push({
+        account: addr,
+        decodedOutRaw: decodedTok.toString(),
+        simulatedOutRaw: loss.toString(),
+        unexplainedRaw: (loss - decodedTok).toString()
+      });
+    }
+  }
+
+  const mismatch = solMismatch || tokenMismatches.length > 0;
+  const decodedSolNum = lamportsToSolNumber(decodedSol);
+  const deltaSolNum = lamportsToSolNumber(postBig - preBig);
+  return {
+    evaluated: true,
+    feePayer,
+    preLamports: preBig.toString(),
+    postLamports: postBig.toString(),
+    decodedSolOutLamports: decodedSol.toString(),
+    feeLamports: fees.toString(),
+    toleranceLamports: tol.toString(),
+    simulatedSolDeltaLamports: (postBig - preBig).toString(),
+    unexplainedSolLossLamports: (unexplained > 0n ? unexplained : 0n).toString(),
+    decodedSolOut: decodedSolNum,
+    simulatedSolDelta: deltaSolNum,
+    tokenMismatches,
+    mismatch,
+    summary: `Decoded: ${decodedSolNum.toFixed(2)} SOL vs Simulated Post-Balance Delta: ${deltaSolNum.toFixed(2)} SOL${mismatch ? " -> DRN-008 BLOCK" : " -> within fee + rent tolerance"}`
+  };
+}
+
+function balanceMismatchFinding(delta) {
+  const tokenNote = delta.tokenMismatches.length > 0
+    ? ` ${delta.tokenMismatches.length} token account(s) lose more raw units than any decoded transfer authorizes.`
+    : "";
+  return {
+    id: "DRN-008",
+    code: "SIMULATED_BALANCE_MISMATCH",
+    severity: "CRITICAL",
+    points: 60,
+    title: "Simulated Balance Mismatch (Hidden CPI Outflow)",
+    detail: `${delta.summary}. Simulation drains ${lamportsToSolNumber(delta.unexplainedSolLossLamports).toFixed(4)} SOL that no decoded top-level instruction accounts for (beyond fees + ${lamportsToSolNumber(delta.toleranceLamports).toFixed(2)} SOL rent tolerance).${tokenNote}`
+  };
+}
+
+/**
+ * v1.4.0 — Deterministic OFFLINE simulateTransaction-shaped fixture for the "hidden CPI drain" scenario
+ * (Judge Replay #12 / `solscope tx hidden-cpi --mock`). It is a synthetic fixture, never a live RPC response.
+ */
+export const HIDDEN_CPI_SIM_FIXTURE = Object.freeze({
+  label: "offline-fixture:hidden-cpi-balance-delta",
+  pre: [{ address: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", lamports: 10_000_000_000, owner: "11111111111111111111111111111111", data: "" }],
+  value: {
+    err: null,
+    unitsConsumed: 48211,
+    logs: [
+      "Program 11111111111111111111111111111111 invoke [1]",
+      "Program 11111111111111111111111111111111 success",
+      "Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 invoke [1]",
+      "Program 11111111111111111111111111111111 invoke [2]",
+      "Program 11111111111111111111111111111111 success",
+      "Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 success"
+    ],
+    accounts: [{ lamports: 5_750_000_000, owner: "11111111111111111111111111111111", data: ["", "base64"], executable: false, rentEpoch: 0 }],
+    innerInstructions: [
+      {
+        index: 1,
+        instructions: [
+          {
+            program: "system",
+            programId: "11111111111111111111111111111111",
+            parsed: {
+              type: "transfer",
+              info: {
+                source: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+                destination: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+                lamports: 4_239_995_000
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+});
 
 function readCompactU16(buf, offset) {
   let val = 0;
@@ -413,6 +658,109 @@ function analyzeCompiledInstruction(ix, feePayer) {
 }
 
 /**
+ * Analyze ONE jsonParsed instruction (top-level or inner CPI) into action/detail + drainer findings.
+ * Shared by mainnet signature lookups AND (v1.4.0) simulateTransaction innerInstructions.
+ */
+function analyzeParsedInstruction(ix, feePayer) {
+  const programId = ix.programId || "";
+  const progInfo = KNOWN_PROGRAMS[programId] || { name: ix.program || `Unknown (${shortAddr(programId)})`, trusted: false };
+  const parsed = ix.parsed;
+  let action = parsed?.type ? `${ix.program || "prog"}::${parsed.type}` : "Invoke";
+  let detail = `${progInfo.name}`;
+  const ixFindings = [];
+
+  if (parsed && typeof parsed === "object") {
+    const t = parsed.type;
+    const info = parsed.info || {};
+    if (t === "setAuthority" && info.newAuthority) {
+      const isOwner = info.authorityType === "accountOwner" || info.authorityType === "closeAccount";
+      detail = `SetAuthority(${info.authorityType}) on ${shortAddr(info.account || info.mint)} -> ${shortAddr(info.newAuthority)}`;
+      ixFindings.push({
+        id: "DRN-001",
+        severity: isOwner ? "CRITICAL" : "HIGH",
+        points: isOwner ? 60 : 35,
+        title: `Token SetAuthority (${info.authorityType})`,
+        detail
+      });
+    } else if (t === "assign" && info.owner) {
+      detail = `System::Assign ${shortAddr(info.account)} -> ${shortAddr(info.owner)}`;
+      ixFindings.push({
+        id: "DRN-002",
+        severity: "CRITICAL",
+        points: 55,
+        title: "Wallet Ownership Hijack (System::Assign)",
+        detail
+      });
+    } else if (t === "approve" || t === "approveChecked") {
+      const amt = BigInt(String(info.amount || info.tokenAmount?.amount || "0"));
+      const isUnl = amt >= UNLIMITED_APPROVE_THRESHOLD;
+      detail = `Approve delegate ${shortAddr(info.delegate)} for ${amt.toString()}`;
+      ixFindings.push({
+        id: "DRN-003",
+        severity: isUnl ? "CRITICAL" : "HIGH",
+        points: isUnl ? 45 : 25,
+        title: isUnl ? "Unlimited Token Delegate Approval" : "SPL Token Delegate Approval",
+        detail
+      });
+    } else if (t === "closeAccount" && info.destination && ((info.owner && info.destination !== info.owner) || (feePayer && info.destination !== feePayer))) {
+      detail = `CloseAccount ${shortAddr(info.account)} -> ${shortAddr(info.destination)}`;
+      ixFindings.push({
+        id: "DRN-004",
+        severity: "HIGH",
+        points: 30,
+        title: "Token Account Close to Third-Party Destination",
+        detail
+      });
+    } else if (t === "authorize" && programId === STAKE_PROGRAM) {
+      detail = `Stake::Authorize on ${shortAddr(info.stakeAccount)}`;
+      ixFindings.push({
+        id: "DRN-005",
+        severity: "CRITICAL",
+        points: 55,
+        title: "Stake Account Authority Hijack",
+        detail
+      });
+    } else if ((t === "transfer" || t === "transferChecked") && TOKEN_PROGRAMS.has(programId)) {
+      const amtStr = String(info.amount || info.tokenAmount?.uiAmountString || info.tokenAmount?.amount || "0");
+      const dest = info.destination || "unknown";
+      detail = `Token ${t} ${amtStr} -> ${shortAddr(dest)}`;
+      if (amtStr !== "0" && (!info.authority || info.authority === feePayer)) {
+        ixFindings.push({
+          id: "DRN-006",
+          severity: "MEDIUM",
+          points: 20,
+          title: `SPL Token Outflow (${t})`,
+          detail: `Transfers ${amtStr} token units to ${shortAddr(dest)}. Verify recipient before signing.`
+        });
+      }
+    } else if (t === "transfer" && programId === SYSTEM_PROGRAM) {
+      const lam = BigInt(String(info.lamports || "0"));
+      const sol = Number(lam) / 1e9;
+      detail = `Transfer ${sol.toFixed(4)} SOL (${shortAddr(info.source)} -> ${shortAddr(info.destination)})`;
+      if (lam >= LARGE_SOL_LAMPORTS && info.source === feePayer && info.destination !== feePayer) {
+        ixFindings.push({
+          id: "DRN-006",
+          severity: "MEDIUM",
+          points: 20,
+          title: `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
+          detail
+        });
+      }
+    }
+  } else if (programId && !progInfo.trusted) {
+    ixFindings.push({
+      id: "DRN-007",
+      severity: "MEDIUM",
+      points: 15,
+      title: `Unverified Program Invocation (${progInfo.name})`,
+      detail: `Invokes non-allowlisted program ${shortAddr(programId)}.`
+    });
+  }
+
+  return { programId, progInfo, action, detail, ixFindings };
+}
+
+/**
  * Analyze a Solana RPC jsonParsed transaction (from getTransaction on mainnet signature).
  */
 function analyzeParsedRpcTransaction(tx, signature) {
@@ -429,101 +777,7 @@ function analyzeParsedRpcTransaction(tx, signature) {
   const findings = [];
 
   allIxs.forEach((ix, idx) => {
-    const programId = ix.programId || "";
-    const progInfo = KNOWN_PROGRAMS[programId] || { name: ix.program || `Unknown (${shortAddr(programId)})`, trusted: false };
-    const parsed = ix.parsed;
-    let action = parsed?.type ? `${ix.program || "prog"}::${parsed.type}` : "Invoke";
-    let detail = `${progInfo.name}`;
-    const ixFindings = [];
-
-    if (parsed && typeof parsed === "object") {
-      const t = parsed.type;
-      const info = parsed.info || {};
-      if (t === "setAuthority" && info.newAuthority) {
-        const isOwner = info.authorityType === "accountOwner" || info.authorityType === "closeAccount";
-        detail = `SetAuthority(${info.authorityType}) on ${shortAddr(info.account || info.mint)} -> ${shortAddr(info.newAuthority)}`;
-        ixFindings.push({
-          id: "DRN-001",
-          severity: isOwner ? "CRITICAL" : "HIGH",
-          points: isOwner ? 60 : 35,
-          title: `Token SetAuthority (${info.authorityType})`,
-          detail
-        });
-      } else if (t === "assign" && info.owner) {
-        detail = `System::Assign ${shortAddr(info.account)} -> ${shortAddr(info.owner)}`;
-        ixFindings.push({
-          id: "DRN-002",
-          severity: "CRITICAL",
-          points: 55,
-          title: "Wallet Ownership Hijack (System::Assign)",
-          detail
-        });
-      } else if (t === "approve" || t === "approveChecked") {
-        const amt = BigInt(String(info.amount || info.tokenAmount?.amount || "0"));
-        const isUnl = amt >= UNLIMITED_APPROVE_THRESHOLD;
-        detail = `Approve delegate ${shortAddr(info.delegate)} for ${amt.toString()}`;
-        ixFindings.push({
-          id: "DRN-003",
-          severity: isUnl ? "CRITICAL" : "HIGH",
-          points: isUnl ? 45 : 25,
-          title: isUnl ? "Unlimited Token Delegate Approval" : "SPL Token Delegate Approval",
-          detail
-        });
-      } else if (t === "closeAccount" && info.destination && ((info.owner && info.destination !== info.owner) || (feePayer && info.destination !== feePayer))) {
-        detail = `CloseAccount ${shortAddr(info.account)} -> ${shortAddr(info.destination)}`;
-        ixFindings.push({
-          id: "DRN-004",
-          severity: "HIGH",
-          points: 30,
-          title: "Token Account Close to Third-Party Destination",
-          detail
-        });
-      } else if (t === "authorize" && programId === STAKE_PROGRAM) {
-        detail = `Stake::Authorize on ${shortAddr(info.stakeAccount)}`;
-        ixFindings.push({
-          id: "DRN-005",
-          severity: "CRITICAL",
-          points: 55,
-          title: "Stake Account Authority Hijack",
-          detail
-        });
-      } else if ((t === "transfer" || t === "transferChecked") && TOKEN_PROGRAMS.has(programId)) {
-        const amtStr = String(info.amount || info.tokenAmount?.uiAmountString || info.tokenAmount?.amount || "0");
-        const dest = info.destination || "unknown";
-        detail = `Token ${t} ${amtStr} -> ${shortAddr(dest)}`;
-        if (amtStr !== "0" && (!info.authority || info.authority === feePayer)) {
-          ixFindings.push({
-            id: "DRN-006",
-            severity: "MEDIUM",
-            points: 20,
-            title: `SPL Token Outflow (${t})`,
-            detail: `Transfers ${amtStr} token units to ${shortAddr(dest)}. Verify recipient before signing.`
-          });
-        }
-      } else if (t === "transfer" && programId === SYSTEM_PROGRAM) {
-        const lam = BigInt(String(info.lamports || "0"));
-        const sol = Number(lam) / 1e9;
-        detail = `Transfer ${sol.toFixed(4)} SOL (${shortAddr(info.source)} -> ${shortAddr(info.destination)})`;
-        if (lam >= LARGE_SOL_LAMPORTS && info.source === feePayer && info.destination !== feePayer) {
-          ixFindings.push({
-            id: "DRN-006",
-            severity: "MEDIUM",
-            points: 20,
-            title: `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
-            detail
-          });
-        }
-      }
-    } else if (programId && !progInfo.trusted) {
-      ixFindings.push({
-        id: "DRN-007",
-        severity: "MEDIUM",
-        points: 15,
-        title: `Unverified Program Invocation (${progInfo.name})`,
-        detail: `Invokes non-allowlisted program ${shortAddr(programId)}.`
-      });
-    }
-
+    const { programId, progInfo, action, detail, ixFindings } = analyzeParsedInstruction(ix, feePayer);
     findings.push(...ixFindings);
     analyzedIxs.push({
       index: idx,
@@ -575,7 +829,8 @@ function finalizeFirewallReport({
   altCount = 0,
   instructions = [],
   findings = [],
-  simulation = null
+  simulation = null,
+  decodedOutflow = null
 }) {
   // Deduplicate identical (id + detail) findings
   const dedup = [];
@@ -627,14 +882,15 @@ function finalizeFirewallReport({
     firewallDigest,
     findings: dedup,
     instructions,
-    simulation
+    simulation,
+    decodedOutflow
   };
 }
 
 /**
  * Inspect a raw Base64 Solana transaction (unsigned or signed) with optional live RPC simulation.
  */
-export async function inspectRawTransactionBase64(base64Tx, { simulate = false, rpcUrl } = {}) {
+export async function inspectRawTransactionBase64(base64Tx, { simulate = false, rpcUrl, simulationFixture = null } = {}) {
   const clean = String(base64Tx || "").trim().replace(/\s+/g, "");
   if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
     throw new Error("Input is not valid Base64 wire encoding");
@@ -663,25 +919,69 @@ export async function inspectRawTransactionBase64(base64Tx, { simulate = false, 
     });
   }
 
+  const decodedOutflow = extractDecodedOutflow(decoded);
   let simulation = { executed: false, err: null, computeUnitsConsumed: null };
-  if (simulate) {
-    const simRes = await simulateTransactionRpc(clean, { rpcUrl });
+  if (simulate || simulationFixture) {
+    // v1.4.0: watch the fee payer + every decoded token source so post-simulation state can be diffed.
+    const watch = [decoded.feePayer, ...decodedOutflow.tokenTransfers.map((t) => t.source)]
+      .filter((a, i, arr) => a && !String(a).startsWith("ALT_INDEX_") && arr.indexOf(a) === i)
+      .slice(0, 12);
+    let preRows = null;
+    let simRes;
+    if (simulationFixture) {
+      preRows = Array.isArray(simulationFixture.pre) ? simulationFixture.pre : [];
+      simRes = { ok: true, value: simulationFixture.value || null, endpoint: simulationFixture.label || "offline-fixture", latencyMs: 0 };
+    } else {
+      const preRes = await fetchPreSimulationAccounts(watch, { rpcUrl });
+      preRows = preRes.ok ? preRes.accounts : null;
+      simRes = await simulateTransactionRpc(clean, { rpcUrl, accountAddresses: watch, innerInstructions: true });
+    }
     if (simRes.ok && simRes.value) {
+      const v = simRes.value;
       simulation = {
         executed: true,
-        err: simRes.value.err || null,
-        computeUnitsConsumed: simRes.value.unitsConsumed ?? null,
-        logsCount: Array.isArray(simRes.value.logs) ? simRes.value.logs.length : 0,
-        endpoint: simRes.endpoint
+        err: v.err || null,
+        computeUnitsConsumed: v.unitsConsumed ?? null,
+        logsCount: Array.isArray(v.logs) ? v.logs.length : 0,
+        endpoint: simRes.endpoint,
+        source: simulationFixture ? "offline-fixture" : "live-rpc",
+        innerInstructionCount: 0,
+        balanceDelta: null
       };
-      if (simRes.value.err) {
+      if (v.err) {
         findings.push({
           id: "DRN-008",
           severity: "MEDIUM",
           points: 20,
           title: "Pre-Sign Simulation Reverted",
-          detail: `Solana RPC simulateTransaction returned error: ${JSON.stringify(simRes.value.err)}`
+          detail: `Solana RPC simulateTransaction returned error: ${JSON.stringify(v.err)}`
         });
+      }
+      // Inner (CPI) instructions returned by simulation run through the same drainer rules.
+      for (const grp of Array.isArray(v.innerInstructions) ? v.innerInstructions : []) {
+        for (const ix of grp.instructions || []) {
+          simulation.innerInstructionCount += 1;
+          const res = analyzeParsedInstruction(ix, decoded.feePayer);
+          for (const f of res.ixFindings) {
+            findings.push({ ...f, title: `[CPI] ${f.title}`, detail: `[CPI via instruction #${grp.index}] ${f.detail}` });
+          }
+        }
+      }
+      // DRN-008 SIMULATED_BALANCE_MISMATCH: decoded outflow vs simulated pre/post balance delta.
+      if (!v.err && Array.isArray(v.accounts) && preRows) {
+        const postRows = watch.map((address, i) => {
+          const acc = v.accounts[i];
+          return acc ? { address, lamports: acc.lamports, owner: acc.owner, data: acc.data } : null;
+        });
+        const delta = evaluateSimulatedBalanceDelta({
+          decodedOutflow,
+          pre: accountRowsToState(preRows),
+          post: accountRowsToState(postRows)
+        });
+        simulation.balanceDelta = delta;
+        if (delta.evaluated && delta.mismatch) findings.push(balanceMismatchFinding(delta));
+      } else if (!v.err) {
+        simulation.balanceDelta = { evaluated: false, reason: preRows ? "rpc_did_not_return_post_simulation_accounts" : "pre_simulation_balances_unavailable", mismatch: false, tokenMismatches: [] };
       }
     } else {
       simulation = { executed: false, error: simRes.error || "RPC simulation unavailable" };
@@ -697,7 +997,8 @@ export async function inspectRawTransactionBase64(base64Tx, { simulate = false, 
     altCount: decoded.addressTableLookups.length,
     instructions: analyzedIxs,
     findings,
-    simulation
+    simulation,
+    decodedOutflow
   });
 }
 
@@ -746,6 +1047,49 @@ export function buildSyntheticTransactionBase64(kind = "drainer") {
     return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("base64");
   }
 
+  if (kind === "hidden-cpi") {
+    // v1.4.0 Judge Replay #12: looks innocent to a static decoder (0.01 SOL transfer + opaque call into an
+    // allowlisted aggregator), but simulation shows a hidden CPI draining 4.24 SOL -> DRN-008.
+    const jupProg = decodeBase58("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
+    const keys = [victim, attacker, sysProg, jupProg];
+    const header = Uint8Array.from([1, 0, 2]);
+    const ix1Data = new Uint8Array(12);
+    ix1Data[0] = 2;
+    new DataView(ix1Data.buffer).setBigUint64(4, 10_000_000n, true);
+    const ix1 = Uint8Array.from([2, 2, 0, 1, ix1Data.length, ...ix1Data]);
+    const routeData = Uint8Array.from([0xe5, 0x17, 0xcb, 0x97, 0x7a, 0xe3, 0xad, 0x2a, 0x01, 0x00]);
+    const ix2 = Uint8Array.from([3, 2, 0, 1, routeData.length, ...routeData]);
+    chunks.push(header, writeCompactU16(keys.length), ...keys, blockhash, writeCompactU16(2), ix1, ix2);
+    return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("base64");
+  }
+
+  if (kind === "sol-transfer-0.9") {
+    // v1.4.0 Judge Replay #10: clean 0.9 SOL transfer (statically SAFE) used to prove the cumulative daily cap.
+    const keys = [victim, attacker, sysProg];
+    const header = Uint8Array.from([1, 0, 1]);
+    const ixData = new Uint8Array(12);
+    ixData[0] = 2;
+    new DataView(ixData.buffer).setBigUint64(4, 900_000_000n, true);
+    const ix1 = Uint8Array.from([2, 2, 0, 1, ixData.length, ...ixData]);
+    chunks.push(header, writeCompactU16(keys.length), ...keys, blockhash, writeCompactU16(1), ix1);
+    return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("base64");
+  }
+
+  if (kind === "spl-transfer") {
+    // v1.4.0 Judge Replay #9: SPL TransferChecked of 500.000000 units (6 decimals) signed by the fee payer.
+    const tokenSrc = decodeBase58("5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1");
+    const usdcMint = decodeBase58("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+    const keys = [victim, tokenSrc, usdcMint, attacker, tokenProg];
+    const header = Uint8Array.from([1, 0, 1]);
+    const ixData = new Uint8Array(10);
+    ixData[0] = 12;
+    new DataView(ixData.buffer).setBigUint64(1, 500_000_000n, true);
+    ixData[9] = 6;
+    const ix1 = Uint8Array.from([4, 4, 1, 2, 3, 0, ixData.length, ...ixData]);
+    chunks.push(header, writeCompactU16(keys.length), ...keys, blockhash, writeCompactU16(1), ix1);
+    return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("base64");
+  }
+
   // Default: "drainer" — Multi-instruction SPL SetAuthority(AccountOwner) + System::Assign wallet hijack!
   const keys = [victim, tokenAcct, attacker, tokenProg, sysProg];
   const header = Uint8Array.from([1, 0, 2]);
@@ -769,12 +1113,23 @@ export function buildSyntheticTransactionBase64(kind = "drainer") {
 /**
  * Unified entry point: inspect a live mainnet tx signature, a raw Base64 tx, OR a deterministic --mock fixture.
  */
-export async function inspectTransaction(input, { mock = false, simulate = false, rpcUrl } = {}) {
+export async function inspectTransaction(input, { mock = false, simulate = false, rpcUrl, simulationFixture = null } = {}) {
   if (mock) {
     const k = String(input || "drainer").toLowerCase();
-    const kind = k === "safe" ? "safe" : k.includes("approve") || k.includes("v0") ? "v0-approve" : "drainer";
+    const kind = k === "safe"
+      ? "safe"
+      : k.includes("hidden") || k.includes("cpi")
+        ? "hidden-cpi"
+        : k.includes("spl-transfer") || k === "spl"
+          ? "spl-transfer"
+          : k.includes("0.9") || k.includes("daily")
+            ? "sol-transfer-0.9"
+            : k.includes("approve") || k.includes("v0")
+              ? "v0-approve"
+              : "drainer";
     const b64 = buildSyntheticTransactionBase64(kind);
-    const report = await inspectRawTransactionBase64(b64, { simulate: false });
+    // hidden-cpi replays the deterministic OFFLINE simulateTransaction fixture (never a live RPC call).
+    const report = await inspectRawTransactionBase64(b64, kind === "hidden-cpi" ? { simulationFixture: HIDDEN_CPI_SIM_FIXTURE } : { simulate: false });
     return { ...report, mockMode: true, mockPreset: kind, rawBase64: b64 };
   }
 
@@ -791,5 +1146,5 @@ export async function inspectTransaction(input, { mock = false, simulate = false
     return analyzeParsedRpcTransaction(res.transaction, trimmed);
   }
 
-  return inspectRawTransactionBase64(trimmed, { simulate, rpcUrl });
+  return inspectRawTransactionBase64(trimmed, { simulate, rpcUrl, simulationFixture });
 }

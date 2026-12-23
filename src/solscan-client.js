@@ -1,9 +1,11 @@
-// SolScope v0.6.0 — Zero-Dependency Solscan Pro API v2.0 Hybrid Client & Launchpad Radar Scanner
+// SolScope v1.4.0 — Zero-Dependency Solscan Pro API v2.0 Hybrid Client & Launchpad Radar Scanner
 // Security discipline (from Superteam VN x Solscan workshop):
 //   - SOLSCAN_API_KEY lives strictly in server-side env, NEVER exposed to browsers or returned in JSON.
 //   - A failed optional Solscan request never aborts core on-chain RPC inspection; unavailable signals stay honest.
 //   - Supports 3 transparent modes:
-//       1. "hybrid-solscan" (SOLSCAN_API_KEY configured: RPC raw binary + Solscan Pro API v2 enrichment)
+//       1. "hybrid-solscan" (SOLSCAN_API_KEY configured AND at least one Solscan call actually succeeded)
+//          v1.4.0: a bad/expired key that hits 401/429 on every call degrades HONESTLY to "zero-key-fallback";
+//          `endpointsCalled` lists ONLY endpoints that returned usable data.
 //       2. "zero-key-live"  (No API key needed: Solana RPC + DexScreener + Raydium + Jupiter + RugCheck)
 //       3. "mock-demo"      (?mock=1 offline fixtures passing through the exact same signal/risk/policy rules)
 
@@ -25,7 +27,7 @@ export function hasSolscanApiKey() {
 
 async function solscanGet(pathWithQuery, { apiKey = getSolscanApiKey(), base = SOLSCAN_PRO_BASE, timeoutMs = 8000 } = {}) {
   const t0 = Date.now();
-  const headers = { Accept: "application/json", "User-Agent": "SolScope/0.6.0" };
+  const headers = { Accept: "application/json", "User-Agent": "SolScope/1.4.0" };
   if (apiKey) headers.token = apiKey;
   try {
     const res = await fetch(`${base}${pathWithQuery}`, {
@@ -55,6 +57,163 @@ async function solscanGet(pathWithQuery, { apiKey = getSolscanApiKey(), base = S
 function toNum(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
+}
+
+export const SOLSCAN_SWAP_ACTIVITY_TYPES = Object.freeze(["ACTIVITY_TOKEN_SWAP", "ACTIVITY_AGG_TOKEN_SWAP"]);
+
+/**
+ * v1.4.0 — Exact amount parsing for Solscan `amount_str` / `amount1_str` / `amount2_str` fields.
+ * Returns a canonical base-unit decimal STRING (never a Number, never a raw BigInt) or null.
+ * A plain JSON number is accepted only when it is a safe integer (otherwise precision was already lost).
+ */
+export function parseAmountStr(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string") {
+    const t = value.trim();
+    return /^\d{1,40}$/.test(t) ? BigInt(t).toString() : null;
+  }
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value >= 0 ? String(value) : null;
+  }
+  if (typeof value === "bigint") return value >= 0n ? value.toString() : null;
+  return null;
+}
+
+/** Exact base-unit string -> UI decimal string via BigInt math (no float rounding). */
+export function formatRawAmount(rawStr, decimals) {
+  const raw = parseAmountStr(rawStr);
+  const d = Number(decimals);
+  if (raw === null || !Number.isInteger(d) || d < 0 || d > 30) return null;
+  const big = BigInt(raw);
+  if (d === 0) return big.toString();
+  const scale = 10n ** BigInt(d);
+  const whole = big / scale;
+  const frac = (big % scale).toString().padStart(d, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : whole.toString();
+}
+
+/** Solscan returns `platform` / `sources` as a string OR an array of program addresses — always normalize to string[]. */
+export function normalizeSolscanPlatforms(value) {
+  const list = Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
+  const out = [];
+  for (const v of list) {
+    const s = typeof v === "string" ? v.trim() : v && typeof v === "object" ? String(v.address || v.name || "").trim() : "";
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
+function normalizeRouterLeg(routers) {
+  if (!routers || typeof routers !== "object") return null;
+  const amount1Raw = parseAmountStr(routers.amount1_str ?? routers.amount1);
+  const amount2Raw = parseAmountStr(routers.amount2_str ?? routers.amount2);
+  const d1 = Number.isInteger(Number(routers.token1_decimals)) ? Number(routers.token1_decimals) : null;
+  const d2 = Number.isInteger(Number(routers.token2_decimals)) ? Number(routers.token2_decimals) : null;
+  return {
+    token1: routers.token1 || null,
+    token1Decimals: d1,
+    amount1Raw,
+    amount1Ui: d1 !== null ? formatRawAmount(amount1Raw, d1) : null,
+    amount1Exact: routers.amount1_str !== undefined && amount1Raw !== null,
+    token2: routers.token2 || null,
+    token2Decimals: d2,
+    amount2Raw,
+    amount2Ui: d2 !== null ? formatRawAmount(amount2Raw, d2) : null,
+    amount2Exact: routers.amount2_str !== undefined && amount2Raw !== null,
+    childRouterCount: Array.isArray(routers.child_routers) ? routers.child_routers.length : 0
+  };
+}
+
+/**
+ * v1.4.0 — Normalize + deduplicate Solscan Pro v2 `/token/defi/activities` rows.
+ *   - merges ACTIVITY_TOKEN_SWAP + ACTIVITY_AGG_TOKEN_SWAP
+ *   - `trans_id` dedup: ONE record per transaction; the aggregated (ACTIVITY_AGG_TOKEN_SWAP) view wins over the
+ *     per-hop legs it contains, then the larger USD value wins (prevents double-counted aggregator volume)
+ *   - `platform` / `sources` arrays normalized to string[]
+ *   - `routers` amounts parsed exactly from `amount1_str` / `amount2_str` (BigInt string math)
+ * Pure function; zero raw BigInt in the output.
+ */
+export function normalizeSolscanDefiActivities(rows) {
+  const input = Array.isArray(rows) ? rows : [];
+  const byTx = new Map();
+  const duplicateTransIds = [];
+  let skippedNoTransId = 0;
+  const rawByType = {};
+
+  const usdOf = (act) => {
+    const direct = Number(act.value ?? act.amount_usd);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    const routed = Number(act.routers?.value ?? act.routers?.amount_usd);
+    return Number.isFinite(routed) && routed > 0 ? routed : 0;
+  };
+  const rank = (act) => (act.activity_type === "ACTIVITY_AGG_TOKEN_SWAP" ? 1 : 0);
+
+  for (const act of input) {
+    if (!act || typeof act !== "object") continue;
+    const type = String(act.activity_type || "UNKNOWN");
+    rawByType[type] = (rawByType[type] || 0) + 1;
+    const txId = String(act.trans_id || act.tx_hash || "").trim();
+    if (!txId) {
+      skippedNoTransId += 1;
+      continue;
+    }
+    const prev = byTx.get(txId);
+    if (!prev) {
+      byTx.set(txId, act);
+      continue;
+    }
+    if (!duplicateTransIds.includes(txId)) duplicateTransIds.push(txId);
+    if (rank(act) > rank(prev) || (rank(act) === rank(prev) && usdOf(act) > usdOf(prev))) byTx.set(txId, act);
+  }
+
+  const dedupedRows = [...byTx.values()];
+  const activities = dedupedRows.map((act) => ({
+    transId: String(act.trans_id || act.tx_hash),
+    blockTime: toNum(act.block_time),
+    activityType: String(act.activity_type || "UNKNOWN"),
+    isAggregated: act.activity_type === "ACTIVITY_AGG_TOKEN_SWAP",
+    fromAddress: act.from_address || act.signer || null,
+    platforms: normalizeSolscanPlatforms(act.platform),
+    sources: normalizeSolscanPlatforms(act.sources),
+    router: normalizeRouterLeg(act.routers),
+    valueUsd: usdOf(act) > 0 ? Math.round(usdOf(act) * 100) / 100 : null
+  }));
+
+  const totalSwapUsd = Math.round(activities.reduce((s, a) => s + (a.valueUsd || 0), 0) * 100) / 100;
+  return {
+    rawCount: input.length,
+    rawByType,
+    dedupedCount: activities.length,
+    duplicateTransIds,
+    duplicateRowsDropped: input.length - skippedNoTransId - activities.length,
+    skippedNoTransId,
+    aggregatedSwapCount: activities.filter((a) => a.isAggregated).length,
+    plainSwapCount: activities.filter((a) => a.activityType === "ACTIVITY_TOKEN_SWAP").length,
+    totalSwapUsd,
+    activities,
+    dedupedRows
+  };
+}
+
+/** v1.4.0 — Normalize `/account/metadata(/multi)` rows incl. the nested `funded_by` object. */
+export function normalizeSolscanAccountMetadata(items) {
+  const out = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    const address = item?.account_address || item?.address;
+    if (!address) continue;
+    const fb = item.funded_by;
+    const fundedBy = fb && typeof fb === "object" ? fb.funded_by || null : typeof fb === "string" && fb ? fb : null;
+    out.push({
+      address,
+      accountLabel: item.account_label || item.label || null,
+      accountTags: Array.isArray(item.account_tags) ? item.account_tags : [],
+      accountType: item.account_type || null,
+      fundedBy,
+      fundedByTx: fb && typeof fb === "object" ? fb.tx_hash || null : null,
+      fundedByBlockTime: fb && typeof fb === "object" ? toNum(fb.block_time) : null
+    });
+  }
+  return out;
 }
 
 /**
@@ -155,16 +314,26 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
     return { enabled: false, mode: "zero-key-live", endpointsCalled: [], statistic: null, accountMeta: new Map(), topTraders1h: null, defiActivities: [], history: null };
   }
 
+  // v1.4.0: endpoints are recorded ONLY after a request actually succeeds (res.ok) — never pre-pushed.
   const endpointsCalled = [];
+  const failures = [];
+  const track = (label, res) => {
+    if (res && res.ok) {
+      if (!endpointsCalled.includes(label)) endpointsCalled.push(label);
+    } else {
+      failures.push({ endpoint: label, status: res?.status ?? 0, error: res?.error || "request failed" });
+    }
+    return res;
+  };
   const enc = encodeURIComponent(mint);
+  const swapTypes = SOLSCAN_SWAP_ACTIVITY_TYPES.map((t) => `activity_type[]=${t}`).join("&");
 
-  // Step 1: Parallel Meta + Statistic + Top Holders + DeFi Activities (1h swaps)
-  endpointsCalled.push("solscan:/v2.0/token/meta", "solscan:/v2.0/token/statistic", "solscan:/v2.0/token/holders", "solscan:/v2.0/token/defi/activities");
+  // Step 1: Parallel Meta + Statistic + Top Holders + DeFi Activities (plain + aggregator swaps)
   const [metaRes, statRes, holdersRes, defiRes1] = await Promise.all([
-    solscanGet(`/token/meta?address=${enc}`, { apiKey }),
-    solscanGet(`/token/statistic?address=${enc}`, { apiKey }),
-    solscanGet(`/token/holders?address=${enc}&page=1&page_size=20`, { apiKey }),
-    solscanGet(`/token/defi/activities?address=${enc}&activity_type[]=ACTIVITY_TOKEN_SWAP&page=1&page_size=100`, { apiKey })
+    solscanGet(`/token/meta?address=${enc}`, { apiKey }).then((r) => track("solscan:/v2.0/token/meta", r)),
+    solscanGet(`/token/statistic?address=${enc}`, { apiKey }).then((r) => track("solscan:/v2.0/token/statistic", r)),
+    solscanGet(`/token/holders?address=${enc}&page=1&page_size=20`, { apiKey }).then((r) => track("solscan:/v2.0/token/holders", r)),
+    solscanGet(`/token/defi/activities?address=${enc}&${swapTypes}&page=1&page_size=100`, { apiKey }).then((r) => track("solscan:/v2.0/token/defi/activities", r))
   ]);
 
   const rawStat = statRes.ok && statRes.data ? statRes.data : null;
@@ -180,7 +349,7 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
         holderTop1BalancePct: toNum(rawStat.holder_top_1_balance_pct),
         firstListingTime: toNum(rawStat.first_listing_time),
         updatedTime: toNum(rawStat.updated_time),
-        platform: rawStat.platform || null
+        platform: normalizeSolscanPlatforms(rawStat.platform)[0] || null
       }
     : null;
 
@@ -199,27 +368,30 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
     historyWindow ||
     (ageSec !== null && ageSec >= 30 * 86400 ? "30D" : ageSec !== null && ageSec >= 7 * 86400 ? "7D" : ageSec !== null && ageSec >= 86400 ? "1D" : null);
 
+  // Documented `/token/price-ohlcv` resolution param (`res`) first; legacy `type` only as a fallback.
+  const fetchOhlcv = async (resolution) => {
+    const primary = await solscanGet(`/token/price-ohlcv?address=${enc}&res=${resolution}`, { apiKey });
+    if (primary.ok) return track("solscan:/v2.0/token/price-ohlcv", primary);
+    const legacy = await solscanGet(`/token/price-ohlcv?address=${enc}&type=${resolution}`, { apiKey });
+    return track("solscan:/v2.0/token/price-ohlcv", legacy);
+  };
+
   const step2Promises = [];
   if (ownerAddrs.length > 0) {
     const q = ownerAddrs.map((a) => `address[]=${encodeURIComponent(a)}`).join("&");
-    endpointsCalled.push("solscan:/v2.0/account/metadata/multi");
     step2Promises.push(
-      solscanGet(`/account/metadata/multi?${q}`, { apiKey }).then((r) => ({ kind: "acctMeta", res: r }))
+      solscanGet(`/account/metadata/multi?${q}`, { apiKey }).then((r) => ({ kind: "acctMeta", res: track("solscan:/v2.0/account/metadata/multi", r) }))
     );
   }
 
   if (chosenWindow === "7D" || chosenWindow === "30D") {
     const days = chosenWindow === "30D" ? 30 : 7;
-    endpointsCalled.push("solscan:/v2.0/token/historical-data", "solscan:/v2.0/token/price-ohlcv");
     step2Promises.push(
-      solscanGet(`/token/historical-data?address=${enc}&range=${days}`, { apiKey }).then((r) => ({ kind: "hist", res: r })),
-      solscanGet(`/token/price-ohlcv?address=${enc}&type=1d`, { apiKey }).then((r) => ({ kind: "ohlcv", res: r }))
+      solscanGet(`/token/historical-data?address=${enc}&range=${days}`, { apiKey }).then((r) => ({ kind: "hist", res: track("solscan:/v2.0/token/historical-data", r) })),
+      fetchOhlcv("1d").then((r) => ({ kind: "ohlcv", res: r }))
     );
   } else if (chosenWindow === "1D") {
-    endpointsCalled.push("solscan:/v2.0/token/price-ohlcv");
-    step2Promises.push(
-      solscanGet(`/token/price-ohlcv?address=${enc}&type=1h`, { apiKey }).then((r) => ({ kind: "ohlcv", res: r }))
-    );
+    step2Promises.push(fetchOhlcv("1h").then((r) => ({ kind: "ohlcv", res: r })));
   }
 
   const step2Results = await Promise.all(step2Promises);
@@ -227,13 +399,11 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
   let ohlcvRows = null;
   for (const r of step2Results) {
     if (r.kind === "acctMeta" && r.res.ok && Array.isArray(r.res.data)) {
-      for (const item of r.res.data) {
-        if (!item?.account_address && !item?.address) continue;
-        const addr = item.account_address || item.address;
-        accountMeta.set(addr, {
-          accountLabel: item.account_label || item.label || null,
-          accountTags: Array.isArray(item.account_tags) ? item.account_tags : [],
-          fundedBy: item.funded_by?.funded_by || item.funded_by || null
+      for (const m of normalizeSolscanAccountMetadata(r.res.data)) {
+        accountMeta.set(m.address, {
+          accountLabel: m.accountLabel,
+          accountTags: m.accountTags,
+          fundedBy: m.fundedBy
         });
       }
     } else if (r.kind === "hist" && r.res.ok) {
@@ -243,23 +413,36 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
     }
   }
 
-  const defiActivities = defiRes1.ok && Array.isArray(defiRes1.data) ? defiRes1.data : [];
+  // trans_id-deduped rows (aggregator view wins) keep their raw Solscan field names for downstream consumers.
+  const defiNorm = normalizeSolscanDefiActivities(defiRes1.ok && Array.isArray(defiRes1.data) ? defiRes1.data : []);
+  const defiActivities = defiNorm.dedupedRows;
   const topTraders1h = defiActivities.length > 0 ? aggregateTopTraders1h(defiActivities, 10) : null;
   const history =
     chosenWindow && (histRows || ohlcvRows)
       ? summarizeHistoricalTrends(histRows, ohlcvRows, chosenWindow)
       : null;
 
+  // Honest degrade: a configured key that failed on EVERY call must not claim "hybrid-solscan".
+  const anySucceeded = endpointsCalled.length > 0;
   return {
-    enabled: true,
-    mode: "hybrid-solscan",
+    enabled: anySucceeded,
+    mode: anySucceeded ? "hybrid-solscan" : "zero-key-fallback",
+    keyConfigured: true,
     endpointsCalled,
+    failures: failures.slice(0, 12),
     meta: metaRes.ok ? metaRes.data : null,
     statistic,
     holders: holderList,
     accountMeta,
     topTraders1h,
     defiActivities,
+    defiActivityStats: {
+      rawCount: defiNorm.rawCount,
+      dedupedCount: defiNorm.dedupedCount,
+      duplicateRowsDropped: defiNorm.duplicateRowsDropped,
+      aggregatedSwapCount: defiNorm.aggregatedSwapCount,
+      plainSwapCount: defiNorm.plainSwapCount
+    },
     history
   };
 }

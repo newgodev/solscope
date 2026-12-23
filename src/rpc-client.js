@@ -10,6 +10,71 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const SECRET_PATH_SEGMENT_RE = /^[A-Za-z0-9_\-]{20,}$/;
+
+/**
+ * v1.4.0 — Strictly redact API keys / query tokens / basic-auth credentials from any RPC URL before it is
+ * printed in telemetry, JSON reports, audit bundles, or error messages. Key-less public URLs pass through unchanged.
+ *   https://mainnet.helius-rpc.com/?api-key=SECRET        -> https://mainnet.helius-rpc.com/?api-key=REDACTED
+ *   https://user:pass@rpc.example.com/                    -> https://REDACTED@rpc.example.com/
+ *   https://eu.fluxrpc.com/v1/0123456789abcdef0123456789  -> https://eu.fluxrpc.com/v1/REDACTED
+ */
+export function redactRpcUrl(rawUrl) {
+  const raw = String(rawUrl ?? "").trim();
+  if (!raw) return "";
+  if (raw.startsWith("mock://")) return raw;
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "invalid-rpc-url(REDACTED)";
+  }
+  const hasCreds = Boolean(u.username || u.password);
+  const segs = u.pathname.split("/").map((seg) => (SECRET_PATH_SEGMENT_RE.test(seg) ? "REDACTED" : seg));
+  const pathChanged = segs.join("/") !== u.pathname;
+  const keys = [...new Set([...u.searchParams.keys()])];
+  if (!hasCreds && !pathChanged && keys.length === 0 && !u.hash) return raw;
+  const query = keys.length > 0 ? `?${keys.map((k) => `${encodeURIComponent(k)}=REDACTED`).join("&")}` : "";
+  return `${u.protocol}//${hasCreds ? "REDACTED@" : ""}${u.host}${segs.join("/")}${query}`;
+}
+
+/**
+ * v1.4.0 — Provider hint derived ONLY from the hostname (never from secrets):
+ * "FluxRPC" | "Helius" | "Solana Public RPC" | "Custom RPC" | "Offline Fixture".
+ */
+export function detectRpcProvider(rawUrl) {
+  const raw = String(rawUrl ?? "").trim();
+  if (!raw) return "Solana Public RPC";
+  if (raw.startsWith("mock://")) return "Offline Fixture";
+  let host = "";
+  try {
+    host = new URL(raw).hostname.toLowerCase();
+  } catch {
+    return "Custom RPC";
+  }
+  if (host === "fluxrpc.com" || host.endsWith(".fluxrpc.com") || host.includes("fluxrpc") || host.includes("fluxbeam")) return "FluxRPC";
+  if (host.includes("helius")) return "Helius";
+  if (host === "api.mainnet-beta.solana.com" || host.endsWith(".publicnode.com") || host === "solana-rpc.publicnode.com") return "Solana Public RPC";
+  return "Custom RPC";
+}
+
+/** v1.4.0 — Telemetry-safe RPC descriptor: { provider, endpoint (redacted), isCustom }. Never contains a secret. */
+export function describeRpcEndpoint(rawUrl) {
+  const provider = detectRpcProvider(rawUrl);
+  return {
+    provider,
+    endpoint: redactRpcUrl(rawUrl),
+    isCustom: provider !== "Solana Public RPC" && provider !== "Offline Fixture"
+  };
+}
+
+function redactSecretsInText(text, endpoint) {
+  let out = String(text ?? "");
+  const red = redactRpcUrl(endpoint);
+  if (endpoint && red !== endpoint) out = out.split(endpoint).join(red);
+  return out;
+}
+
 export function getRpcEndpoints(customRpcUrl) {
   const urls = [];
   const envRpc = process.env.SOLANA_RPC_URL?.trim();
@@ -41,7 +106,7 @@ export async function rpcCall(method, params, opts = {}) {
       endpoint.includes("publicnode.com")
     ) {
       attempts.push({
-        endpoint,
+        endpoint: redactRpcUrl(endpoint),
         ok: false,
         status: 403,
         error: "Skipped: PublicNode blocks getTokenLargestAccounts (-32602)"
@@ -73,7 +138,8 @@ export async function rpcCall(method, params, opts = {}) {
           return {
             ok: true,
             result: json.result,
-            endpoint,
+            endpoint: redactRpcUrl(endpoint),
+            provider: detectRpcProvider(endpoint),
             latencyMs,
             attempts
           };
@@ -81,12 +147,12 @@ export async function rpcCall(method, params, opts = {}) {
 
         const errMsg = json?.error?.message || `HTTP ${res.status}: ${text.slice(0, 120)}`;
         attempts.push({
-          endpoint,
+          endpoint: redactRpcUrl(endpoint),
           ok: false,
           status: res.status,
           latencyMs,
           retryAfter: retryAfterHeader,
-          error: errMsg
+          error: redactSecretsInText(errMsg, endpoint)
         });
 
         // Respect rate limit backoff only if bounded and retryable
@@ -102,11 +168,11 @@ export async function rpcCall(method, params, opts = {}) {
         break;
       } catch (err) {
         attempts.push({
-          endpoint,
+          endpoint: redactRpcUrl(endpoint),
           ok: false,
           status: 0,
           latencyMs: Date.now() - t0,
-          error: err?.name === "TimeoutError" ? "Request timed out" : err.message
+          error: err?.name === "TimeoutError" ? "Request timed out" : redactSecretsInText(err.message, endpoint)
         });
         if (attempt < maxRetries) {
           await sleep(350);
@@ -148,6 +214,7 @@ export async function fetchMintAccountRaw(mint, opts = {}) {
     lamports: value.lamports,
     slot: res.result?.context?.slot ?? null,
     endpoint: res.endpoint,
+    provider: res.provider || detectRpcProvider(res.endpoint),
     latencyMs: res.latencyMs
   };
 }
@@ -303,17 +370,21 @@ export async function fetchParsedTransactionRpc(signature, { rpcUrl, timeoutMs =
 /**
  * Simulate an unsigned or signed Base64 Solana transaction via JSON-RPC simulateTransaction
  * (replaceRecentBlockhash=true, sigVerify=false) to inspect logs, CU usage, and failure state.
+ *
+ * v1.4.0: when `accountAddresses` is supplied the request additionally asks the RPC for post-simulation
+ * `accounts` state (base64) and `innerInstructions`, enabling the DRN-008 balance-delta diff.
  */
-export async function simulateTransactionRpc(base64Tx, { rpcUrl, timeoutMs = 6000 } = {}) {
-  const res = await rpcCall(
-    "simulateTransaction",
-    [base64Tx, { encoding: "base64", replaceRecentBlockhash: true, sigVerify: false }],
-    {
-      rpcUrl,
-      timeoutMs,
-      maxRetriesPerEndpoint: 0
-    }
-  );
+export async function simulateTransactionRpc(base64Tx, { rpcUrl, timeoutMs = 6000, accountAddresses = null, innerInstructions = false } = {}) {
+  const config = { encoding: "base64", replaceRecentBlockhash: true, sigVerify: false };
+  if (Array.isArray(accountAddresses) && accountAddresses.length > 0) {
+    config.accounts = { encoding: "base64", addresses: accountAddresses.slice(0, 16) };
+  }
+  if (innerInstructions) config.innerInstructions = true;
+  const res = await rpcCall("simulateTransaction", [base64Tx, config], {
+    rpcUrl,
+    timeoutMs,
+    maxRetriesPerEndpoint: 0
+  });
   if (!res.ok) {
     return { ok: false, value: null, endpoint: null, latencyMs: 0, error: res.error };
   }
@@ -321,6 +392,33 @@ export async function simulateTransactionRpc(base64Tx, { rpcUrl, timeoutMs = 600
     ok: true,
     value: res.result?.value || null,
     slot: res.result?.context?.slot ?? null,
+    endpoint: res.endpoint,
+    latencyMs: res.latencyMs
+  };
+}
+
+/**
+ * v1.4.0 — Fetch pre-simulation lamports + raw data for the watched accounts (fee payer + token sources)
+ * so simulated post-state can be diffed against decoded instruction outflow. Never throws.
+ */
+export async function fetchPreSimulationAccounts(addresses, { rpcUrl, timeoutMs = 5000 } = {}) {
+  const list = (Array.isArray(addresses) ? addresses : []).slice(0, 16);
+  if (list.length === 0) return { ok: true, accounts: [], endpoint: null, latencyMs: 0 };
+  const res = await rpcCall("getMultipleAccounts", [list, { encoding: "base64" }], {
+    rpcUrl,
+    timeoutMs,
+    maxRetriesPerEndpoint: 0
+  });
+  if (!res.ok) return { ok: false, accounts: [], endpoint: null, latencyMs: 0, error: res.error };
+  const raw = Array.isArray(res.result?.value) ? res.result.value : [];
+  return {
+    ok: true,
+    accounts: list.map((address, i) => {
+      const v = raw[i];
+      return v
+        ? { address, lamports: v.lamports, owner: v.owner, data: Array.isArray(v.data) ? v.data[0] : v.data }
+        : { address, lamports: 0, owner: null, data: null };
+    }),
     endpoint: res.endpoint,
     latencyMs: res.latencyMs
   };

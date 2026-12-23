@@ -1,4 +1,4 @@
-// Zero-dependency local HTTP server for SolScope Dashboard + JSON API (v0.6.0).
+// Zero-dependency local HTTP server for SolScope Dashboard + JSON API.
 // Default: http://127.0.0.1:8797
 //
 // Hardening:
@@ -38,6 +38,9 @@ import { getMintAddress } from "./report-utils.js";
 import { auditAlertSignalsCsv } from "./cluster-engine.js";
 import { inspectTransaction } from "./tx-firewall.js";
 import { fetchNetworkPulse, scanTokens } from "./solscan-client.js";
+import { AgentPolicyInputError, evaluateAgentPolicyGate } from "./agent-policy-gate.js";
+import { runAuditBundle, summarizeAuditBundle } from "./audit-bundle-runner.js";
+import { runJudgeReplaySuite } from "./replay-suite.js";
 import { VERSION } from "./version.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -46,6 +49,17 @@ const DOCS_DIR = resolve(__dirname, "..", "docs");
 
 export const BODY_LIMITS = Object.freeze({ batch: 16 * 1024, policy: 256 * 1024, audit: 256 * 1024 });
 const MAX_DISCARD_BYTES = 1024 * 1024;
+const MAX_TX_INPUT_CHARS = 4096;
+
+/** v1.4.0 — explicit allowlist of files served under /live/ (docs/). Nothing else in docs/ is reachable. */
+export const LIVE_STATIC_FILES = Object.freeze([
+  "index.html",
+  "live-app.js",
+  "live-styles.css",
+  "receipt-card.js",
+  "audit-bundle.js",
+  "partner-fixtures.js"
+]);
 
 const RPC_DISABLED_MESSAGE = "Custom RPC URL is disabled on HTTP routes; set SOLANA_RPC_URL server env instead";
 
@@ -406,6 +420,94 @@ export function createSolScopeServer(overrides = {}) {
       }
     },
 
+    "/api/audit-bundle": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD", "POST"]);
+      assertNoClientRpc(url.searchParams);
+      let args;
+      if (req.method === "POST") {
+        const body = await readJsonBody(req, BODY_LIMITS.audit);
+        assertNoClientRpc(body);
+        args = {
+          mint: typeof body.mint === "string" ? body.mint : "",
+          mock: body.mock === true || body.mock === 1 || body.mock === "1",
+          tx: typeof body.tx === "string" ? body.tx : "",
+          partnerFixtures: body.partnerFixtures === true || body.partnerFixtures === 1 || body.partnerFixtures === "1",
+          policy: body.policy && typeof body.policy === "object" && !Array.isArray(body.policy) ? body.policy : {},
+          session: body.session && typeof body.session === "object" && !Array.isArray(body.session) ? body.session : {},
+          detail: body.detail === "brief" ? "brief" : "full"
+        };
+      } else {
+        const q = url.searchParams;
+        args = {
+          mint: q.get("mint") || "",
+          mock: q.get("mock") === "1" || q.get("mock") === "true",
+          tx: q.get("tx") || "",
+          partnerFixtures: q.get("partnerFixtures") === "1" || q.get("partnerFixtures") === "true",
+          policy: {},
+          session: {},
+          detail: q.get("detail") === "brief" ? "brief" : "full"
+        };
+      }
+      const mint = args.mint.trim();
+      if (!mint) throw new HttpError(400, "Missing mint=<address-or-symbol> parameter");
+      if (!args.mock && !isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      if (args.tx.length > MAX_TX_INPUT_CHARS) throw new HttpError(400, `tx exceeds ${MAX_TX_INPUT_CHARS} characters`);
+      try {
+        const { bundle, verification } = await runAuditBundle({ ...args, mint }, { inspectToken: inspect });
+        const payload = args.detail === "brief"
+          ? summarizeAuditBundle(bundle, verification)
+          : { ...bundle, verification: { ok: verification.ok, brokenAt: verification.brokenAt } };
+        return sendJson(res, 200, payload);
+      } catch (err) {
+        if (err instanceof AgentPolicyInputError) throw new HttpError(400, err.message);
+        throw new HttpError(upstreamStatus(err) === 502 && /mock fixture|Base64|too short|Trailing garbage|zero instructions/i.test(String(err.message)) ? 400 : upstreamStatus(err), err.message);
+      }
+    },
+
+    "/api/agent-gate": async (req, res, url) => {
+      requireMethod(req, ["POST"]);
+      assertNoClientRpc(url.searchParams);
+      const body = await readJsonBody(req, BODY_LIMITS.policy);
+      assertNoClientRpc(body);
+      const input = String(body.tx || body.base64 || "").trim();
+      const mock = Boolean(body.mock);
+      if (!mock && !input) throw new HttpError(400, "Body must include tx: '<base64>' (or mock: true with a fixture preset)");
+      if (input.length > MAX_TX_INPUT_CHARS) throw new HttpError(400, `tx exceeds ${MAX_TX_INPUT_CHARS} characters`);
+      let report;
+      try {
+        report = await inspectTransaction(input || "safe", { mock, simulate: false });
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      try {
+        const gate = evaluateAgentPolicyGate(
+          report,
+          body.policy && typeof body.policy === "object" && !Array.isArray(body.policy) ? body.policy : {},
+          body.session && typeof body.session === "object" && !Array.isArray(body.session) ? body.session : {}
+        );
+        return sendJson(res, 200, {
+          txFirewall: {
+            verdict: report.verdict,
+            allowSign: report.allowSign,
+            riskScore: report.riskScore,
+            firewallDigest: report.firewallDigest,
+            findings: report.findings.map((f) => ({ id: f.id, severity: f.severity, title: f.title })),
+            decodedOutflow: report.decodedOutflow
+          },
+          gate
+        });
+      } catch (err) {
+        if (err instanceof AgentPolicyInputError) throw new HttpError(400, err.message);
+        throw err;
+      }
+    },
+
+    "/api/replay": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      assertNoClientRpc(url.searchParams);
+      return sendJson(res, 200, await runJudgeReplaySuite());
+    },
+
     "/api/audit-signals": async (req, res) => {
       requireMethod(req, ["POST"]);
       const body = await readJsonBody(req, BODY_LIMITS.audit);
@@ -579,8 +681,9 @@ export function createSolScopeServer(overrides = {}) {
       if (pathname === "/styles.css" || pathname === "/app.js") {
         return await serveStatic(res, pathname.slice(1));
       }
-      if (pathname === "/live" || pathname === "/live/" || pathname === "/live/index.html" || pathname === "/live/live-app.js" || pathname === "/live/live-styles.css") {
-        const fname = pathname === "/live" || pathname === "/live/" ? "index.html" : pathname.slice("/live/".length);
+      const liveName = pathname === "/live" || pathname === "/live/" ? "index.html" : pathname.startsWith("/live/") ? pathname.slice("/live/".length) : null;
+      if (liveName !== null && LIVE_STATIC_FILES.includes(liveName)) {
+        const fname = liveName;
         const fpath = resolve(DOCS_DIR, fname);
         const body = await readFile(fpath);
         const ext = extname(fname);
@@ -623,7 +726,8 @@ if (isMain) {
     });
     server.listen(port, host, () => {
       console.log(`SolScope v${VERSION} Dashboard running at http://${host}:${port}`);
-      console.log(`API: http://${host}:${port}/api/inspect?mint=RAY  |  Scanner: /api/scan`);
+      console.log(`Live v${VERSION} Firewall UI: http://${host}:${port}/live/`);
+      console.log(`API: http://${host}:${port}/api/inspect?mint=RAY  |  Scanner: /api/scan  |  Bundle: /api/audit-bundle?mint=SOLC&mock=1`);
       console.log("Zero API keys required (optional SOLSCAN_API_KEY enables Pro API v2 hybrid enrichment).");
     });
   };

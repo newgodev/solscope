@@ -38,7 +38,7 @@ async function birdeyeGet(pathWithQuery, { apiKey = getBirdeyeApiKey(), chain = 
         Accept: "application/json",
         "X-API-KEY": apiKey,
         "x-chain": chain,
-        "User-Agent": "SolScope/1.1.0"
+        "User-Agent": "SolScope/1.4.0"
       },
       signal: controller.signal
     });
@@ -161,9 +161,12 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
     trades: Number.isFinite(Number(t.trade)) ? Number(t.trade) : null
   })).filter((t) => Boolean(t.owner));
 
+  // v1.4.0 honest degrade: a configured key that failed (401/429/timeout) on EVERY call never reports "hybrid-birdeye".
+  const anySucceeded = endpointsCalled.length > 0;
   return {
-    enabled: true,
-    mode: "hybrid-birdeye",
+    enabled: anySucceeded,
+    mode: anySucceeded ? "hybrid-birdeye" : "zero-key-fallback",
+    keyConfigured: true,
     fetchedAt,
     overview: ov,
     security: sec,

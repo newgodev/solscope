@@ -2,7 +2,7 @@
 // Combines direct Solana Mainnet RPC raw-byte mint/Token-2022 decoding, 1-hop Ed25519 PDA
 // holder classification, optional Solscan Pro API v2 enrichment (top-5 traders, 1h swaps,
 // CEX/DEX tags, funded_by clusters, 1D/7D/30D trends), DexScreener + Raydium v3 + Jupiter
-// quotes, deterministic 0-100 Execution Risk scoring, AND 14-rule 5-State Risk Signals.
+// quotes, deterministic 0-100 Execution Risk scoring, AND 16-rule 5-State Risk Signals.
 
 import { isValidSolanaAddress } from "./base58.js";
 import { addCommas, computeExactSharePct, formatTokenAmount, toBigIntAmount } from "./bigint-math.js";
@@ -23,11 +23,13 @@ import { resolveMintInput, WSOL_MINT } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
 import { computeExecutionRisk } from "./risk-engine.js";
 import {
+  detectRpcProvider,
   fetchAccountRaw,
   fetchEpochInfo,
   fetchLargestAccountsRpc,
   fetchMintAccountRaw,
-  fetchMultipleAccountsRaw
+  fetchMultipleAccountsRaw,
+  redactRpcUrl
 } from "./rpc-client.js";
 import { classifyHolderExclusionTags, evaluateTokenSignals } from "./signal-engine.js";
 import { buildSlippageReport } from "./slippage.js";
@@ -979,7 +981,8 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     },
     crossCheck: detectSourceDivergence({ mintInfo, pools: poolsSummary, birdeye: birdeyeBundle, solscan: solscanBundle }),
     telemetry: {
-      rpcEndpoint: rawMint.endpoint,
+      rpcEndpoint: redactRpcUrl(rawMint.endpoint),
+      rpcProvider: rawMint.provider || detectRpcProvider(rawMint.endpoint),
       rpcSlot: rawMint.slot,
       rpcMintLatencyMs: rawMint.latencyMs,
       dexScreenerOk: dexRes.ok,

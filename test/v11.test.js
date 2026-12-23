@@ -115,7 +115,7 @@ test("v1.1 buildAnalystBrief produces cited facts, separated inferences, missing
 });
 
 test("v1.1 MCP exposes 8 focused tools including solscope_research_brief (JSON & Markdown)", async () => {
-  assert.equal(MCP_TOOLS.length, 8);
+  assert.equal(MCP_TOOLS.length, 9);
   assert.ok(MCP_TOOLS.some((t) => t.name === "solscope_research_brief"));
 
   const resJson = await handleMcpRequest({

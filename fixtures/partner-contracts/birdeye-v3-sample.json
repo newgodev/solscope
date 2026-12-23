@@ -1,0 +1,104 @@
+{
+  "_fixture": {
+    "kind": "offline-contract-fixture",
+    "partner": "Birdeye Data API",
+    "capturedLive": false,
+    "note": "Synthetic values arranged in the documented response shape. NOT a captured live mainnet response: addresses, signatures and amounts are illustrative placeholders used to replay SolScope normalization offline.",
+    "docs": [
+      "https://docs.birdeye.so/reference/get-defi-token_overview",
+      "https://docs.birdeye.so/reference/get-defi-token_security",
+      "https://docs.birdeye.so/reference/get-defi-v3-token-holder"
+    ]
+  },
+  "mint": "So1ScopePartnerFixture1111111111111111111111",
+  "symbol": "FXTR",
+  "endpoints": {
+    "/defi/token_overview": {
+      "success": true,
+      "data": {
+        "address": "So1ScopePartnerFixture1111111111111111111111",
+        "decimals": 6,
+        "symbol": "FXTR",
+        "name": "SolScope Partner Fixture",
+        "liquidity": 20500,
+        "lastTradeUnixTime": 1798053040,
+        "price": 0.0012,
+        "priceChange24hPercent": -14.2,
+        "supply": 1000000000,
+        "mc": 1200000,
+        "holder": 1840,
+        "trade24h": 912,
+        "v24h": 316666666,
+        "v24hUSD": 380000,
+        "uniqueWallet24h": 412,
+        "numberMarkets": 1
+      }
+    },
+    "/defi/token_security": {
+      "success": true,
+      "data": {
+        "creatorAddress": "FixtureFunder1111111111111111111111111111111",
+        "creatorOwnerAddress": null,
+        "ownerAddress": null,
+        "creationTx": "FixtureTxM111111111111111111111111111111111111111111111111111111111111111111111111111111",
+        "creationTime": 1798000000,
+        "creationSlot": 389300000,
+        "creatorBalance": 20000000,
+        "creatorPercentage": 0.02,
+        "metaplexUpdateAuthority": "FixtureFunder1111111111111111111111111111111",
+        "mutableMetadata": false,
+        "top10HolderBalance": 423000000,
+        "top10HolderPercent": 0.423,
+        "top10UserBalance": 423000000,
+        "top10UserPercent": 0.423,
+        "isTrueToken": null,
+        "totalSupply": 1000000000,
+        "preMarketHolder": [],
+        "lockInfo": null,
+        "freezeable": null,
+        "freezeAuthority": null,
+        "transferFeeEnable": null,
+        "transferFeeData": null,
+        "isToken2022": false,
+        "nonTransferable": null,
+        "jupStrictList": false
+      }
+    },
+    "/defi/v3/token/holder": {
+      "success": true,
+      "data": {
+        "items": [
+          {
+            "amount": "94000000000000",
+            "decimals": 6,
+            "mint": "So1ScopePartnerFixture1111111111111111111111",
+            "owner": "FixtureWa11et1111111111111111111111111111111",
+            "token_account": "FixtureWa11etA111111111111111111111111111111",
+            "ui_amount": 94000000
+          },
+          {
+            "amount": "86000000000000",
+            "decimals": 6,
+            "mint": "So1ScopePartnerFixture1111111111111111111111",
+            "owner": "FixtureWa11et2111111111111111111111111111111",
+            "token_account": "FixtureWa11etB111111111111111111111111111111",
+            "ui_amount": 86000000
+          }
+        ]
+      }
+    }
+  },
+  "crossSources": {
+    "dexscreener": {
+      "totalLiquidityUsd": 8200,
+      "source": "dexscreener:/latest/dex/tokens/:mint (fixture value)"
+    },
+    "rawRpcMint": {
+      "method": "getAccountInfo",
+      "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "dataBase64": "AQAAAKGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6AIDGpH6NAwAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "expectedMintAuthority": "Bt3pw7d19dmzPUW5H4iQiqeCsFEb3p5NL9Gp279rkuiR",
+      "note": "Synthetic 82-byte SPL mint account with an ACTIVE mintAuthority; decoded locally to prove raw-RPC rescue of the authority field the indexer payload omits."
+    }
+  }
+}

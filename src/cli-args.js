@@ -2,7 +2,7 @@
 
 import { normalizeFactorId, POLICY_PRESET_NAMES, POLICY_PRESETS } from "./policy-engine.js";
 
-export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "clusters", "tx", "help"]);
+export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "clusters", "tx", "bundle", "gate", "replay", "benchmark", "help"]);
 
 const FORMATS_BY_COMMAND = Object.freeze({
   inspect: ["json", "md", "sarif", "annotations", "brief", "microscope"],
@@ -15,6 +15,10 @@ const FORMATS_BY_COMMAND = Object.freeze({
   scan: ["json"],
   clusters: ["json"],
   tx: ["json"],
+  bundle: ["json"],
+  gate: ["json"],
+  replay: ["json"],
+  benchmark: ["json"],
   mcp: []
 });
 
@@ -31,7 +35,16 @@ const VALUE_FLAGS = new Set([
   "--min-vol",
   "--limit",
   "--csv",
-  "--trades"
+  "--trades",
+  "--tx",
+  "--verify",
+  "--max-sol",
+  "--daily-cap",
+  "--reserve",
+  "--max-priority-fee",
+  "--spent",
+  "--balance",
+  "--allow"
 ]);
 const FORMAT_FLAGS = Object.freeze({
   "--json": "json",
@@ -77,6 +90,15 @@ export function parseCliArgs(argv) {
   let csvPath = null;
   let tradesPath = null;
   let simulate = false;
+  // v1.4.0 flags live in locals and are attached to `out` ONLY inside their own subcommand case, so the
+  // default `parseCliArgs(["RAY"])` shape never changes.
+  let txInput = null;
+  let verifyPath = null;
+  let partnerFixtures = false;
+  let killSwitch = false;
+  let allowUnknownPrograms = false;
+  const gatePolicy = {};
+  const gateSession = {};
 
   if (args.length === 0 || args.includes("-h") || args.includes("--help")) {
     return { ...out, command: "help" };
@@ -155,6 +177,21 @@ export function parseCliArgs(argv) {
         csvPath = value;
       } else if (arg === "--trades") {
         tradesPath = value;
+      } else if (arg === "--tx") {
+        txInput = value;
+      } else if (arg === "--verify") {
+        verifyPath = value;
+      } else if (arg === "--max-sol" || arg === "--daily-cap" || arg === "--reserve" || arg === "--max-priority-fee" || arg === "--spent" || arg === "--balance") {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < 0) throw new CliUsageError(`${arg} must be a non-negative number`);
+        if (arg === "--max-sol") gatePolicy.maxSolPerTx = n;
+        else if (arg === "--daily-cap") gatePolicy.dailySolCap = n;
+        else if (arg === "--reserve") gatePolicy.minReserveFloorSol = n;
+        else if (arg === "--max-priority-fee") gatePolicy.maxPriorityFeeLamports = n;
+        else if (arg === "--spent") gateSession.spentTodaySol = n;
+        else gateSession.walletSolBalance = n;
+      } else if (arg === "--allow") {
+        gatePolicy.recipientAllowlist = value.split(",").map((s) => s.trim()).filter(Boolean);
       }
       continue;
     }
@@ -175,6 +212,12 @@ export function parseCliArgs(argv) {
       mock = true;
     } else if (arg === "--simulate") {
       simulate = true;
+    } else if (arg === "--partner-fixtures") {
+      partnerFixtures = true;
+    } else if (arg === "--kill-switch") {
+      killSwitch = true;
+    } else if (arg === "--allow-unknown-programs") {
+      allowUnknownPrograms = true;
     } else if (arg.startsWith("-") && arg.length > 1) {
       throw new CliUsageError(`Unknown option: ${arg}`);
     } else {
@@ -213,6 +256,13 @@ export function parseCliArgs(argv) {
   }
   if ((out.live || out.failOnRegression) && out.command !== "diff") {
     throw new CliUsageError('--live and --fail-on-regression are only supported by "diff"');
+  }
+  const hasGateFlags = killSwitch || allowUnknownPrograms || Object.keys(gatePolicy).length > 0 || Object.keys(gateSession).length > 0;
+  if (hasGateFlags && out.command !== "gate" && out.command !== "bundle") {
+    throw new CliUsageError('Agent policy flags (--max-sol, --daily-cap, --reserve, --spent, --balance, --allow, --kill-switch) are only supported by "gate" and "bundle"');
+  }
+  if ((txInput !== null || partnerFixtures || verifyPath !== null) && out.command !== "bundle") {
+    throw new CliUsageError('--tx, --partner-fixtures and --verify are only supported by "bundle"');
   }
 
   switch (out.command) {
@@ -275,6 +325,43 @@ export function parseCliArgs(argv) {
         out.targets = positionals;
       }
       if (simulate) out.simulate = true;
+      break;
+    case "bundle":
+      if (verifyPath !== null) {
+        if (positionals.length > 0) throw new CliUsageError(`Unexpected positional argument with --verify: ${positionals[0]}`);
+        out.targets = [];
+        out.verifyPath = verifyPath;
+        break;
+      }
+      if (positionals.length !== 1) {
+        throw new CliUsageError("bundle requires one mint: solscope bundle <MINT> [--mock] [--tx <b64|preset>] [--partner-fixtures] [--json]  |  solscope bundle --verify <bundle.json>");
+      }
+      out.targets = positionals;
+      if (txInput !== null) out.tx = txInput;
+      if (partnerFixtures) out.partnerFixtures = true;
+      if (simulate) out.simulate = true;
+      out.agentPolicy = { ...gatePolicy };
+      if (killSwitch) out.agentPolicy.killSwitchActive = true;
+      if (allowUnknownPrograms) out.agentPolicy.blockUnknownPrograms = false;
+      out.agentSession = { ...gateSession };
+      break;
+    case "gate":
+      if (mock && positionals.length === 0) {
+        out.targets = ["safe"];
+      } else if (positionals.length !== 1) {
+        throw new CliUsageError("gate requires one Base64 tx or fixture preset: solscope gate <BASE64_TX | preset> [--mock] [--max-sol 1] [--daily-cap 5] [--reserve 0.5] [--spent 0] [--balance 10] [--allow A,B] [--kill-switch] [--json]");
+      } else {
+        out.targets = positionals;
+      }
+      out.agentPolicy = { ...gatePolicy };
+      if (killSwitch) out.agentPolicy.killSwitchActive = true;
+      if (allowUnknownPrograms) out.agentPolicy.blockUnknownPrograms = false;
+      out.agentSession = { ...gateSession };
+      break;
+    case "replay":
+    case "benchmark":
+      if (positionals.length > 0) throw new CliUsageError(`${out.command} takes no positional arguments`);
+      out.targets = [];
       break;
     case "help":
       return { ...out, command: "help" };
