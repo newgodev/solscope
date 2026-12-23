@@ -458,6 +458,7 @@ async function runGuard(opts) {
   const report = await inspectToken(opts.targets[0], {
     rpcUrl: opts.rpcUrl,
     enableLiveQuotes: opts.enableLiveQuotes,
+    mock: Boolean(opts.mock),
     fresh: true
   });
   const guard = evaluateLazorKitGuard(report, {

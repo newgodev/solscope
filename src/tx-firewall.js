@@ -226,7 +226,43 @@ function analyzeCompiledInstruction(ix, feePayer) {
   // 1. System Program (4-byte little-endian instruction enum)
   if (ix.programId === SYSTEM_PROGRAM && data.length >= 4) {
     const disc = readU32LE(data, 0);
-    if (disc === 1 && data.length >= 36) {
+    if (disc === 0 && data.length >= 52) {
+      const lamports = readU64LE(data, 4);
+      const sol = Number(lamports) / 1e9;
+      const space = readU64LE(data, 12);
+      const owner = encodeBase58(data.subarray(20, 52));
+      action = "System::CreateAccount";
+      detail = `Fund new account ${shortAddr(ix.accounts[1])} with ${sol.toFixed(4)} SOL (space=${space.toString()}B, owner=${shortAddr(owner)})`;
+      if (lamports >= 500_000_000n) {
+        findings.push({ id: "DRN-006", severity: lamports >= 2_000_000_000n ? "CRITICAL" : "HIGH", points: lamports >= 2_000_000_000n ? 60 : 35, title: `Large SOL Outflow via CreateAccount (${sol.toFixed(2)} SOL)`, detail });
+      }
+      if (!KNOWN_PROGRAMS[owner]) {
+        findings.push({ id: "DRN-002", severity: "HIGH", points: 35, title: "CreateAccount Owned by Unverified Program", detail: `Creates funded account ${shortAddr(ix.accounts[1])} assigned to non-allowlisted program ${shortAddr(owner)}.` });
+      }
+    } else if (disc === 3 && data.length >= 44) {
+      action = "System::CreateAccountWithSeed";
+      detail = `CreateAccountWithSeed ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[1])}`;
+      findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: "System::CreateAccountWithSeed SOL Outflow", detail });
+    } else if (disc === 5 && data.length >= 12) {
+      const sol = Number(readU64LE(data, 4)) / 1e9;
+      action = "System::WithdrawNonceAccount";
+      detail = `Withdraw ${sol.toFixed(4)} SOL from nonce ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[1])}`;
+      if (sol >= 0.5) findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Nonce Account SOL Withdrawal (${sol.toFixed(2)} SOL)`, detail });
+    } else if (disc === 7 && data.length >= 36) {
+      const newAuth = encodeBase58(data.subarray(4, 36));
+      action = "System::AuthorizeNonceAccount";
+      detail = `Reassign nonce authority ${shortAddr(ix.accounts[0])} -> ${shortAddr(newAuth)}`;
+      findings.push({ id: "DRN-002", severity: "CRITICAL", points: 55, title: "Nonce Account Authority Hijack", detail });
+    } else if (disc === 10) {
+      action = "System::AssignWithSeed";
+      detail = `Reassign ownership of ${shortAddr(ix.accounts[0])} via AssignWithSeed`;
+      findings.push({ id: "DRN-002", severity: "CRITICAL", points: 55, title: "Wallet Ownership Hijack (System::AssignWithSeed)", detail });
+    } else if (disc === 11 && data.length >= 12) {
+      const sol = Number(readU64LE(data, 4)) / 1e9;
+      action = "System::TransferWithSeed";
+      detail = `TransferWithSeed ${sol.toFixed(4)} SOL -> ${shortAddr(ix.accounts[2] || ix.accounts[1])}`;
+      if (sol >= 0.5) findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `SOL Outflow via TransferWithSeed (${sol.toFixed(2)} SOL)`, detail });
+    } else if (disc === 1 && data.length >= 36) {
       const newOwner = encodeBase58(data.subarray(4, 36));
       action = "System::Assign";
       detail = `Reassign account ${shortAddr(ix.accounts[0])} ownership to program ${shortAddr(newOwner)}`;
@@ -299,15 +335,20 @@ function analyzeCompiledInstruction(ix, feePayer) {
       });
     } else if (op === 9) {
       const dest = ix.accounts[1] || "unknown";
+      const authority = ix.accounts[2] || null;
       action = `${prefix}::CloseAccount`;
       detail = `Close token account ${shortAddr(ix.accounts[0])} -> rent to ${shortAddr(dest)}`;
-      if (dest !== feePayer) {
+      const awayFromOwner = authority && dest !== authority;
+      const awayFromPayer = feePayer && dest !== feePayer;
+      if (awayFromOwner || awayFromPayer) {
         findings.push({
           id: "DRN-004",
           severity: "HIGH",
-          points: 30,
-          title: "Token Account Close to Third-Party Destination",
-          detail: `Closes ${shortAddr(ix.accounts[0])} and sweeps rent SOL to third-party wallet ${shortAddr(dest)}.`
+          points: 35,
+          title: awayFromOwner && !awayFromPayer
+            ? "Token Account Close Sweeps Rent to Fee Payer (Non-Owner)"
+            : "Token Account Close to Third-Party Destination",
+          detail: `Closes ${shortAddr(ix.accounts[0])} (owner ${shortAddr(authority || "unknown")}) and sweeps rent SOL to ${shortAddr(dest)}.`
         });
       }
     } else if (op === 3 || op === 12) {
@@ -521,7 +562,7 @@ function finalizeFirewallReport({
   const score = Math.min(100, dedup.reduce((s, f) => s + Number(f.points || 0), 0));
   const hasCritical = dedup.some((f) => f.severity === "CRITICAL");
   const verdict = hasCritical || score >= 50 ? "DRAINER_BLOCK" : score >= 15 ? "WARN" : "SAFE";
-  const allowSign = verdict !== "DRAINER_BLOCK";
+  const allowSign = verdict === "SAFE" && dedup.length === 0 && instructions.length > 0;
 
   const digestInput = JSON.stringify({
     v: VERSION,
@@ -567,10 +608,16 @@ function finalizeFirewallReport({
  * Inspect a raw Base64 Solana transaction (unsigned or signed) with optional live RPC simulation.
  */
 export async function inspectRawTransactionBase64(base64Tx, { simulate = false, rpcUrl } = {}) {
-  const clean = String(base64Tx || "").trim();
+  const clean = String(base64Tx || "").trim().replace(/\s+/g, "");
+  if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
+    throw new Error("Input is not valid Base64 wire encoding");
+  }
   const raw = Buffer.from(clean, "base64");
-  if (raw.length < 70) throw new Error("Input is not a valid Base64 Solana transaction");
+  if (raw.length < 70) throw new Error("Input is too short to be a valid Solana transaction");
   const decoded = decodeSolanaTransactionBytes(raw);
+  if (!decoded.instructions || decoded.instructions.length === 0) {
+    throw new Error("Decoded transaction contains zero instructions (malformed wire bytes)");
+  }
 
   const analyzedIxs = [];
   const findings = [];

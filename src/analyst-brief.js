@@ -56,7 +56,7 @@ export function buildAnalystBrief(report) {
   const clu = report?.walletClusters || {};
   const risk = report?.risk || {};
   const guard = report?.lazorkitGuard || {};
-  const signals = report?.signals?.signals || [];
+  const signals = report?.signals?.items || report?.signals?.signals || [];
   const cross = report?.crossCheck || { findings: [], conservativeLiquidityUsd: pools.totalLiquidityUsd ?? null };
   const rpcSlot = report?.telemetry?.rpcSlot ?? null;
   const rpcTag = rpcSlot ? `solana-rpc:getAccountInfo slot ${rpcSlot} @ ${utc}` : `solana-rpc:getAccountInfo @ ${utc}`;
@@ -82,10 +82,11 @@ export function buildAnalystBrief(report) {
 
   // Q2: Is it safe? (Raw binary mint bytes - never depends on indexer presence!)
   const exts = (mint.extensions || []).map((e) => e.name || e.typeName || String(e));
-  const feeBps = mint.transferFee?.currentFeeBps ?? mint.transferFeeBps ?? null;
+  const feeBps = mint.extensionSummary?.transferFeeBps ?? mint.transferFee?.currentFeeBps ?? mint.transferFeeBps ?? null;
+  const stdLabel = mint.tokenStandard || mint.standard || (mint.isToken2022 ? "Token-2022" : "SPL Token");
   facts.push({
     question: "Is it safe?",
-    statement: `${mint.standard || "SPL"} (${mint.accountBytes || 82}B raw): MintAuthority=${mint.mintAuthority ? "ACTIVE" : "REVOKED"}, FreezeAuthority=${mint.freezeAuthority ? "ACTIVE" : "REVOKED"}${exts.length ? `, Token-2022 TLV=[${exts.join(", ")}]` : ""}${feeBps ? ` (TransferFee ${feeBps}bps)` : ""}.`,
+    statement: `${stdLabel} (${mint.accountBytes || 82}B raw): MintAuthority=${mint.mintAuthority ? "ACTIVE" : "REVOKED"}, FreezeAuthority=${mint.freezeAuthority ? "ACTIVE" : "REVOKED"}${exts.length ? `, Token-2022 TLV=[${exts.join(", ")}]` : ""}${feeBps ? ` (TransferFee ${feeBps}bps)` : ""}.`,
     source: rpcTag,
     fetchedAt: ts
   });
@@ -107,10 +108,11 @@ export function buildAnalystBrief(report) {
   // Q4: Who is buying / coordinated cabals?
   const cluVerdict = clu.verdict || "UNAVAILABLE";
   let buyStmt = `Wallet-cluster verdict: ${cluVerdict}`;
-  if (clu.totalWalletsAnalyzed > 0 && cluVerdict !== "UNAVAILABLE") {
+  const cluCount = clu.analyzedWalletCount ?? clu.totalWalletsAnalyzed ?? 0;
+  if (cluCount > 0 && cluVerdict !== "UNAVAILABLE") {
     buyStmt = cluVerdict === "INDEPENDENT_PASS"
-      ? `${clu.totalWalletsAnalyzed} wallets inspected: no shared-funder or <=30-slot co-buy links detected (collapse 0%, HHI delta +0).`
-      : `${clu.totalWalletsAnalyzed} top wallets collapse to ${clu.effectiveActorCount} effective cluster group(s) (verdict: ${cluVerdict}, collapse ${clu.collapsePct || 0}%, HHI delta +${clu.hhiDelta || 0}).`;
+      ? `${cluCount} wallets inspected: no shared-funder or <=30-slot co-buy links detected (collapse 0%, HHI delta +0).`
+      : `${cluCount} top wallets collapse to ${clu.effectiveActorCount} effective cluster group(s) (verdict: ${cluVerdict}, collapse ${clu.collapsePct || 0}%, HHI delta +${clu.hhiDelta || 0}).`;
   } else {
     buyStmt = `Shared-funder & co-buy slot cluster telemetry unavailable (fail-closed; never treated as pass).`;
   }
@@ -145,10 +147,10 @@ export function buildAnalystBrief(report) {
   const alerts = signals.filter((s) => s.state === "alert");
   const obs = signals.filter((s) => s.state === "observation");
   if (alerts.length > 0) {
-    inferences.push(`Active Risk Alerts (${alerts.length}): ${alerts.map((a) => `${a.name} (${a.summary || a.detail || a.id})`).join("; ")}.`);
+    inferences.push(`Active Risk Alerts (${alerts.length}): ${alerts.map((a) => `${(a.title || a.name || a.id)} (${a.summary || a.detail || a.id})`).join("; ")}.`);
   }
   if (obs.length > 0) {
-    inferences.push(`Risk Observations (${obs.length}): ${obs.map((o) => o.name).join(", ")}.`);
+    inferences.push(`Risk Observations (${obs.length}): ${obs.map((o) => (o.title || o.name || o.id)).join(", ")}.`);
   }
   if (cluVerdict === "CABAL_ALERT") {
     inferences.push(`Coordinated Sybil Cabal Risk: apparent holder diversity collapses significantly once shared SOL funders and <=30-slot bundles are merged.`);
@@ -161,7 +163,7 @@ export function buildAnalystBrief(report) {
   const missing = signals
     .filter((s) => s.state === "unavailable")
     .map((s) => ({
-      signal: s.name || s.id,
+      signal: s.title || s.name || s.id,
       reason: s.summary || s.detail || "Upstream telemetry unavailable"
     }));
   if (!report?.solscan?.enabled) {

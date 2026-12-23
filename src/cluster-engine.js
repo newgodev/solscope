@@ -267,29 +267,34 @@ export function buildWalletClusterGraph({
 
   // Deduplicate & normalize non-pool/non-CEX top holders
   const nodes = [];
-  const seen = new Set();
+  const byOwner = new Map();
   for (const h of Array.isArray(topHolders) ? topHolders : []) {
     const tags = classifyHolderExclusionTags(h);
-    if (excludePools && tags.isPool) continue;
+    if (excludePools && tags.isPoolOrDex) continue;
     if (excludeCex && tags.isCex) continue;
     const wallet = h.owner || h.address;
-    if (!wallet || seen.has(wallet)) continue;
-    seen.add(wallet);
+    if (!wallet) continue;
+    const prev = byOwner.get(wallet);
+    if (prev) {
+      prev.pct = round2(Number(prev.pct || 0) + Number(h.pct || 0));
+      prev.fundedBy = prev.fundedBy || h.fundedBy || null;
+      prev.firstSeenSlot = prev.firstSeenSlot ?? h.firstSeenSlot ?? null;
+      prev.firstSeenTime = prev.firstSeenTime ?? h.firstSeenTime ?? null;
+      prev.isInsider = Boolean(prev.isInsider || h.isInsider);
+      prev.label = prev.label || h.label || null;
+    } else {
+      byOwner.set(wallet, { ...h, pct: round2(Number(h.pct || 0)) });
+    }
+  }
+  for (const [wallet, h] of byOwner.entries()) {
 
     const extra = enrichedMap.get(wallet) || {};
     const rawFunder = h.fundedBy || extra.fundedBy || null;
     const fundedBy = rawFunder && !IGNORED_FUNDER_ADDRESSES.has(rawFunder) ? rawFunder : null;
     const ignoredFunder = rawFunder && IGNORED_FUNDER_ADDRESSES.has(rawFunder) ? rawFunder : null;
-    const firstSeenSlot = Number.isFinite(Number(h.firstSeenSlot))
-      ? Number(h.firstSeenSlot)
-      : Number.isFinite(Number(extra.firstSeenSlot))
-        ? Number(extra.firstSeenSlot)
-        : null;
-    const firstSeenTime = Number.isFinite(Number(h.firstSeenTime))
-      ? Number(h.firstSeenTime)
-      : Number.isFinite(Number(extra.firstSeenTime))
-        ? Number(extra.firstSeenTime)
-        : swapEarliestByWallet.get(wallet) ?? null;
+    const toPosNum = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+    const firstSeenSlot = toPosNum(h.firstSeenSlot) ?? toPosNum(extra.firstSeenSlot);
+    const firstSeenTime = toPosNum(h.firstSeenTime) ?? toPosNum(extra.firstSeenTime) ?? swapEarliestByWallet.get(wallet) ?? null;
 
     nodes.push({
       wallet,
@@ -460,6 +465,7 @@ export function buildWalletClusterGraph({
     hhiDelta,
     walletsWithFunder,
     walletsWithTiming,
+    coverage: { analyzedWalletCount, walletsWithFunder, walletsWithTiming, funderCoveragePct: analyzedWalletCount > 0 ? round2((walletsWithFunder / analyzedWalletCount) * 100) : 0, timingCoveragePct: analyzedWalletCount > 0 ? round2((walletsWithTiming / analyzedWalletCount) * 100) : 0 },
     edgeCount: edges.length,
     clusterCount: multiWalletClusters.length,
     sharedFunderClusterCount: sharedFunderClusters.length,

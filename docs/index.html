@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SolScope v1.1.1 — Live Solana Pre-Execution Firewall, Token-2022 TLV &amp; Cabal Cluster Graph</title>
+  <title>SolScope v1.2.0 — Live Solana Pre-Execution Firewall, Token-2022 TLV &amp; Cabal Cluster Graph</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./live-styles.css" />
 </head>
 <body>
@@ -12,7 +13,7 @@
       <div>
         <div class="brand-row">
           <span class="brand-title">SolScope</span>
-          <span class="ver-pill">v1.1.1 · Full-Stack Solana Pre-Execution Firewall</span>
+          <span class="ver-pill">v1.2.0 · Full-Stack Solana Pre-Execution Firewall</span>
         </div>
         <div class="brand-sub">Zero-Backend Live Mainnet Scanner · Raw Token-2022 TLV Decode · Interactive SVG Cabal Cluster Graph · Pre-Sign Tx Drainer Firewall · CSV Signal Auditor</div>
       </div>
@@ -25,10 +26,10 @@
     </header>
 
     <section class="hero-kpis">
-      <div class="kpi-card"><div class="kpi-k">Zero Supply-Chain Risk</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
+      <div class="kpi-card"><div class="kpi-k">Zero Runtime Deps</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
       <div class="kpi-card"><div class="kpi-k">5-State Transparency</div><div class="kpi-v">16 Rules</div><div class="kpi-s">Missing data = Unavailable (never faked as safe)</div></div>
-      <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Guard</div><div class="kpi-v">8 Tools · -95%</div><div class="kpi-s">Token-2022, Wallet Clusters, Tx Firewall &amp; LazorKit</div></div>
-      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">159 / 159 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
+      <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Policy</div><div class="kpi-v">8 Tools · Advisory</div><div class="kpi-s">Token-2022, Clusters, Tx Firewall &amp; Swap Policy</div></div>
+      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">169 / 169 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
     </section>
 
     <div class="main-tabs" role="tablist">
@@ -141,7 +142,7 @@
             <div class="analyst-list" id="resAnalystGaps"></div>
           </div>
         </div>
-        <div class="analyst-foot">Research telemetry only (SolScope v1.1.1 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
+        <div class="analyst-foot">Research telemetry only (SolScope v1.2.0 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
       </div>
 
 <div class="card">
@@ -161,21 +162,47 @@
       <div class="card card-danger">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Pre-Sign Solana Transaction Drainer Firewall (<span class="mono">solscope tx</span>)</h2>
-            <div class="card-sub">Paste any raw Base64 unsigned Solana transaction (Legacy or Versioned v0 + ALT) OR any live mainnet transaction signature — decoded directly from binary wire bytes in-browser</div>
+            <h2 class="card-title">Pre-Sign Solana Transaction Drainer Firewall &amp; Judge Replay Workbench (<span class="mono">solscope tx</span>)</h2>
+            <div class="card-sub">Strict fail-closed wire decoder (Legacy + v0 + ALT + inner CPI on signature lookup). Raw Base64 stays 100% local in-browser; Base58 signature lookup queries public Solana RPC.</div>
           </div>
-          <span class="badge b-danger" id="txModeBadge">DRN-001..008 ACTIVE</span>
+          <span class="badge b-danger" id="txModeBadge">8 CHECKS · FAIL-CLOSED</span>
         </div>
         <div class="chip-bar" style="margin-top:0;margin-bottom:10px;">
-          <span class="chip-label">1-Click Wire-Accurate Tests:</span>
-          <button class="chip chip-warn" id="txPresetDrainerBtn" type="button">Drainer: SetAuthority + System::Assign (BLOCK)</button>
-          <button class="chip chip-warn" id="txPresetV0Btn" type="button">v0 Drainer: Unlimited Approve + ALT (BLOCK)</button>
-          <button class="chip" id="txPresetSafeBtn" type="button">Safe: 0.01 SOL Transfer + Memo (SAFE)</button>
+          <span class="chip-label">1-Click Real Wire-Byte Scenarios (Synthetic Fixtures):</span>
+          <button class="chip chip-warn" id="txPresetDrainerBtn" type="button">1. SetAuthority + Assign (BLOCK)</button>
+          <button class="chip chip-warn" id="txPresetV0Btn" type="button">2. v0 ALT + Unlimited Approve (BLOCK)</button>
+          <button class="chip chip-warn" id="txPresetCloseBtn" type="button">3. CloseAccount Fee-Payer Sweep (WARN)</button>
+          <button class="chip chip-warn" id="txPresetCreateBtn" type="button">4. CreateAccount 5 SOL Drain (BLOCK)</button>
+          <button class="chip chip-warn" id="txPresetStakeBtn" type="button">5. Stake::Authorize Hijack (BLOCK)</button>
+          <button class="chip chip-warn" id="txPresetUnknownBtn" type="button">6. Unknown Program + 2 SOL (WARN)</button>
+          <button class="chip chip-warn" id="txPresetBadBtn" type="button">7. Malformed "AAAA" (REJECT)</button>
+          <button class="chip chip-pass" id="txPresetSafeBtn" type="button">8. 0.01 SOL + Memo (NO HIT)</button>
         </div>
         <textarea id="txInput" class="input" placeholder="Paste raw Base64 Legacy/v0 transaction OR live mainnet Base58 tx signature..."></textarea>
         <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
           <button id="analyzeTxBtn" class="btn btn-primary" type="button">Analyze Transaction Before Signing</button>
+          <button id="runReplaySuiteBtn" class="btn btn-purple" type="button">Run All 8 Judge Replay Scenarios (SHA-256 Chain)</button>
           <span id="txStatus" class="mono" style="font-size:12px;color:#94a3b8;"></span>
+        </div>
+      </div>
+
+      <div id="txReplayCard" class="card hidden">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">Judge Replay Workbench — Deterministic Wire-Byte Parity Suite</h3>
+            <div class="card-sub">Every scenario executes real Solana wire bytes through the live browser firewall and appends to a SHA-256 hash chain.</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="badge b-ok" id="txReplayBadge">—</span>
+            <button class="btn btn-sm" id="clearReplayLogBtn" type="button">Clear</button>
+          </div>
+        </div>
+        <div class="replay-digest" id="txReplayDigest">—</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>#</th><th>Scenario</th><th>Expected</th><th>Actual</th><th>Rule IDs</th><th>Allow Sign</th><th>Status</th></tr></thead>
+            <tbody id="txReplayBody"></tbody>
+          </table>
         </div>
       </div>
 
@@ -218,9 +245,11 @@
             <textarea id="csvTradesInput" class="input"></textarea>
           </div>
         </div>
-        <div style="margin-top:10px;">
+        <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
           <button id="runCsvAuditBtn" class="btn btn-primary" type="button">Run Cabal &amp; Co-Buyer Audit</button>
+          <span class="mono" style="font-size:11.5px;color:#94a3b8;">RFC-4180 quoted CSV · max 5,000 trade rows</span>
         </div>
+        <div id="csvStatus" class="status-banner hidden"></div>
       </div>
 
       <div id="csvResultCard" class="card hidden">
@@ -259,20 +288,20 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.1.1 vs Ecosystem Tools</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.2.0 vs Ecosystem Tools</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Capability</th><th>SolScope v1.1.1</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
+            <thead><tr><th>Capability</th><th>SolScope v1.2.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
         <pre># Run everything locally with zero npm install (Node.js >= 20):
 git clone https://github.com/newgodev/solscope &amp;&amp; cd solscope
-npm test                                    # 148 / 148 automated tests pass (~3s)
-node bin/solscope.js PYUSD                  # Live Token-2022 TLV + 16-rule 5-state audit
-node bin/solscope.js clusters SOLC --mock   # 7 wallets -&gt; 3 independent actors (HHI +1,175)
+npm test                                    # Automated deterministic test suite (~2s)
+node bin/solscope.js USDG                   # Live Token-2022 Configured vs Active TLV audit
+node bin/solscope.js clusters SOLC --mock   # Offline cabal fixture: 7 wallets -&gt; 3 groups (HHI +1,171)
 node bin/solscope.js tx drainer --mock      # Pre-Sign Drainer Firewall -&gt; DRAINER_BLOCK (exit 2)
-node bin/solscope.js mcp                    # 7-tool ~95% token-frugal AI Agent MCP server</pre>
+node bin/solscope.js mcp                    # 8-tool compact AI Agent MCP server</pre>
       </div>
     
       <div class="card" id="mcpSetupCard">
@@ -300,7 +329,7 @@ node bin/solscope.js mcp                    # 7-tool ~95% token-frugal AI Agent 
     </section>
 
     <footer class="foot">
-      SolScope v1.1.1 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks
+      SolScope v1.2.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks
     </footer>
   </div>
 

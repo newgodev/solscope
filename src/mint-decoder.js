@@ -245,12 +245,17 @@ function decodeTlvExtension(typeId, payload) {
         }
         break;
       }
-      case 16: { // ConfidentialTransferFeeConfig (129 bytes)
-        if (payload.length >= 65) {
+      case 16: { // ConfidentialTransferFeeConfig (129 bytes canonical)
+        if (payload.length >= 129) {
           base.data = {
             authority: readOptionalPubkey32(payload, 0),
-            harvestToMintEnabled: payload.readUInt8(64) === 1
+            withdrawWithheldAuthorityElgamalPubkey: readOptionalPubkey32(payload, 32),
+            harvestToMintEnabled: payload.readUInt8(64) === 1,
+            hasNonZeroWithheldAmount: hasNonZeroByte(payload, 65, 129)
           };
+        } else {
+          base.decodeError = `Truncated ConfidentialTransferFeeConfig payload (${payload.length}B < 129B)`;
+          base.data = { rawByteLength: payload.length, truncated: true };
         }
         break;
       }

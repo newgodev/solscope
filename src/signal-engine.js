@@ -195,8 +195,9 @@ export function aggregateTopTraders1h(activities, maxTraders = 10) {
   for (const act of activities) {
     if (!act || typeof act !== "object") continue;
     const txId = String(act.trans_id || act.tx_hash || "");
-    const val = Number(act.value ?? act.amount_usd ?? 0);
-    const usd = Number.isFinite(val) && val > 0 ? val : 0;
+    const routerVal = Number(act.routers?.value ?? act.routers?.amount_usd ?? 0);
+    const rawVal = Number(act.value ?? act.amount_usd ?? (routerVal > 0 ? routerVal : 0));
+    const usd = Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 0;
     const bt = Number(act.block_time || 0);
     if (Number.isFinite(bt) && bt > 0) {
       if (bt < minTs) minTs = bt;
@@ -205,10 +206,15 @@ export function aggregateTopTraders1h(activities, maxTraders = 10) {
     if (!txId) continue;
     const existing = byTx.get(txId);
     if (!existing || usd > existing.usd) {
-      const side = String(act.side || act.trade_type || "").toLowerCase();
+      let side = String(act.side || act.trade_type || "").toLowerCase();
+      if (!side && act.routers && (act.routers.token1 || act.routers.token2)) {
+        const bases = new Set(["So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"]);
+        if (bases.has(String(act.routers.token1 || "")) && !bases.has(String(act.routers.token2 || ""))) side = "buy";
+        else if (bases.has(String(act.routers.token2 || "")) && !bases.has(String(act.routers.token1 || ""))) side = "sell";
+      }
       byTx.set(txId, {
         transId: txId,
-        trader: String(act.from_address || act.signer || "unknown"),
+        trader: String(act.from_address || act.signer || (Array.isArray(act.signers) ? act.signers[0] : null) || "unknown"),
         usd,
         side: side === "buy" || side === "sell" ? side : "swap",
         blockTime: bt || null

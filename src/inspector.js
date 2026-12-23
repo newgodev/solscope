@@ -467,10 +467,14 @@ export function buildMockInspectionReport(mintOrSymbol) {
   const upper = key.toUpperCase();
   const nowSec = Math.floor(Date.now() / 1000);
 
-  const isWashDemo = key.includes("7xWashBotDemo") || upper === "SOLC";
-  const isSpoofDemo = key.includes("5xSpoofDemo");
-  const isPumpClean = key.includes("9xPumpCleanDemo") || upper === "GOONM";
+  const isWashDemo = key.includes("7xWashBotDemo") || upper === "SOLC" || upper === "WASH" || upper === "CABAL";
+  const isSpoofDemo = key.includes("5xSpoofDemo") || upper === "SPOOF";
+  const isPumpClean = key.includes("9xPumpCleanDemo") || upper === "GOONM" || upper === "PUMP";
   const isPyusd = upper === "PYUSD" || mint === "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo";
+  const ALLOWED_MOCK_FIXTURES = new Set(["BONK", "SAFE", "CLEAN", "DEZXAZ8Z7PNRNRJJZ3WXBORGIXCA6XJNB7YAB1PPB263"]);
+  if (key && !isWashDemo && !isSpoofDemo && !isPumpClean && !isPyusd && !ALLOWED_MOCK_FIXTURES.has(upper)) {
+    throw new Error(`Unknown mock fixture "${key}": --mock only supports deterministic fixtures (SOLC, wash, spoof, pump, PYUSD, BONK) and never fabricates a clean result for live mints.`);
+  }
 
   const resolvedMint = isValidSolanaAddress(mint)
     ? mint
@@ -985,11 +989,15 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
       rugCheckOk: rugRes.ok,
       solscanEnabled: solscanBundle.enabled,
       birdeyeEnabled: birdeyeBundle.enabled,
-      dataMode: solscanBundle.enabled && birdeyeBundle.enabled
+      solscanSucceeded: Boolean(solscanBundle.enabled && (solscanBundle.statistic || solscanBundle.holders?.length || solscanBundle.defiActivities?.length)),
+      birdeyeSucceeded: Boolean(birdeyeBundle.enabled && (birdeyeBundle.overview || birdeyeBundle.security)),
+      dataMode: (solscanBundle.enabled && (solscanBundle.statistic || solscanBundle.holders?.length)) && (birdeyeBundle.enabled && (birdeyeBundle.overview || birdeyeBundle.security))
         ? "dual-partner-hybrid"
-        : birdeyeBundle.enabled
+        : (birdeyeBundle.enabled && (birdeyeBundle.overview || birdeyeBundle.security))
           ? "hybrid-birdeye"
-          : solscanBundle.mode,
+          : (solscanBundle.enabled && (solscanBundle.statistic || solscanBundle.holders?.length))
+            ? "hybrid-solscan"
+            : "zero-key-public",
       endpointsCalled: [...new Set(endpointsCalled)]
     }
   };

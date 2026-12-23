@@ -2,7 +2,7 @@
 
 import { normalizeFactorId, POLICY_PRESET_NAMES, POLICY_PRESETS } from "./policy-engine.js";
 
-export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "clusters", "tx"]);
+export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "clusters", "tx", "help"]);
 
 const FORMATS_BY_COMMAND = Object.freeze({
   inspect: ["json", "md", "sarif", "annotations", "brief", "microscope"],
@@ -276,6 +276,8 @@ export function parseCliArgs(argv) {
       }
       if (simulate) out.simulate = true;
       break;
+    case "help":
+      return { ...out, command: "help" };
     case "mcp":
       if (positionals.length > 0) throw new CliUsageError("mcp takes no positional arguments");
       out.targets = [];

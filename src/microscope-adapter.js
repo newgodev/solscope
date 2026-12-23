@@ -76,32 +76,26 @@ export function buildMicroscopeAlert(report) {
  * Convert a SolScope program inspection report into a Solana Microscope alert event.
  */
 export function buildProgramMicroscopeAlert(prog) {
-  const upgradeable = Boolean(prog?.upgradeable);
+  const rawUpg = prog?.isUpgradeable !== undefined ? prog.isUpgradeable : prog?.upgradeable;
+  const rawImm = prog?.immutable !== undefined ? prog.immutable : (typeof rawUpg === "boolean" ? !rawUpg : null);
+  const upgradeable = rawUpg === true || rawImm === false;
+  const immutable = rawImm === true ? true : rawImm === false ? false : null;
+  const unknownState = immutable === null && !upgradeable;
+  const loader = prog?.loaderType || prog?.loader || prog?.owner || null;
+  const lastDeploySlot = prog?.lastDeploySlot ?? prog?.lastDeployedSlot ?? null;
   return {
     schema: "solscope.microscope.v1",
     source: `solscope@${VERSION}`,
     eventType: "program.authority.snapshot",
     timestamp: prog?.inspectedAt || new Date().toISOString(),
-    slot: prog?.slot ?? null,
-    severity: upgradeable ? "high" : "low",
-    target: {
-      kind: "program",
-      address: prog?.programId || "unknown",
-      loader: prog?.loader || null
-    },
-    authorities: {
-      upgradeAuthority: prog?.upgradeAuthority || null,
-      immutable: !upgradeable
-    },
+    slot: prog?.slot ?? lastDeploySlot ?? null,
+    severity: upgradeable ? "high" : unknownState ? "medium" : "low",
+    target: { kind: "program", address: prog?.programId || "unknown", loader },
+    authorities: { upgradeAuthority: prog?.upgradeAuthority || null, immutable },
     alerts: upgradeable
-      ? [
-          {
-            id: "program-upgradeable",
-            severity: "high",
-            title: "Program Upgrade Authority Active",
-            detail: `Program bytecode can be replaced by ${prog.upgradeAuthority} (last deployed slot ${prog.lastDeployedSlot ?? "unknown"}).`
-          }
-        ]
-      : []
+      ? [{ id: "program-upgradeable", severity: "high", title: "Program Upgrade Authority Active", detail: `Program bytecode can be replaced by ${prog?.upgradeAuthority || "active authority"} (last deployed slot ${lastDeploySlot ?? "unknown"}).` }]
+      : unknownState
+        ? [{ id: "program-authority-unverified", severity: "medium", title: "Program Upgradeability Unverified", detail: "Program upgrade authority could not be positively verified as immutable (fail-closed)." }]
+        : []
   };
 }

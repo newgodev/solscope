@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { isValidSolanaAddress } from "./base58.js";
 import { BatchInputError, compareReports, isValidMintInput, MAX_BATCH_MINTS, runBatch } from "./compare-engine.js";
 import { inspectToken } from "./inspector.js";
-import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
+import { evaluateLazorKitGuard, GuardInputError } from "./lazorkit-guard.js";
 import { renderRiskBadgeSvg } from "./lp-verifier.js";
 import { compactReportForMcp } from "./mcp-server.js";
 import { buildAnalystBrief } from "./analyst-brief.js";
@@ -43,7 +43,7 @@ import { VERSION } from "./version.js";
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = resolve(__dirname, "..", "public");
 
-export const BODY_LIMITS = Object.freeze({ batch: 16 * 1024, policy: 256 * 1024 });
+export const BODY_LIMITS = Object.freeze({ batch: 16 * 1024, policy: 256 * 1024, audit: 256 * 1024 });
 const MAX_DISCARD_BYTES = 1024 * 1024;
 
 const RPC_DISABLED_MESSAGE = "Custom RPC URL is disabled on HTTP routes; set SOLANA_RPC_URL server env instead";
@@ -122,6 +122,7 @@ function discardRemainingBody(req) {
 }
 
 export function readJsonBody(req, limitBytes) {
+  if (!Number.isFinite(limitBytes) || limitBytes <= 0) throw new Error("Server misconfiguration: invalid readJsonBody limitBytes");
   return new Promise((resolveBody, reject) => {
     const tooLarge = () => new HttpError(413, `Payload Too Large: request body exceeds ${limitBytes} bytes`);
 
@@ -301,13 +302,15 @@ export function createSolScopeServer(overrides = {}) {
       const mint = url.searchParams.get("mint") || "";
       if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
       if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
-      const amountUsd = Number(url.searchParams.get("amountUsd") || 1000);
+      const rawAmt = url.searchParams.get("amountUsd");
+      const amountUsd = rawAmt === null || rawAmt === "" ? 1000 : Number(rawAmt);
       const action = url.searchParams.get("action") || "swap";
       const preset = url.searchParams.get("preset") || "agent-wallet";
       try {
         const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
         return sendJson(res, 200, evaluateLazorKitGuard(report, { amountUsd, action, preset }));
       } catch (err) {
+        if (err instanceof GuardInputError) throw new HttpError(400, err.message);
         throw new HttpError(upstreamStatus(err), err.message);
       }
     },
@@ -402,7 +405,7 @@ export function createSolScopeServer(overrides = {}) {
 
     "/api/audit-signals": async (req, res) => {
       requireMethod(req, ["POST"]);
-      const body = await readJsonBody(req, BODY_LIMITS.diff);
+      const body = await readJsonBody(req, BODY_LIMITS.audit);
       if (typeof body.signalsCsv !== "string" || !body.signalsCsv.trim()) {
         throw new HttpError(400, "Body must include non-empty signalsCsv string");
       }

@@ -18,20 +18,24 @@ const VALID_ACTIONS = new Set(["swap", "transfer", "approve"]);
  * @param {"swap"|"transfer"|"approve"} [opts.action="swap"] - Intended wallet action
  * @param {string} [opts.preset="agent-wallet"] - Policy preset name
  */
+export class GuardInputError extends Error {
+  constructor(message) { super(message); this.name = "GuardInputError"; }
+}
+
 export function evaluateLazorKitGuard(report, opts = {}) {
-  const requestedAmountUsd =
-    Number.isFinite(Number(opts.amountUsd)) && Number(opts.amountUsd) > 0
-      ? Number(opts.amountUsd)
-      : 1000;
-  const action = VALID_ACTIONS.has(opts.action) ? opts.action : "swap";
-  const presetName = typeof opts.preset === "string" && opts.preset.trim() ? opts.preset.trim() : "agent-wallet";
+  let requestedAmountUsd = 1000;
+  if (opts.amountUsd !== undefined && opts.amountUsd !== null && opts.amountUsd !== "") {
+    const n = Number(opts.amountUsd);
+    if (!Number.isFinite(n) || n <= 0) throw new GuardInputError(`Invalid amountUsd "${opts.amountUsd}": must be > 0`);
+    requestedAmountUsd = n;
+  }
+  const action = opts.action === undefined || opts.action === null || opts.action === "" ? "swap" : String(opts.action).trim();
+  if (!VALID_ACTIONS.has(action)) throw new GuardInputError(`Invalid action "${action}": expected swap, transfer, or approve`);
+  const presetName = opts.preset === undefined || opts.preset === null || opts.preset === "" ? "agent-wallet" : String(opts.preset).trim();
 
   let policy;
-  try {
-    policy = getPolicyPreset(presetName);
-  } catch {
-    policy = getPolicyPreset("strict-listing");
-  }
+  try { policy = getPolicyPreset(presetName); }
+  catch { throw new GuardInputError(`Unknown policy preset "${presetName}"`); }
 
   const policyEval = evaluatePolicy(report, policy);
   const wash = report?.marketInsights?.washVolume || analyzeWashVolume(report?.pools);
@@ -50,20 +54,17 @@ export function evaluateLazorKitGuard(report, opts = {}) {
 
   // Autonomous agents must never auto-interact with custody-draining or stuck Token-2022 extensions
   // unless explicitly overridden by a regulated-stable policy.
+  const extSum = report?.mint?.extensionSummary || {};
+  const hasPermDel = extSum.permanentDelegate !== undefined ? Boolean(extSum.permanentDelegate) : extNames.includes("PermanentDelegate");
   if (presetName !== "regulated-stable") {
-    if (extNames.includes("PermanentDelegate")) {
-      hardBlockReasons.push("Token-2022 PermanentDelegate allows issuer to debit/burn agent wallet balance at will.");
-    }
-    if (extNames.includes("NonTransferable")) {
-      hardBlockReasons.push("Token-2022 NonTransferable prevents the agent from exiting the position.");
-    }
-    if (extNames.includes("Pausable") || extNames.includes("DefaultAccountState")) {
-      hardBlockReasons.push("Token-2022 Pausable/DefaultAccountState can lock agent funds after entry.");
-    }
+    if (hasPermDel) hardBlockReasons.push("Token-2022 PermanentDelegate allows issuer to debit/burn agent wallet balance at will.");
+    if (extNames.includes("NonTransferable") || extSum.isNonTransferable) hardBlockReasons.push("Token-2022 NonTransferable prevents the agent from exiting the position.");
+    if (extSum.isPaused === true) hardBlockReasons.push("Token-2022 Pausable mint is currently paused (transfers halted).");
+    if (extSum.defaultAccountState === "Frozen") hardBlockReasons.push("Token-2022 DefaultAccountState=Frozen freezes newly created agent token accounts.");
   }
 
   // Active TransferHook with upgradeable program is a runtime arbitrary-code risk for session keys.
-  if (report?.transferHookProgram?.upgradeable) {
+  if (report?.transferHookProgram?.isUpgradeable ?? report?.transferHookProgram?.upgradeable) {
     hardBlockReasons.push("Mutable/upgradeable Token-2022 TransferHook program can alter transfer logic post-approval.");
   }
 

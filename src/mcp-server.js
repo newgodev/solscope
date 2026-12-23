@@ -287,12 +287,20 @@ export async function handleMcpRequest(msg, deps = {}) {
         if (name === "solscope_check_program") {
           if (!args.programId) throw new Error("Missing required argument: programId");
           const prog = await programFn(String(args.programId));
+          const isUpgradeable = prog.isUpgradeable !== undefined ? Boolean(prog.isUpgradeable) : (prog.upgradeable !== undefined ? Boolean(prog.upgradeable) : null);
+          const immutable = prog.immutable !== undefined ? prog.immutable : (typeof isUpgradeable === "boolean" ? !isUpgradeable : null);
+          const lastDeploySlot = prog.lastDeploySlot ?? prog.lastDeployedSlot ?? null;
+          const loaderType = prog.loaderType || prog.loader || prog.owner || null;
           const compact = {
             programId: prog.programId,
-            upgradeable: Boolean(prog.upgradeable),
+            isUpgradeable,
+            upgradeable: isUpgradeable,
+            immutable,
             upgradeAuthority: prog.upgradeAuthority || null,
-            lastDeployedSlot: prog.lastDeployedSlot ?? null,
-            loader: prog.loader || null,
+            lastDeploySlot,
+            lastDeployedSlot: lastDeploySlot,
+            loaderType,
+            loader: loaderType,
             microscope: buildProgramMicroscopeAlert(prog)
           };
           return {
@@ -347,6 +355,9 @@ export async function handleMcpRequest(msg, deps = {}) {
             limit: Math.min(30, Math.max(1, Number(args.limit ?? 10) || 10)),
             mock: Boolean(args.mock)
           });
+          if (scan && scan.ok === false) {
+            return { jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: String(scan.error || "Upstream scan failed") }) }] } };
+          }
           const compact = {
             mode: scan.mode,
             matched: scan.totalMatched,

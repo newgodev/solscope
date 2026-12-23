@@ -57,6 +57,16 @@ export const RISK_FACTOR_IDS = Object.freeze(Object.keys(RISK_FACTOR_CATALOG).so
  * Compute transparent 0-100 Execution Risk Score + itemized human-readable flags.
  * `transferHookProgram` (v0.2.0, optional) is the result of `inspectProgram()` for the mint's TransferHook program.
  */
+
+function effectiveScaledMultiplier(scaled) {
+  if (!scaled) return null;
+  const ts = Number(scaled.newMultiplierEffectiveTimestamp || 0);
+  if (Number.isFinite(ts) && ts > 0 && Math.floor(Date.now() / 1000) >= ts && scaled.newMultiplier != null) {
+    return scaled.newMultiplier;
+  }
+  return scaled.multiplier;
+}
+
 export function computeExecutionRisk({
   mintInfo,
   holders,
@@ -259,24 +269,24 @@ export function computeExecutionRisk({
           "t22-scaled-ui-amount",
           "medium",
           10,
-          `Token-2022 Scaled UI Amount (multiplier ${scaled.multiplier}×, live authority)`,
+          `Token-2022 Scaled UI Amount (multiplier ${effectiveScaledMultiplier(scaled)}×, live authority)`,
           `Authority ${String(scaled.authority).slice(0, 8)}... can change the UI multiplier — displayed balances and per-token prices can be rescaled without any transfer (used for splits/dividends on tokenized equities).`
         );
-      } else if (scaled.multiplier !== 1) {
+      } else if (effectiveScaledMultiplier(scaled) !== 1) {
         addFactor(
           "t22-scaled-ui-amount",
           "low",
           4,
-          `Token-2022 Scaled UI Amount (fixed multiplier ${scaled.multiplier}×)`,
+          `Token-2022 Scaled UI Amount (fixed multiplier ${effectiveScaledMultiplier(scaled)}×)`,
           "Displayed balances differ from raw amounts by a fixed multiplier; integrations that ignore it will misprice the token."
         );
       }
       if (
-        typeof scaled.multiplier === "number" &&
-        Number.isFinite(scaled.multiplier) &&
+        typeof effectiveScaledMultiplier(scaled) === "number" &&
+        Number.isFinite(effectiveScaledMultiplier(scaled)) &&
         typeof scaled.newMultiplier === "number" &&
         Number.isFinite(scaled.newMultiplier) &&
-        scaled.newMultiplier !== scaled.multiplier &&
+        scaled.newMultiplier !== effectiveScaledMultiplier(scaled) &&
         scaled.newMultiplierEffectiveTimestamp != null &&
         /^-?\d+$/.test(String(scaled.newMultiplierEffectiveTimestamp)) &&
         BigInt(scaled.newMultiplierEffectiveTimestamp) > BigInt(nowUnixSec)
@@ -285,7 +295,7 @@ export function computeExecutionRisk({
           "t22-scaled-ui-pending-change",
           "high",
           12,
-          `Pending Scaled UI Multiplier Change (${scaled.multiplier}× → ${scaled.newMultiplier}×)`,
+          `Pending Scaled UI Multiplier Change (${effectiveScaledMultiplier(scaled)}× → ${scaled.newMultiplier}×)`,
           `Scheduled UI multiplier change takes effect at Unix timestamp ${scaled.newMultiplierEffectiveTimestamp}; integrations pricing UI amounts face sudden re-denomination.`
         );
       }
