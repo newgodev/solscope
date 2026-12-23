@@ -32,6 +32,8 @@ import {
 import { classifyHolderExclusionTags, evaluateTokenSignals } from "./signal-engine.js";
 import { buildSlippageReport } from "./slippage.js";
 import { fetchSolscanTokenBundle, hasSolscanApiKey } from "./solscan-client.js";
+import { buildMockBirdeyeBundle, detectSourceDivergence, fetchBirdeyeTokenBundle, hasBirdeyeApiKey } from "./birdeye-client.js";
+import { buildAnalystBrief } from "./analyst-brief.js";
 import {
   classifyHolderOwner,
   decodeExtraAccountMetaList,
@@ -720,7 +722,10 @@ export function buildMockInspectionReport(mintOrSymbol) {
     signals
   });
   report.lazorkitGuard = evaluateLazorKitGuard(report, { amountUsd: 1000, action: "swap", preset: "agent-wallet" });
+  report.birdeye = buildMockBirdeyeBundle(mint);
+  report.crossCheck = detectSourceDivergence({ mintInfo, pools, birdeye: report.birdeye, solscan });
   report.microscopeAlert = buildMicroscopeAlert(report);
+  report.analystBrief = buildAnalystBrief(report);
   return report;
 }
 
@@ -739,7 +744,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     throw new Error(`Invalid Solana mint address or preset symbol: "${mintOrSymbol}"`);
   }
 
-  const cacheKey = `${mint}|${opts.rpcUrl || ""}|${opts.enableLiveQuotes !== false}|${opts.historyWindow || ""}|${hasSolscanApiKey()}`;
+  const cacheKey = `${mint}|${opts.rpcUrl || ""}|${opts.enableLiveQuotes !== false}|${opts.historyWindow || ""}|${hasSolscanApiKey()}|${hasBirdeyeApiKey()}`;
   if (!opts.fresh) {
     const cached = reportCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
@@ -757,18 +762,22 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     "rugcheck:/v1/tokens/:mint/report"
   ];
 
-  const [rawMint, rpcLargest, dexRes, raydiumRes, jupMetaRes, rugRes, solscanBundle] = await Promise.all([
+  const [rawMint, rpcLargest, dexRes, raydiumRes, jupMetaRes, rugRes, solscanBundle, birdeyeBundle] = await Promise.all([
     fetchMintAccountRaw(mint, { rpcUrl: opts.rpcUrl }),
     fetchLargestAccountsRpc(mint, { rpcUrl: opts.rpcUrl }),
     fetchDexScreenerPools(mint),
     fetchRaydiumPools(mint),
     fetchJupiterTokenMeta(mint),
     fetchRugCheckHolders(mint),
-    fetchSolscanTokenBundle(mint, { historyWindow: opts.historyWindow })
+    fetchSolscanTokenBundle(mint, { historyWindow: opts.historyWindow }),
+    fetchBirdeyeTokenBundle(mint)
   ]);
 
   if (solscanBundle.enabled && solscanBundle.endpointsCalled.length > 0) {
     endpointsCalled.push(...solscanBundle.endpointsCalled);
+  }
+  if (birdeyeBundle.enabled && birdeyeBundle.endpointsCalled.length > 0) {
+    endpointsCalled.push(...birdeyeBundle.endpointsCalled);
   }
 
   const mintInfo = decodeMintAccount(mint, rawMint.base64, rawMint.owner);
@@ -954,6 +963,17 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
       topTraders1h: solscanBundle.topTraders1h,
       history: solscanBundle.history
     },
+    birdeye: {
+      enabled: birdeyeBundle.enabled,
+      mode: birdeyeBundle.mode,
+      fetchedAt: birdeyeBundle.fetchedAt,
+      overview: birdeyeBundle.overview,
+      security: birdeyeBundle.security,
+      holders: birdeyeBundle.holders,
+      topTraders24h: birdeyeBundle.topTraders24h,
+      provenance: birdeyeBundle.provenance
+    },
+    crossCheck: detectSourceDivergence({ mintInfo, pools: poolsSummary, birdeye: birdeyeBundle, solscan: solscanBundle }),
     telemetry: {
       rpcEndpoint: rawMint.endpoint,
       rpcSlot: rawMint.slot,
@@ -964,7 +984,12 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
       jupiterMetaOk: jupMetaRes.ok,
       rugCheckOk: rugRes.ok,
       solscanEnabled: solscanBundle.enabled,
-      dataMode: solscanBundle.mode,
+      birdeyeEnabled: birdeyeBundle.enabled,
+      dataMode: solscanBundle.enabled && birdeyeBundle.enabled
+        ? "dual-partner-hybrid"
+        : birdeyeBundle.enabled
+          ? "hybrid-birdeye"
+          : solscanBundle.mode,
       endpointsCalled: [...new Set(endpointsCalled)]
     }
   };
@@ -981,6 +1006,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   });
   report.lazorkitGuard = evaluateLazorKitGuard(report, { amountUsd: 1000, action: "swap", preset: "agent-wallet" });
   report.microscopeAlert = buildMicroscopeAlert(report);
+  report.analystBrief = buildAnalystBrief(report);
 
   while (reportCache.size >= CACHE_MAX_ENTRIES) {
     reportCache.delete(reportCache.keys().next().value);

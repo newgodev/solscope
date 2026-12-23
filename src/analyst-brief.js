@@ -1,0 +1,206 @@
+// SolScope v1.1.0 - Line-by-Line Auditable AI Research Analyst Brief
+// Implements Superteam Vietnam x Birdeye MCP Workshop analyst rules:
+//   1. Every metric names its exact source tool and UTC timestamp (provenance).
+//   2. Strictly separates Observed On-Chain Facts from Risk Inferences.
+//   3. Explicitly lists Unverified / Missing Data (never guesses or claims safe).
+//   4. Flags Exchange / Custodial / AMM omnibus wallets separately from individual whales.
+//   5. Research telemetry only - explicit non-financial-advice boundary.
+
+const CUSTODIAL_OR_EXCHANGE_RE = /\b(binance|coinbase|okx|bybit|kraken|robinhood|kucoin|gate\.io|bitget|mexc|upbit|wintermute|jump|raydium|orca|meteora|pump|jupiter|vault|pool|amm|burn|locker|bridge|wormhole)\b/i;
+
+function fmtUsd(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "UNAVAILABLE";
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}K`;
+  return `$${n.toFixed(2)}`;
+}
+
+function shortTime(iso) {
+  if (!iso || typeof iso !== "string") return "unknown-utc";
+  const m = iso.match(/T(\d{2}:\d{2}:\d{2})/);
+  return m ? `${m[1]}Z` : iso;
+}
+
+export function classifyCustodialHolders(topHolders = []) {
+  const custodial = [];
+  const nonCustodial = [];
+  for (const h of topHolders) {
+    const labelStr = `${h.label || ""} ${h.ownerType || ""} ${h.entityName || ""} ${(h.exclusionTags || []).join(" ")}`.trim();
+    const isExcluded = Boolean(h.excludedFromConcentration) || CUSTODIAL_OR_EXCHANGE_RE.test(labelStr);
+    if (isExcluded) {
+      custodial.push({
+        owner: h.owner || h.address,
+        pct: h.sharePct ?? h.pct ?? null,
+        label: h.label || h.entityName || (h.exclusionTags || [])[0] || h.ownerType || "Exchange/Pool"
+      });
+    } else {
+      nonCustodial.push({
+        owner: h.owner || h.address,
+        pct: h.sharePct ?? h.pct ?? null,
+        label: h.label || null
+      });
+    }
+  }
+  return { custodial, nonCustodial };
+}
+
+export function buildAnalystBrief(report) {
+  const ts = report?.inspectedAt || new Date().toISOString();
+  const utc = shortTime(ts);
+  const id = report?.identity || {};
+  const mint = report?.mint || {};
+  const pools = report?.pools || {};
+  const holders = report?.holders || {};
+  const clu = report?.walletClusters || {};
+  const risk = report?.risk || {};
+  const guard = report?.lazorkitGuard || {};
+  const signals = report?.signals?.signals || [];
+  const cross = report?.crossCheck || { findings: [], conservativeLiquidityUsd: pools.totalLiquidityUsd ?? null };
+  const rpcSlot = report?.telemetry?.rpcSlot ?? null;
+  const rpcTag = rpcSlot ? `solana-rpc:getAccountInfo slot ${rpcSlot} @ ${utc}` : `solana-rpc:getAccountInfo @ ${utc}`;
+  const dexTag = `dexscreener @ ${utc}`;
+  const beTag = report?.birdeye?.enabled ? `birdeye:api @ ${shortTime(report.birdeye.fetchedAt)}` : null;
+
+  const { custodial, nonCustodial } = classifyCustodialHolders(holders.topHolders || []);
+
+  // 1. Observed On-Chain Facts (5-Question Structure with exact source + timestamp citations)
+  const facts = [];
+
+  // Q1: Is it alive?
+  const liqVal = cross.conservativeLiquidityUsd ?? pools.totalLiquidityUsd ?? null;
+  const vol24 = pools.totalVolume24hUsd ?? report?.birdeye?.overview?.vol24hUsd ?? null;
+  facts.push({
+    question: "Is it alive?",
+    statement: liqVal !== null
+      ? `Conservative liquidity ${fmtUsd(liqVal)} across ${pools.poolCount ?? 0} Solana pool(s); 24h volume ${fmtUsd(vol24)}.`
+      : `DEX liquidity & 24h volume could not be verified from upstream DEX feeds.`,
+    source: beTag ? `${dexTag} + ${beTag}` : dexTag,
+    fetchedAt: ts
+  });
+
+  // Q2: Is it safe? (Raw binary mint bytes - never depends on indexer presence!)
+  const exts = (mint.extensions || []).map((e) => e.name || e.typeName || String(e));
+  const feeBps = mint.transferFee?.currentFeeBps ?? mint.transferFeeBps ?? null;
+  facts.push({
+    question: "Is it safe?",
+    statement: `${mint.standard || "SPL"} (${mint.accountBytes || 82}B raw): MintAuthority=${mint.mintAuthority ? "ACTIVE" : "REVOKED"}, FreezeAuthority=${mint.freezeAuthority ? "ACTIVE" : "REVOKED"}${exts.length ? `, Token-2022 TLV=[${exts.join(", ")}]` : ""}${feeBps ? ` (TransferFee ${feeBps}bps)` : ""}.`,
+    source: rpcTag,
+    fetchedAt: ts
+  });
+
+  // Q3: Who holds it? (Explicit custodial/exchange separation + wallet-cluster collapse)
+  const top10Pct = holders.nonPoolTop10Pct ?? holders.top10Pct ?? null;
+  const custSummary = custodial.length > 0
+    ? ` Excluded ${custodial.length} labeled exchange/AMM/custodial wallet(s) (${custodial.slice(0, 3).map((c) => `${c.label}${c.pct != null ? ` ${c.pct}%` : ""}`).join(", ")}) so omnibus custody is not misread as one whale.`
+    : "";
+  facts.push({
+    question: "Who holds it?",
+    statement: top10Pct !== null
+      ? `Top non-pool holder concentration is ${Number(top10Pct).toFixed(1)}% (${nonCustodial.length} wallet(s) inspected).${custSummary}`
+      : `Top-holder distribution unavailable on current RPC/indexer tier (fail-closed).${custSummary}`,
+    source: holders.source ? `solscope:${holders.source} @ ${utc}` : `solscope:holders @ ${utc}`,
+    fetchedAt: ts
+  });
+
+  // Q4: Who is buying / coordinated cabals?
+  const cluVerdict = clu.verdict || "UNAVAILABLE";
+  let buyStmt = `Wallet-cluster verdict: ${cluVerdict}`;
+  if (clu.totalWalletsAnalyzed > 0 && cluVerdict !== "UNAVAILABLE") {
+    buyStmt = `${clu.totalWalletsAnalyzed} top wallets map to ${clu.effectiveActorCount} independent actor(s) (verdict: ${cluVerdict}, collapse ${clu.collapsePct || 0}%, HHI delta +${clu.hhiDelta || 0}).`;
+  } else {
+    buyStmt = `Shared-funder & co-buy slot cluster telemetry unavailable (fail-closed; never treated as pass).`;
+  }
+  if (report?.birdeye?.topTraders24h?.length > 0) {
+    const t0 = report.birdeye.topTraders24h[0];
+    buyStmt += ` Birdeye 24h top trader volume: ${fmtUsd(t0.volumeUsd)} (buy ${fmtUsd(t0.buyVolumeUsd)} / sell ${fmtUsd(t0.sellVolumeUsd)}).`;
+  }
+  facts.push({
+    question: "Who is buying?",
+    statement: buyStmt,
+    source: beTag ? `solscope:cluster-engine + ${beTag}` : `solscope:cluster-engine @ ${utc}`,
+    fetchedAt: ts
+  });
+
+  // Q5: Cross-source verification
+  if (cross.findings && cross.findings.length > 0) {
+    for (const f of cross.findings) {
+      facts.push({
+        question: "Cross-source check",
+        statement: `${f.title}: ${f.detail}`,
+        source: `solscope:cross-verify @ ${utc}`,
+        fetchedAt: ts
+      });
+    }
+  }
+
+  // 2. Risk Inference (Explicitly separated from raw observed facts!)
+  const inferences = [];
+  const decision = guard.decision || (risk.score >= 60 ? "BLOCK" : risk.score >= 30 ? "LIMIT" : "ALLOW");
+  inferences.push(`Execution Guardrail: ${decision} (Risk Score ${risk.score ?? "?"}/100, tier ${risk.tier || "UNKNOWN"}).`);
+
+  const alerts = signals.filter((s) => s.state === "alert");
+  const obs = signals.filter((s) => s.state === "observation");
+  if (alerts.length > 0) {
+    inferences.push(`Active Risk Alerts (${alerts.length}): ${alerts.map((a) => `${a.name} (${a.summary || a.detail || a.id})`).join("; ")}.`);
+  }
+  if (obs.length > 0) {
+    inferences.push(`Risk Observations (${obs.length}): ${obs.map((o) => o.name).join(", ")}.`);
+  }
+  if (cluVerdict === "CABAL_ALERT") {
+    inferences.push(`Coordinated Sybil Cabal Risk: apparent holder diversity collapses significantly once shared SOL funders and <=30-slot bundles are merged.`);
+  }
+  if (alerts.length === 0 && obs.length === 0) {
+    inferences.push(`No critical alerts fired across verified signals; review unverified telemetry gaps below before sizing execution.`);
+  }
+
+  // 3. Unverified / Missing Data Ledger (Never fills gaps!)
+  const missing = signals
+    .filter((s) => s.state === "unavailable")
+    .map((s) => ({
+      signal: s.name || s.id,
+      reason: s.summary || s.detail || "Upstream telemetry unavailable"
+    }));
+  if (!report?.solscan?.enabled) {
+    missing.push({ signal: "Solscan Pro API v2 enrichment", reason: "SOLSCAN_API_KEY not set (server-side optional)" });
+  }
+  if (!report?.birdeye?.enabled) {
+    missing.push({ signal: "Birdeye Data API cross-check", reason: "BIRDEYE_API_KEY not set (server-side optional)" });
+  }
+
+  const symbol = id.symbol || id.mint?.slice(0, 6) || "TOKEN";
+  const mdLines = [
+    `# SolScope Research Analyst Brief: ${symbol} (${decision} · ${risk.score ?? "?"}/100)`,
+    `Mint: \`${id.mint || "unknown"}\` | Mode: \`${report?.telemetry?.dataMode || "zero-key-live"}\` | Generated: \`${ts}\``,
+    "",
+    "## 1. Observed On-Chain Facts (Cited by Tool & UTC Time)",
+    ...facts.map((f) => `- **${f.question}** ${f.statement} _[${f.source}]_`),
+    "",
+    "## 2. Risk Inference (Separated from Raw Data)",
+    ...inferences.map((line) => `- ${line}`),
+    "",
+    `## 3. What Could Not Be Verified (${missing.length} Gap${missing.length === 1 ? "" : "s"})`,
+    ...(missing.length > 0
+      ? missing.map((m) => `- **${m.signal}:** ${m.reason}`)
+      : ["- All configured telemetry sources responded cleanly."]),
+    "",
+    "_Disclaimer: Automated on-chain risk research telemetry only — not financial or investment advice._"
+  ];
+
+  return {
+    schema: "solscope.analyst-brief.v1",
+    generatedAt: ts,
+    symbol,
+    mint: id.mint || null,
+    verdict: decision,
+    riskScore: risk.score ?? null,
+    dataMode: report?.telemetry?.dataMode || "zero-key-live",
+    custodialHoldersFlagged: custodial,
+    facts,
+    inferences,
+    missing,
+    disclaimer: "Automated on-chain risk research telemetry only - not financial or investment advice.",
+    markdown: mdLines.join("\n")
+  };
+}

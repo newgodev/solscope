@@ -18,6 +18,7 @@ import { inspectToken } from "./inspector.js";
 import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
 import { renderRiskBadgeSvg } from "./lp-verifier.js";
 import { compactReportForMcp } from "./mcp-server.js";
+import { buildAnalystBrief } from "./analyst-brief.js";
 import { buildMicroscopeAlert } from "./microscope-adapter.js";
 import {
   evaluatePolicy,
@@ -274,6 +275,21 @@ export function createSolScopeServer(overrides = {}) {
       try {
         const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
         return sendJson(res, 200, compactReportForMcp(report, tradeUsd));
+      } catch (err) {
+        throw new HttpError(upstreamStatus(err), err.message);
+      }
+    },
+
+    "/api/analyst": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      assertNoClientRpc(url.searchParams);
+      const mint = url.searchParams.get("mint") || "";
+      const isMock = url.searchParams.get("mock") === "1";
+      if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
+      if (!isMock && !isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      try {
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: isMock });
+        return sendJson(res, 200, report.analystBrief || buildAnalystBrief(report));
       } catch (err) {
         throw new HttpError(upstreamStatus(err), err.message);
       }

@@ -255,7 +255,7 @@ test("v0.6 CLI parser, CLI E2E mock scan, and MCP solscope_scan_tokens tool", as
   assert.equal(cliScan.ok, true);
   assert.equal(cliScan.totalMatched, 5);
 
-  assert.equal(MCP_TOOLS.length, 7);
+  assert.equal(MCP_TOOLS.length, 8);
   assert.ok(MCP_TOOLS.some((t) => t.name === "solscope_scan_tokens"));
 
   const mcpScan = await handleMcpRequest({

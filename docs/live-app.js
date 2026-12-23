@@ -1,4 +1,4 @@
-// SolScope v1.0.0 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall
+// SolScope v1.1.0 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall
 // 0 npm deps · 0 unsafe DOM sinks · Direct browser CORS Solana JSON-RPC + DexScreener + RugCheck
 
 const PUBLIC_RPC = "https://solana-rpc.publicnode.com";
@@ -237,6 +237,62 @@ function buildSignals16(mintInfo, dex, holders, clu, mint) {
   return sig;
 }
 
+
+let lastAnalystMarkdown = "";
+function renderAnalystBrief(rep) {
+  const fBox = $("resAnalystFacts"), iBox = $("resAnalystInf"), gBox = $("resAnalystGaps");
+  if (!fBox || !iBox || !gBox) return;
+  fBox.replaceChildren(); iBox.replaceChildren(); gBox.replaceChildren();
+  const nowIso = new Date().toISOString();
+  const utc = (nowIso.match(/T(\d{2}:\d{2}:\d{2})/) || [,"now"])[1] + "Z";
+  const m = rep.mintInfo, d = rep.dex, clu = rep.walletClusters;
+  const exts = (m.extensions || []).map((e) => e.feeBps ? `${e.name}(${e.feeBps}bps)` : e.name);
+
+  const facts = [
+    { q: "Is it alive?", s: `DEX liquidity ${fmtUsd(d.totalLiquidityUsd)} across ${d.poolCount || 0} Solana pool(s); 24h volume ${fmtUsd(d.vol24hUsd)}.`, c: `dexscreener @ ${utc}` },
+    { q: "Is it safe?", s: `${m.standard} (${m.accountBytes}B raw): MintAuth=${m.mintAuthority ? "ACTIVE" : "REVOKED"}, FreezeAuth=${m.freezeAuthority ? "ACTIVE" : "REVOKED"}${exts.length ? `, TLV=[${exts.join(", ")}]` : ""}.`, c: `solana-rpc:getAccountInfo @ ${utc}` },
+    { q: "Who holds it?", s: (clu.nodes?.length || 0) > 0 ? `${(clu.nodes?.length || 0)} non-pool top wallets inspected (AMM/LP vaults excluded so pools are never misread as whales).` : `Top-holder breakdown unavailable on public RPC tier (fail-closed).`, c: `rugcheck:/report + rpc @ ${utc}` },
+    { q: "Who is buying?", s: clu.verdict !== "UNAVAILABLE" ? `${(clu.nodes?.length || 0)} wallets collapse to ${clu.effectiveActorCount} real actor(s) (${clu.verdict}, collapse ${clu.collapsePct}%, HHI +${clu.hhiDelta}).` : `Funder/slot cluster telemetry unavailable (fail-closed; never marked pass).`, c: `solscope:cluster-engine @ ${utc}` }
+  ];
+  for (const f of facts) {
+    const row = h("div", { class: "analyst-row r-fact" });
+    row.appendChild(h("strong", {}, `${f.q} `));
+    row.appendChild(document.createTextNode(f.s));
+    row.appendChild(h("span", { class: "cite-pill" }, f.c));
+    fBox.appendChild(row);
+  }
+
+  const alerts = (rep.signals || []).filter((s) => s.state === "alert");
+  const obs = (rep.signals || []).filter((s) => s.state === "observation");
+  const infs = [
+    `LazorKit Guardrail: ${rep.guardDecision} (Execution Risk ${rep.riskScore}/100).`,
+    alerts.length ? `Active Alerts (${alerts.length}): ${alerts.map((a) => a.title).join("; ")}.` : `No critical alerts fired across verified on-chain checks.`,
+    clu.verdict === "CABAL_ALERT" ? `Coordinated Sybil Cabal detected: shared SOL funder + <=30-slot co-buy links merge multiple wallets into 1 controlling actor.` : (obs.length ? `Observations (${obs.length}): ${obs.map((o) => o.title).join(", ")}.` : `No synchronized sniper cluster detected across inspected holders.`)
+  ];
+  for (const txt of infs) iBox.appendChild(h("div", { class: "analyst-row r-inf" }, txt));
+
+  const unavails = (rep.signals || []).filter((s) => s.state === "unavailable");
+  const gaps = unavails.map((u) => `${u.title}: ${u.detail}`);
+  gaps.push("Server-side Solscan Pro v2 & Birdeye Data API cross-checks activate automatically in CLI/MCP/API when keys are configured.");
+  for (const g of gaps.slice(0, 4)) gBox.appendChild(h("div", { class: "analyst-row r-gap" }, g));
+
+  lastAnalystMarkdown = [
+    `# SolScope AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100)`,
+    `Mint: ${rep.mint} | Generated: ${nowIso}`,
+    "",
+    "## 1. Observed On-Chain Facts",
+    ...facts.map((f) => `- **${f.q}** ${f.s} [${f.c}]`),
+    "",
+    "## 2. Risk Inference (Separated)",
+    ...infs.map((x) => `- ${x}`),
+    "",
+    "## 3. Unverified / Missing Telemetry",
+    ...gaps.slice(0, 4).map((x) => `- ${x}`),
+    "",
+    "Research telemetry only - not financial advice."
+  ].join("\n");
+}
+
 function renderTokenReport(rep) {
   lastTokenReport = rep;
   $("resTitle").textContent = `${rep.symbol} — ${rep.name}`;
@@ -283,6 +339,7 @@ function renderTokenReport(rep) {
   const counts = { alert: 0, observation: 0, pass: 0, unavailable: 0 };
   for (const s of rep.signals) counts[s.state] = (counts[s.state] || 0) + 1;
   $("resSigCounts").textContent = `${counts.alert} Alert · ${counts.observation} Obs · ${counts.pass} Pass · ${counts.unavailable} Unavail`;
+  renderAnalystBrief(rep);
   $("resSigGrid").replaceChildren(
     ...rep.signals.map((s) =>
       h("div", { class: `sig-item s-${s.state}` },
@@ -553,10 +610,11 @@ for (const [b] of tabMap) $(b).addEventListener("click", () => activateTab(b));
 $("liveMintForm").addEventListener("submit", (e) => { e.preventDefault(); runLiveMainnetInspect($("mintInput").value); });
 document.querySelectorAll("[data-live-mint]").forEach((btn) => btn.addEventListener("click", () => { const m = btn.getAttribute("data-live-mint"); $("mintInput").value = m; runLiveMainnetInspect(m); }));
 $("loadCabalDemoBtn").addEventListener("click", loadCabalDemo);
-$("copyTokenSummaryBtn").addEventListener("click", async () => {
+$("copyAnalystMdBtn")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText(lastAnalystMarkdown); $("copyAnalystMdBtn").textContent = "Copied Brief!"; setTimeout(() => { $("copyAnalystMdBtn").textContent = "Copy Cited Markdown"; }, 1800); } catch {} });
+  $("copyTokenSummaryBtn").addEventListener("click", async () => {
   if (!lastTokenReport) return;
   const r = lastTokenReport;
-  const msg = `SolScope v1.0.0 Audit: ${r.symbol} (${r.mint})\nRisk: ${r.riskScore}/100 | LazorKit: ${r.guardDecision} | Std: ${r.mintInfo.standard} (${r.mintInfo.extensions.length} TLV exts)\nClusters: ${r.walletClusters.verdict} (${r.walletClusters.analyzedWalletCount}w -> ${r.walletClusters.effectiveActorCount} actors, HHI +${r.walletClusters.hhiDelta})`;
+  const msg = `SolScope v1.1.0 Audit: ${r.symbol} (${r.mint})\nRisk: ${r.riskScore}/100 | LazorKit: ${r.guardDecision} | Std: ${r.mintInfo.standard} (${r.mintInfo.extensions.length} TLV exts)\nClusters: ${r.walletClusters.verdict} (${r.walletClusters.analyzedWalletCount}w -> ${r.walletClusters.effectiveActorCount} actors, HHI +${r.walletClusters.hhiDelta})`;
   try { await navigator.clipboard.writeText(msg); $("copyTokenSummaryBtn").textContent = "Copied Alert!"; setTimeout(() => { $("copyTokenSummaryBtn").textContent = "Copy Telegram/Discord Alert"; }, 1200); } catch {}
 });
 $("copyTokenJsonBtn").addEventListener("click", async () => {

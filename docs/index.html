@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SolScope v1.0.0 — Live Solana Pre-Execution Firewall, Token-2022 TLV &amp; Cabal Cluster Graph</title>
+  <title>SolScope v1.1.0 — Live Solana Pre-Execution Firewall, Token-2022 TLV &amp; Cabal Cluster Graph</title>
   <link rel="stylesheet" href="./live-styles.css" />
 </head>
 <body>
@@ -12,12 +12,12 @@
       <div>
         <div class="brand-row">
           <span class="brand-title">SolScope</span>
-          <span class="ver-pill">v1.0.0 · Full-Stack Solana Pre-Execution Firewall</span>
+          <span class="ver-pill">v1.1.0 · Full-Stack Solana Pre-Execution Firewall</span>
         </div>
         <div class="brand-sub">Zero-Backend Live Mainnet Scanner · Raw Token-2022 TLV Decode · Interactive SVG Cabal Cluster Graph · Pre-Sign Tx Drainer Firewall · CSV Signal Auditor</div>
       </div>
       <nav class="nav-links">
-        <a class="btn btn-primary" href="./demo.mp4" target="_blank" rel="noopener">80s Narrated Demo</a>
+        <a class="btn btn-primary" href="./demo.mp4" target="_blank" rel="noopener">50s Launch Film</a>
         <a class="btn btn-purple" href="./deck.pdf" target="_blank" rel="noopener">Pitch Deck (PDF)</a>
         <a class="btn" href="https://github.com/newgodev/solscope/blob/main/docs/MAINNET_CASEBOOK.md" target="_blank" rel="noopener">Mainnet Casebook</a>
         <a class="btn" href="https://github.com/newgodev/solscope" target="_blank" rel="noopener">GitHub Repo</a>
@@ -27,8 +27,8 @@
     <section class="hero-kpis">
       <div class="kpi-card"><div class="kpi-k">Zero Supply-Chain Risk</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
       <div class="kpi-card"><div class="kpi-k">5-State Transparency</div><div class="kpi-v">16 Rules</div><div class="kpi-s">Missing data = Unavailable (never faked as safe)</div></div>
-      <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Guard</div><div class="kpi-v">7 Tools · -95%</div><div class="kpi-s">Token-2022, Wallet Clusters, Tx Firewall &amp; LazorKit</div></div>
-      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">148 / 148 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
+      <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Guard</div><div class="kpi-v">8 Tools · -95%</div><div class="kpi-s">Token-2022, Wallet Clusters, Tx Firewall &amp; LazorKit</div></div>
+      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">155 / 155 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
     </section>
 
     <div class="main-tabs" role="tablist">
@@ -101,7 +101,33 @@
           </div>
         </div>
 
-        <div class="card">
+              <div class="card card-analyst" id="resAnalystCard">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">Line-by-Line AI Research Analyst Brief</h3>
+            <div class="card-sub" id="resAnalystSub">Every observed fact cites its exact tool &amp; UTC timestamp; risk inferences and missing telemetry stay strictly separated.</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <span class="badge b-info" id="resAnalystModeBadge">FACTS != INFERENCE</span>
+            <button class="btn btn-sm" id="copyAnalystMdBtn" type="button">Copy Cited Markdown</button>
+          </div>
+        </div>
+        <div class="analyst-grid">
+          <div class="analyst-col">
+            <div class="analyst-h h-fact">1. Observed On-Chain Facts (Tool + UTC Cited)</div>
+            <div class="analyst-list" id="resAnalystFacts"></div>
+          </div>
+          <div class="analyst-col">
+            <div class="analyst-h h-inf">2. Risk Inference (Separated from Raw Data)</div>
+            <div class="analyst-list" id="resAnalystInf"></div>
+            <div class="analyst-h h-gap" style="margin-top:12px;">3. Unverified / Missing Data (Never Faked Safe)</div>
+            <div class="analyst-list" id="resAnalystGaps"></div>
+          </div>
+        </div>
+        <div class="analyst-foot">Research telemetry only (SolScope v1.1.0 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
+      </div>
+
+<div class="card">
           <div class="card-head">
             <div>
               <h3 class="card-title">16-Rule 5-State Risk Signals Matrix ("Signals, Not Just a Score")</h3>
@@ -216,10 +242,10 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.0.0 vs Ecosystem Tools</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.1.0 vs Ecosystem Tools</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Capability</th><th>SolScope v1.0.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
+            <thead><tr><th>Capability</th><th>SolScope v1.1.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
@@ -234,7 +260,7 @@ node bin/solscope.js mcp                    # 7-tool ~95% token-frugal AI Agent 
     </section>
 
     <footer class="foot">
-      SolScope v1.0.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks
+      SolScope v1.1.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks
     </footer>
   </div>
 

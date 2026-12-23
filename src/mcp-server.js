@@ -11,6 +11,7 @@ import { inspectProgram } from "./program-inspector.js";
 import { getRoundTripBps } from "./report-utils.js";
 import { auditAlertSignalsCsv } from "./cluster-engine.js";
 import { inspectTransaction } from "./tx-firewall.js";
+import { buildAnalystBrief } from "./analyst-brief.js";
 import { scanTokens } from "./solscan-client.js";
 import { VERSION } from "./version.js";
 
@@ -131,6 +132,20 @@ export const MCP_TOOLS = Object.freeze([
         simulate: { type: "boolean", description: "Run live Solana RPC simulateTransaction for Base64 tx." },
         mock: { type: "boolean", description: "Use deterministic wire-accurate synthetic fixture." }
       }
+    }
+  },
+  {
+    name: "solscope_research_brief",
+    description:
+      "Generate a line-by-line auditable AI Research Analyst Brief (observed facts cited by source + UTC timestamp, separated risk inferences, explicit missing-data ledger, custodial wallet separation, and cross-source RPC/Solscan/Birdeye check).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mint: { type: "string", description: "Solana mint address or preset symbol (PYUSD, BONK, RAY, USDC, or mock)." },
+        mock: { type: "boolean", description: "Use deterministic offline fixture." },
+        format: { type: "string", enum: ["json", "markdown"], description: "Return structured JSON or cited Markdown brief (default json)." }
+      },
+      required: ["mint"]
     }
   }
 ]);
@@ -416,6 +431,33 @@ export async function handleMcpRequest(msg, deps = {}) {
             jsonrpc: "2.0",
             id: msg.id,
             result: { content: [{ type: "text", text: JSON.stringify(compact) }] }
+          };
+        }
+
+        if (name === "solscope_research_brief") {
+          const mint = String(args?.mint || "").trim();
+          if (!mint) throw new Error("Missing required argument: mint");
+          const report = await inspectFn(mint, { enableLiveQuotes: false, mock: Boolean(args?.mock) });
+          const brief = report.analystBrief || buildAnalystBrief(report);
+          const outText = args?.format === "markdown"
+            ? brief.markdown
+            : JSON.stringify({
+                schema: brief.schema,
+                generatedAt: brief.generatedAt,
+                symbol: brief.symbol,
+                mint: brief.mint,
+                verdict: brief.verdict,
+                riskScore: brief.riskScore,
+                dataMode: brief.dataMode,
+                facts: brief.facts,
+                inferences: brief.inferences,
+                missing: brief.missing,
+                disclaimer: brief.disclaimer
+              });
+          return {
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { content: [{ type: "text", text: outText }] }
           };
         }
 
