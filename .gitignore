@@ -10,6 +10,7 @@ deliverables/
 sider_v02_pack/
 sider_v03_pack/
 *.mp4
+!docs/demo.mp4
 *.webm
 *.wav
 *.mp3

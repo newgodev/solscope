@@ -2,7 +2,7 @@
 
 import { normalizeFactorId, POLICY_PRESET_NAMES, POLICY_PRESETS } from "./policy-engine.js";
 
-export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "clusters"]);
+export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "clusters", "tx"]);
 
 const FORMATS_BY_COMMAND = Object.freeze({
   inspect: ["json", "md", "sarif", "annotations", "brief", "microscope"],
@@ -14,6 +14,7 @@ const FORMATS_BY_COMMAND = Object.freeze({
   guard: ["json"],
   scan: ["json"],
   clusters: ["json"],
+  tx: ["json"],
   mcp: []
 });
 
@@ -75,6 +76,7 @@ export function parseCliArgs(argv) {
   let limit = 20;
   let csvPath = null;
   let tradesPath = null;
+  let simulate = false;
 
   if (args.length === 0 || args.includes("-h") || args.includes("--help")) {
     return { ...out, command: "help" };
@@ -171,6 +173,8 @@ export function parseCliArgs(argv) {
       out.failOnRegression = true;
     } else if (arg === "--mock") {
       mock = true;
+    } else if (arg === "--simulate") {
+      simulate = true;
     } else if (arg.startsWith("-") && arg.length > 1) {
       throw new CliUsageError(`Unknown option: ${arg}`);
     } else {
@@ -261,6 +265,16 @@ export function parseCliArgs(argv) {
         }
         out.targets = positionals;
       }
+      break;
+    case "tx":
+      if (mock && positionals.length === 0) {
+        out.targets = ["drainer"];
+      } else if (positionals.length !== 1) {
+        throw new CliUsageError("tx requires one signature or Base64 tx: solscope tx <TX_SIG | BASE64_TX> [--simulate] [--mock] [--json]");
+      } else {
+        out.targets = positionals;
+      }
+      if (simulate) out.simulate = true;
       break;
     case "mcp":
       if (positionals.length > 0) throw new CliUsageError("mcp takes no positional arguments");

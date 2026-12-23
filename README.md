@@ -4,9 +4,20 @@
 
 Built for **Superteam Vietnam — Build Station: Winter Challenge** (`Dec 2026 – Jan 2027`).
 
-> **[Live Interactive Demo](https://newgodev.github.io/solscope/)** · **[Read the 6-Slide Pitch Deck (`docs/deck.pdf`)](./docs/deck.pdf)** · **[Verified Live Mainnet Casebook (`docs/MAINNET_CASEBOOK.md`)](./docs/MAINNET_CASEBOOK.md)** · **[AI Agent `SKILL.md`](./SKILL.md)**
+> **[Launch Live Zero-Backend Mainnet Web App](https://newgodev.github.io/solscope/)** · **[Watch 60s 1080p Demo Video (`docs/demo.mp4`)](./docs/demo.mp4)** · **[Read 6-Slide Pitch Deck (`docs/deck.pdf`)](./docs/deck.pdf)** · **[Live Mainnet Casebook](./docs/MAINNET_CASEBOOK.md)** · **[AI Agent `SKILL.md`](./SKILL.md)**
 
-## What's New in v0.7.0 — Live Wallet-Cluster & Cabal Forensics ("5 Wallets or 1 Actor?")
+## What's New in v1.0.0 — Full-Stack Solana Pre-Execution Firewall & Live Browser Engine
+
+SolScope v1.0.0 upgrades from a token checker into a **complete zero-dependency Solana Pre-Execution Firewall** across **Browser, CLI, HTTP API, GitHub Action, and 7-Tool MCP**:
+
+| Pillar | What v1.0.0 Ships |
+|---|---|
+| **Live Zero-Backend Browser Mainnet Web App (`docs/index.html`)** | Open **[newgodev.github.io/solscope](https://newgodev.github.io/solscope/)** and paste **any live Solana mainnet mint, transaction signature, raw Base64 tx, or `signals.csv`** — decoded directly in-browser via CORS-enabled Solana RPC + DexScreener + RugCheck with zero backend server and zero unsafe DOM sinks. |
+| **Pre-Sign Transaction Drainer Firewall (`src/tx-firewall.js`, `solscope tx`)** | Pure-JS **Legacy & Versioned v0 (+ ALT)** wire decoder + optional live `simulateTransaction` catching **`DRN-001` SPL/T22 `SetAuthority` takeover**, **`DRN-002` `System::Assign` wallet hijack**, **`DRN-003` Unlimited `Approve`**, **`DRN-004` third-party `CloseAccount`**, **`DRN-005` `Stake::Authorize`**, and unverified programs (`SAFE` / `WARN` / `DRAINER_BLOCK`, CLI exit code `2` on block). |
+| **Interactive Pure-SVG Cabal Cluster Network Graph** | Visualizes **Shared SOL Funder** (red solid edges) and **Synchronized `<=30`-slot Jito Co-Buyer** (amber dashed edges) collapse directly in both the local dashboard and live GitHub Pages app. |
+| **7th Token-Frugal MCP Tool + `/api/tx` + 148/148 Tests** | Adds `solscope_inspect_tx` MCP tool, `GET/POST /api/tx`, and full end-to-end deterministic + live mainnet verification (**148/148 passing**). |
+
+## Previous Release Highlights (v0.7.0) — Live Wallet-Cluster & Cabal Forensics ("5 Wallets or 1 Actor?")
 
 Zero-dependency, zero-API-key **Live Coordinated Wallet & Shared-Funder Cluster Engine** (`src/cluster-engine.js`) — answering *"N top wallets bought or hold this token; is that N independent actors, or 1 actor splitting across N wallets?"* live on mainnet **and** over offline alert CSVs:
 

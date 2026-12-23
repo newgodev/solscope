@@ -36,6 +36,7 @@ import { inspectProgram } from "../src/program-inspector.js";
 import { getMintAddress } from "../src/report-utils.js";
 import { RISK_FACTOR_IDS } from "../src/risk-engine.js";
 import { auditAlertSignalsCsv } from "../src/cluster-engine.js";
+import { inspectTransaction } from "../src/tx-firewall.js";
 import { scanTokens } from "../src/solscan-client.js";
 import { VERSION } from "../src/version.js";
 
@@ -72,6 +73,7 @@ ${C.bold}Usage:${C.reset}
   solscope program <PROGRAM_ID> [options]                 Loader + upgrade authority of any program
   solscope diff <before.json> <after.json | --live>       Regression diff of two JSON snapshots
   solscope guard <mint> [--amount 1000] [--action swap] [--json]  LazorKit AI-Agent Guardrail
+  solscope tx <TX_SIG | BASE64_TX> [--simulate] [--mock [drainer|safe|v0-approve]] [--json]
   solscope clusters <MINT | --csv signals.csv [--trades trades.csv]> [--mock] [--json]
   solscope scan [--platform pumpfun|meteora|all] [--min-liq 5000] [--mock]  Launchpad new-token radar
   solscope mcp                                                    Token-frugal MCP stdio server
@@ -561,6 +563,27 @@ ${C.bold}${C.cyan}SolScope Live Wallet-Cluster Forensics${C.reset}  ${C.bold}${r
   return 0;
 }
 
+async function runTx(opts) {
+  const report = await inspectTransaction(opts.targets[0], {
+    mock: Boolean(opts.mock),
+    simulate: Boolean(opts.simulate),
+    rpcUrl: opts.rpcUrl
+  });
+  if (opts.format === "json") {
+    console.log(JSON.stringify(report, null, 2));
+    return report.verdict === "DRAINER_BLOCK" ? 2 : 0;
+  }
+  const col = report.verdict === "DRAINER_BLOCK" ? C.red : report.verdict === "WARN" ? C.yellow : C.green;
+  console.log(`
+${C.bold}${C.cyan}SolScope Pre-Sign Transaction Firewall${C.reset}  (${report.version}, ${report.instructionCount} ix, digest=${report.firewallDigest})`);
+  console.log(`  Verdict: ${col}${report.verdict}${C.reset} (${report.riskScore}/100) — ${report.summary}`);
+  for (const f of report.findings) {
+    console.log(`  ${C.red}[${f.id} ${f.severity}]${C.reset} ${f.title}: ${f.detail}`);
+  }
+  console.log("");
+  return report.verdict === "DRAINER_BLOCK" ? 2 : 0;
+}
+
 async function runMcp() {
   startMcpStdioServer();
   // Keep stdin open until EOF
@@ -612,6 +635,7 @@ async function main() {
     guard: runGuard,
     scan: runScan,
     clusters: runClusters,
+    tx: runTx,
     mcp: runMcp
   };
   try {

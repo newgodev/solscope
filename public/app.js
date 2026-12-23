@@ -1344,6 +1344,10 @@ function renderWalletClusters(r) {
     h("div", { class: "cluster-kpi" }, h("div", { class: "cluster-kpi-label" }, "HHI Jump"), h("div", { class: "cluster-kpi-val" }, `+${clu.hhiDelta ?? 0}`))
   );
 
+  const svgWrap = $("clustersSvgWrap");
+  if (svgWrap) {
+    svgWrap.replaceChildren(buildClusterSvgGraph(clu, r.identity?.symbol || "TOKEN"));
+  }
   const clusters = Array.isArray(clu.clusters) ? clu.clusters : [];
   if (clusters.length === 0) {
     const note = clu.hasTelemetry
@@ -1381,4 +1385,75 @@ function renderWalletClusters(r) {
       )
     )
   );
+}
+
+function buildClusterSvgGraph(clu, symbol) {
+  const ns = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs = {}, text = null) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (text !== null) node.textContent = text;
+    return node;
+  };
+  const svg = el("svg", { viewBox: "0 0 760 220", width: "100%", height: "220", role: "img", "aria-label": "Wallet Cluster Network Graph" });
+  svg.appendChild(el("rect", { x: 0, y: 0, width: 760, height: 220, rx: 12, fill: "#060a14", stroke: "rgba(148,163,184,0.18)" }));
+
+  const nodes = Array.isArray(clu.nodes) ? clu.nodes.slice(0, 10) : [];
+  if (nodes.length === 0) {
+    svg.appendChild(el("text", { x: 380, y: 114, "text-anchor": "middle", fill: "#64748b", "font-size": 13 }, "No top non-pool holders available for graph rendering"));
+    return svg;
+  }
+
+  // Center Mint Node
+  const cx = 380, cy = 112;
+  const clusterWalletSet = new Set();
+  for (const c of clu.clusters || []) for (const w of c.wallets || []) clusterWalletSet.add(w.wallet);
+
+  const posByWallet = new Map();
+  nodes.forEach((n, idx) => {
+    const angle = (Math.PI * 2 * idx) / nodes.length - Math.PI / 2;
+    const rx = 250, ry = 76;
+    posByWallet.set(n.wallet, { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry, n });
+  });
+
+  // Edges to mint (subtle)
+  for (const { x, y, n } of posByWallet.values()) {
+    svg.appendChild(el("line", { x1: cx, y1: cy, x2: x, y2: y, stroke: clusterWalletSet.has(n.wallet) ? "rgba(244,63,94,0.35)" : "rgba(20,241,149,0.22)", "stroke-width": 1.2 }));
+  }
+
+  // Cluster edges (red = shared-funder, amber dashed = co-buy-slot/time)
+  for (const e of clu.edges || []) {
+    const a = posByWallet.get(e.from);
+    const b = posByWallet.get(e.to);
+    if (!a || !b) continue;
+    const isFunder = e.type === "shared-funder";
+    svg.appendChild(el("line", {
+      x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+      stroke: isFunder ? "#f43f5e" : "#f59e0b",
+      "stroke-width": isFunder ? 2.4 : 1.8,
+      "stroke-dasharray": isFunder ? "none" : "5 4"
+    }));
+  }
+
+  // Draw wallet nodes
+  for (const { x, y, n } of posByWallet.values()) {
+    const inCabal = clusterWalletSet.has(n.wallet);
+    const r = Math.max(10, Math.min(20, 9 + (n.pct || 0) * 0.8));
+    svg.appendChild(el("circle", { cx: x, cy: y, r, fill: inCabal ? "rgba(244,63,94,0.22)" : "rgba(20,241,149,0.16)", stroke: inCabal ? "#f43f5e" : "#14f195", "stroke-width": 2 }));
+    svg.appendChild(el("text", { x, y: y + 4, "text-anchor": "middle", fill: "#f8fafc", "font-size": 10, "font-weight": 700, "font-family": "ui-monospace, monospace" }, `${n.pct}%`));
+    svg.appendChild(el("text", { x, y: y + r + 12, "text-anchor": "middle", fill: "#94a3b8", "font-size": 9.5, "font-family": "ui-monospace, monospace" }, n.label || n.short.slice(0, 8)));
+  }
+
+  // Center Mint Badge
+  svg.appendChild(el("circle", { cx, cy, r: 28, fill: "#0f172a", stroke: "#00d1ff", "stroke-width": 2.4 }));
+  svg.appendChild(el("text", { x: cx, y: cy + 4, "text-anchor": "middle", fill: "#7dd3fc", "font-size": 11, "font-weight": 800 }, String(symbol).slice(0, 7)));
+
+  // Legend
+  svg.appendChild(el("line", { x1: 16, y1: 18, x2: 34, y2: 18, stroke: "#f43f5e", "stroke-width": 2.4 }));
+  svg.appendChild(el("text", { x: 40, y: 22, fill: "#cbd5e1", "font-size": 10.5 }, "Shared SOL Funder"));
+  svg.appendChild(el("line", { x1: 158, y1: 18, x2: 176, y2: 18, stroke: "#f59e0b", "stroke-width": 2, "stroke-dasharray": "4 3" }));
+  svg.appendChild(el("text", { x: 182, y: 22, fill: "#cbd5e1", "font-size": 10.5 }, "Synchronized Co-Buy (<=30 slots)"));
+  svg.appendChild(el("circle", { cx: 382, cy: 18, r: 5, fill: "rgba(20,241,149,0.25)", stroke: "#14f195", "stroke-width": 1.5 }));
+  svg.appendChild(el("text", { x: 393, y: 22, fill: "#cbd5e1", "font-size": 10.5 }, "Independent Holder"));
+  return svg;
 }

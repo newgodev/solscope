@@ -10,6 +10,7 @@ import { buildMicroscopeAlert, buildProgramMicroscopeAlert } from "./microscope-
 import { inspectProgram } from "./program-inspector.js";
 import { getRoundTripBps } from "./report-utils.js";
 import { auditAlertSignalsCsv } from "./cluster-engine.js";
+import { inspectTransaction } from "./tx-firewall.js";
 import { scanTokens } from "./solscan-client.js";
 import { VERSION } from "./version.js";
 
@@ -116,6 +117,19 @@ export const MCP_TOOLS = Object.freeze([
         mock: { type: "boolean", description: "Use deterministic offline mock cabal fixture." },
         signalsCsv: { type: "string", description: "Optional offline signals.csv text (token,timestamp,wallets)." },
         tradesCsv: { type: "string", description: "Optional offline trades.csv text (wallet,token,timestamp,funder)." }
+      }
+    }
+  },
+  {
+    name: "solscope_inspect_tx",
+    description:
+      "Pre-sign Solana Transaction Drainer Firewall: decodes Legacy/v0 raw Base64 tx or mainnet tx signature, detecting SetAuthority takeover, System::Assign wallet hijack, unlimited Approve, and CloseAccount sweeps (SAFE/WARN/DRAINER_BLOCK).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tx: { type: "string", description: "Solana mainnet tx signature, raw Base64 transaction, or mock preset (drainer|safe|v0-approve)." },
+        simulate: { type: "boolean", description: "Run live Solana RPC simulateTransaction for Base64 tx." },
+        mock: { type: "boolean", description: "Use deterministic wire-accurate synthetic fixture." }
       }
     }
   }
@@ -375,6 +389,28 @@ export async function handleMcpRequest(msg, deps = {}) {
                   slotSpan: c.largestCluster.slotSpan
                 }
               : null
+          };
+          return {
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { content: [{ type: "text", text: JSON.stringify(compact) }] }
+          };
+        }
+
+        if (name === "solscope_inspect_tx") {
+          const txReport = await inspectTransaction(args.tx || "drainer", {
+            mock: Boolean(args.mock),
+            simulate: Boolean(args.simulate)
+          });
+          const compact = {
+            verdict: txReport.verdict,
+            allowSign: txReport.allowSign,
+            riskScore: txReport.riskScore,
+            version: txReport.version,
+            instructions: txReport.instructionCount,
+            digest: txReport.firewallDigest,
+            summary: txReport.summary,
+            flags: txReport.findings.map((f) => `${f.id}:${f.title}`)
           };
           return {
             jsonrpc: "2.0",

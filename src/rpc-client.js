@@ -299,3 +299,29 @@ export async function fetchParsedTransactionRpc(signature, { rpcUrl, timeoutMs =
     latencyMs: res.latencyMs
   };
 }
+
+/**
+ * Simulate an unsigned or signed Base64 Solana transaction via JSON-RPC simulateTransaction
+ * (replaceRecentBlockhash=true, sigVerify=false) to inspect logs, CU usage, and failure state.
+ */
+export async function simulateTransactionRpc(base64Tx, { rpcUrl, timeoutMs = 6000 } = {}) {
+  const res = await rpcCall(
+    "simulateTransaction",
+    [base64Tx, { encoding: "base64", replaceRecentBlockhash: true, sigVerify: false }],
+    {
+      rpcUrl,
+      timeoutMs,
+      maxRetriesPerEndpoint: 0
+    }
+  );
+  if (!res.ok) {
+    return { ok: false, value: null, endpoint: null, latencyMs: 0, error: res.error };
+  }
+  return {
+    ok: true,
+    value: res.result?.value || null,
+    slot: res.result?.context?.slot ?? null,
+    endpoint: res.endpoint,
+    latencyMs: res.latencyMs
+  };
+}

@@ -1,4 +1,4 @@
-# SolScope v0.7.0 — Live Solana Mainnet Forensic Casebook
+# SolScope v1.0.0 — Live Solana Mainnet Forensic Casebook
 
 All captures below were executed **live against Solana Mainnet-Beta** on **December 23, 2026** using **zero paid API keys** (`node bin/solscope.js <MINT> --json`) via public Solana JSON-RPC + DexScreener + Jupiter, alongside our deterministic cabal-bundle benchmark (`--mock`).
 
@@ -16,7 +16,7 @@ All captures below were executed **live against Solana Mainnet-Beta** on **Decem
 
 ## Deterministic Cabal-Collapse Benchmark (`solscope clusters SOLC --mock`)
 
-Demonstrates how **SolScope v0.7.0** collapses coordinated multi-wallet holdings via Union-Find across **shared first-SOL funder** + **synchronized Jito slot-window (`<=30` slots)** edges:
+Demonstrates how **SolScope v1.0.0** collapses coordinated multi-wallet holdings via Union-Find across **shared first-SOL funder** + **synchronized Jito slot-window (`<=30` slots)** edges:
 
 - **Input:** `7` top non-pool holders (`42.3%` raw top-holder supply; max single wallet only `9.4%` — invisible to naive single-holder checks)
 - **Detected Cluster (`ACTOR-1`):** `5` wallets linked by shared SOL funder + `4`-slot entry span -> **`38.4%` single-actor supply**
@@ -37,4 +37,17 @@ node bin/solscope.js clusters SOLC --mock
 
 # Offline CSV alert-history audit (subsumes CSV-only wallet-cluster tools)
 node bin/solscope.js clusters --csv signals.csv --trades trades.csv --json
+```
+
+## Pre-Sign Transaction Drainer Firewall Benchmarks (`solscope tx`)
+
+```bash
+# Legacy Multi-Instruction Drainer (SPL SetAuthority AccountOwner + System::Assign) -> exit 2 (DRAINER_BLOCK)
+node bin/solscope.js tx drainer --mock
+
+# Versioned v0 Transaction with Address Lookup Table + u64::MAX Unlimited Approve -> exit 2 (DRAINER_BLOCK)
+node bin/solscope.js tx v0-approve --mock
+
+# Legitimate 0.01 SOL Transfer + SPL Memo v2 -> exit 0 (SAFE)
+node bin/solscope.js tx safe --mock
 ```

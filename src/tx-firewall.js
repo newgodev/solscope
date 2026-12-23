@@ -1,0 +1,721 @@
+// Zero-dependency Solana Pre-Sign Transaction & Drainer Firewall (SolScope v1.0.0).
+// Decodes raw Base64/Base58 Solana Legacy & Versioned (v0 + ALT) transactions directly from wire bytes,
+// OR inspects any live mainnet transaction signature via JSON-RPC, flagging wallet-drainer patterns:
+//   - DRN-001: SPL Token / Token-2022 SetAuthority (AccountOwner / CloseAccount takeover)
+//   - DRN-002: SystemProgram::Assign (wallet ownership hijack to attacker program)
+//   - DRN-003: Unlimited or high-value SPL Token Approve / ApproveChecked delegate
+//   - DRN-004: SPL Token CloseAccount rent/balance sweep to third-party destination
+//   - DRN-005: StakeProgram::Authorize (stake withdrawer/staker hijack)
+//   - DRN-006: Large native SOL drain (> 1 SOL transfer) or multi-transfer sweep
+//   - DRN-007: Unverified / unknown custom program invocation or opaque v0 ALT lookup
+//   - DRN-008: Live RPC simulation failure / runtime revert
+
+import { createHash } from "node:crypto";
+import { decodeBase58, encodeBase58, isValidSolanaAddress } from "./base58.js";
+import { fetchParsedTransactionRpc, simulateTransactionRpc } from "./rpc-client.js";
+import { VERSION } from "./version.js";
+
+export const KNOWN_PROGRAMS = Object.freeze({
+  "11111111111111111111111111111111": { name: "System Program", trusted: true },
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA": { name: "SPL Token Program", trusted: true },
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb": { name: "SPL Token-2022 Program", trusted: true },
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL": { name: "Associated Token Program", trusted: true },
+  "ComputeBudget111111111111111111111111111111": { name: "Compute Budget Program", trusted: true },
+  "Stake11111111111111111111111111111111111111": { name: "Stake Program", trusted: true },
+  "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr": { name: "SPL Memo v2", trusted: true },
+  "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo": { name: "SPL Memo v1", trusted: true },
+  "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4": { name: "Jupiter Aggregator v6", trusted: true },
+  "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { name: "Raydium AMM v4", trusted: true },
+  "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK": { name: "Raydium CLMM", trusted: true },
+  "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc": { name: "Orca Whirlpool", trusted: true },
+  "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo": { name: "Meteora DLMM", trusted: true },
+  "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P": { name: "Pump.fun Bonding Curve", trusted: false }
+});
+
+const TOKEN_PROGRAMS = new Set([
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+]);
+
+const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+const STAKE_PROGRAM = "Stake11111111111111111111111111111111111111";
+
+const AUTHORITY_TYPES = Object.freeze({
+  0: "MintTokens",
+  1: "FreezeAccount",
+  2: "AccountOwner",
+  3: "CloseAccount"
+});
+
+const UNLIMITED_APPROVE_THRESHOLD = 1_000_000_000_000_000n; // >= 10^15 raw units
+const LARGE_SOL_LAMPORTS = 1_000_000_000n; // 1 SOL
+
+function readCompactU16(buf, offset) {
+  let val = 0;
+  let shift = 0;
+  let pos = offset;
+  for (let i = 0; i < 3; i++) {
+    if (pos >= buf.length) throw new Error("Truncated compact-u16 in Solana transaction");
+    const b = buf[pos++];
+    val |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) return { value: val, offset: pos };
+    shift += 7;
+  }
+  throw new Error("Invalid compact-u16 encoding");
+}
+
+function writeCompactU16(val) {
+  const out = [];
+  let rem = val;
+  while (true) {
+    let elem = rem & 0x7f;
+    rem >>= 7;
+    if (rem === 0) {
+      out.push(elem);
+      break;
+    }
+    out.push(elem | 0x80);
+  }
+  return Uint8Array.from(out);
+}
+
+function readU32LE(bytes, offset) {
+  return (
+    (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0
+  );
+}
+
+function readU64LE(bytes, offset) {
+  let v = 0n;
+  for (let i = 0; i < 8; i++) {
+    v |= BigInt(bytes[offset + i]) << BigInt(i * 8);
+  }
+  return v;
+}
+
+function shortAddr(a) {
+  const s = String(a || "");
+  return s.length > 12 ? `${s.slice(0, 6)}...${s.slice(-4)}` : s;
+}
+
+/**
+ * Decode raw Solana Legacy OR Versioned (v0) transaction bytes without external libraries.
+ */
+export function decodeSolanaTransactionBytes(inputBytes) {
+  const buf = inputBytes instanceof Uint8Array ? inputBytes : Uint8Array.from(inputBytes);
+  if (buf.length < 70) throw new Error(`Transaction too short (${buf.length} bytes)`);
+
+  let pos = 0;
+  const sigCountRes = readCompactU16(buf, pos);
+  const sigCount = sigCountRes.value;
+  pos = sigCountRes.offset;
+  if (sigCount > 64 || pos + sigCount * 64 >= buf.length) {
+    throw new Error(`Invalid signature count (${sigCount}) for ${buf.length}-byte transaction`);
+  }
+
+  const signatures = [];
+  for (let i = 0; i < sigCount; i++) {
+    signatures.push(encodeBase58(buf.subarray(pos, pos + 64)));
+    pos += 64;
+  }
+
+  // Check Versioned (v0) prefix byte (MSB set: 0x80 = v0)
+  let version = "legacy";
+  if ((buf[pos] & 0x80) !== 0) {
+    const verNum = buf[pos] & 0x7f;
+    version = `v${verNum}`;
+    pos += 1;
+  }
+
+  if (pos + 3 > buf.length) throw new Error("Truncated message header");
+  const header = {
+    numRequiredSignatures: buf[pos],
+    numReadonlySignedAccounts: buf[pos + 1],
+    numReadonlyUnsignedAccounts: buf[pos + 2]
+  };
+  pos += 3;
+
+  const keyCountRes = readCompactU16(buf, pos);
+  const keyCount = keyCountRes.value;
+  pos = keyCountRes.offset;
+  if (keyCount > 256 || pos + keyCount * 32 + 32 > buf.length) {
+    throw new Error(`Invalid static account key count (${keyCount})`);
+  }
+
+  const accountKeys = [];
+  for (let i = 0; i < keyCount; i++) {
+    accountKeys.push(encodeBase58(buf.subarray(pos, pos + 32)));
+    pos += 32;
+  }
+
+  const recentBlockhash = encodeBase58(buf.subarray(pos, pos + 32));
+  pos += 32;
+
+  const ixCountRes = readCompactU16(buf, pos);
+  const ixCount = ixCountRes.value;
+  pos = ixCountRes.offset;
+  if (ixCount > 128) throw new Error(`Invalid instruction count (${ixCount})`);
+
+  const instructions = [];
+  for (let i = 0; i < ixCount; i++) {
+    if (pos >= buf.length) throw new Error(`Truncated instruction #${i}`);
+    const programIdIndex = buf[pos++];
+    const accCountRes = readCompactU16(buf, pos);
+    const accCount = accCountRes.value;
+    pos = accCountRes.offset;
+    if (pos + accCount > buf.length) throw new Error(`Truncated account indices in instruction #${i}`);
+    const accountIndices = Array.from(buf.subarray(pos, pos + accCount));
+    pos += accCount;
+
+    const dataLenRes = readCompactU16(buf, pos);
+    const dataLen = dataLenRes.value;
+    pos = dataLenRes.offset;
+    if (pos + dataLen > buf.length) throw new Error(`Truncated data in instruction #${i}`);
+    const data = Uint8Array.from(buf.subarray(pos, pos + dataLen));
+    pos += dataLen;
+
+    const programId = accountKeys[programIdIndex] || `ALT_INDEX_${programIdIndex}`;
+    const accounts = accountIndices.map((idx) => accountKeys[idx] || `ALT_INDEX_${idx}`);
+    instructions.push({ index: i, programIdIndex, programId, accountIndices, accounts, data });
+  }
+
+  const addressTableLookups = [];
+  if (version !== "legacy" && pos < buf.length) {
+    const lutCountRes = readCompactU16(buf, pos);
+    const lutCount = lutCountRes.value;
+    pos = lutCountRes.offset;
+    for (let i = 0; i < lutCount; i++) {
+      if (pos + 32 > buf.length) throw new Error("Truncated ALT account key");
+      const tableKey = encodeBase58(buf.subarray(pos, pos + 32));
+      pos += 32;
+      const wRes = readCompactU16(buf, pos);
+      pos = wRes.offset;
+      const writableIndexes = Array.from(buf.subarray(pos, pos + wRes.value));
+      pos += wRes.value;
+      const rRes = readCompactU16(buf, pos);
+      pos = rRes.offset;
+      const readonlyIndexes = Array.from(buf.subarray(pos, pos + rRes.value));
+      pos += rRes.value;
+      addressTableLookups.push({ tableKey, writableIndexes, readonlyIndexes });
+    }
+  }
+
+  return {
+    byteLength: buf.length,
+    version,
+    feePayer: accountKeys[0] || null,
+    signatures,
+    header,
+    accountKeys,
+    recentBlockhash,
+    instructions,
+    addressTableLookups
+  };
+}
+
+/**
+ * Decode a single compiled instruction into human-readable action & drainer risk findings.
+ */
+function analyzeCompiledInstruction(ix, feePayer) {
+  const progInfo = KNOWN_PROGRAMS[ix.programId] || { name: `Unknown (${shortAddr(ix.programId)})`, trusted: false };
+  const data = ix.data instanceof Uint8Array ? ix.data : new Uint8Array(0);
+  const findings = [];
+  let action = "Invoke";
+  let detail = `${progInfo.name} (${data.length}B data, ${ix.accounts.length} accts)`;
+
+  // 1. System Program (4-byte little-endian instruction enum)
+  if (ix.programId === SYSTEM_PROGRAM && data.length >= 4) {
+    const disc = readU32LE(data, 0);
+    if (disc === 1 && data.length >= 36) {
+      const newOwner = encodeBase58(data.subarray(4, 36));
+      action = "System::Assign";
+      detail = `Reassign account ${shortAddr(ix.accounts[0])} ownership to program ${shortAddr(newOwner)}`;
+      findings.push({
+        id: "DRN-002",
+        severity: "CRITICAL",
+        points: 55,
+        title: "Wallet Ownership Hijack (System::Assign)",
+        detail: `Assigns account ${shortAddr(ix.accounts[0])} to ${shortAddr(newOwner)} — classic Solana wallet-drainer attack that permanently hands full SOL control to an attacker program.`
+      });
+    } else if (disc === 2 && data.length >= 12) {
+      const lamports = readU64LE(data, 4);
+      const sol = Number(lamports) / 1e9;
+      action = "System::Transfer";
+      detail = `Transfer ${sol.toFixed(4)} SOL from ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[1])}`;
+      if (lamports >= LARGE_SOL_LAMPORTS && ix.accounts[0] === feePayer && ix.accounts[1] !== feePayer) {
+        findings.push({
+          id: "DRN-006",
+          severity: "MEDIUM",
+          points: 20,
+          title: `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
+          detail: `Fee payer sends ${sol.toFixed(4)} SOL directly to ${shortAddr(ix.accounts[1])}. Verify recipient before signing.`
+        });
+      }
+    } else if (disc === 0) {
+      action = "System::CreateAccount";
+    }
+  }
+  // 2. SPL Token & Token-2022 (1-byte instruction opcode)
+  else if (TOKEN_PROGRAMS.has(ix.programId) && data.length >= 1) {
+    const op = data[0];
+    const isT22 = ix.programId === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+    const prefix = isT22 ? "Token2022" : "SPLToken";
+
+    if (op === 6 && data.length >= 3) {
+      const authType = AUTHORITY_TYPES[data[1]] || `Type(${data[1]})`;
+      const hasNewAuth = data[2] === 1;
+      const newAuth = hasNewAuth && data.length >= 35 ? encodeBase58(data.subarray(3, 35)) : "NONE (Revoke)";
+      action = `${prefix}::SetAuthority(${authType})`;
+      detail = `Change ${authType} of ${shortAddr(ix.accounts[0])} -> ${hasNewAuth ? shortAddr(newAuth) : "Revoked"}`;
+      if (hasNewAuth && (data[1] === 2 || data[1] === 3)) {
+        findings.push({
+          id: "DRN-001",
+          severity: "CRITICAL",
+          points: 60,
+          title: `Token Account Takeover (SetAuthority: ${authType})`,
+          detail: `Transfers ${authType} of token account ${shortAddr(ix.accounts[0])} to ${shortAddr(newAuth)} — #1 Solana SPL drainer vector.`
+        });
+      } else if (hasNewAuth) {
+        findings.push({
+          id: "DRN-001",
+          severity: "HIGH",
+          points: 35,
+          title: `Mint/Freeze Authority Transfer (${authType})`,
+          detail: `Transfers ${authType} of ${shortAddr(ix.accounts[0])} to ${shortAddr(newAuth)}.`
+        });
+      }
+    } else if ((op === 4 || op === 13) && data.length >= 9) {
+      const amount = readU64LE(data, 1);
+      const delegate = ix.accounts[op === 13 ? 2 : 1] || "unknown";
+      action = op === 13 ? `${prefix}::ApproveChecked` : `${prefix}::Approve`;
+      const isUnlimited = amount >= UNLIMITED_APPROVE_THRESHOLD;
+      detail = `Approve delegate ${shortAddr(delegate)} for raw amount ${amount.toString()}`;
+      findings.push({
+        id: "DRN-003",
+        severity: isUnlimited ? "CRITICAL" : "HIGH",
+        points: isUnlimited ? 45 : 25,
+        title: isUnlimited ? "Unlimited Token Delegate Approval" : "SPL Token Delegate Approval",
+        detail: `Grants delegate ${shortAddr(delegate)} spending permission over token account ${shortAddr(ix.accounts[0])} (${isUnlimited ? "unlimited/max-like allowance" : `raw ${amount.toString()}`}).`
+      });
+    } else if (op === 9) {
+      const dest = ix.accounts[1] || "unknown";
+      action = `${prefix}::CloseAccount`;
+      detail = `Close token account ${shortAddr(ix.accounts[0])} -> rent to ${shortAddr(dest)}`;
+      if (dest !== feePayer) {
+        findings.push({
+          id: "DRN-004",
+          severity: "HIGH",
+          points: 30,
+          title: "Token Account Close to Third-Party Destination",
+          detail: `Closes ${shortAddr(ix.accounts[0])} and sweeps rent SOL to third-party wallet ${shortAddr(dest)}.`
+        });
+      }
+    } else if (op === 3 || op === 12) {
+      const amount = data.length >= 9 ? readU64LE(data, 1) : 0n;
+      action = op === 12 ? `${prefix}::TransferChecked` : `${prefix}::Transfer`;
+      detail = `Transfer raw ${amount.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[op === 12 ? 2 : 1])}`;
+    } else if (op === 8) {
+      action = `${prefix}::Burn`;
+    }
+  }
+  // 3. Stake Program Authorize (4-byte enum = 1)
+  else if (ix.programId === STAKE_PROGRAM && data.length >= 4) {
+    const disc = readU32LE(data, 0);
+    if (disc === 1) {
+      action = "Stake::Authorize";
+      detail = `Reassign stake authority on ${shortAddr(ix.accounts[0])}`;
+      findings.push({
+        id: "DRN-005",
+        severity: "CRITICAL",
+        points: 55,
+        title: "Stake Account Authority Hijack (Stake::Authorize)",
+        detail: `Changes staker or withdrawer authority on stake account ${shortAddr(ix.accounts[0])}.`
+      });
+    }
+  }
+  // 4. Unknown / Unverified custom program
+  else if (!progInfo.trusted) {
+    findings.push({
+      id: "DRN-007",
+      severity: "MEDIUM",
+      points: 15,
+      title: `Unverified Program Invocation (${progInfo.name})`,
+      detail: `Transaction invokes non-allowlisted program ${shortAddr(ix.programId)}. Verify program upgrade authority and source before signing.`
+    });
+  }
+
+  return {
+    index: ix.index,
+    programId: ix.programId,
+    programName: progInfo.name,
+    trustedProgram: progInfo.trusted,
+    action,
+    detail,
+    accountsCount: ix.accounts.length,
+    dataBytes: data.length,
+    findings
+  };
+}
+
+/**
+ * Analyze a Solana RPC jsonParsed transaction (from getTransaction on mainnet signature).
+ */
+function analyzeParsedRpcTransaction(tx, signature) {
+  const msg = tx?.transaction?.message || {};
+  const rawKeys = msg.accountKeys || [];
+  const keys = rawKeys.map((k) => (typeof k === "string" ? k : k?.pubkey)).filter(Boolean);
+  const feePayer = keys[0] || null;
+  const allIxs = [
+    ...(msg.instructions || []),
+    ...((tx?.meta?.innerInstructions || []).flatMap((g) => g.instructions || []))
+  ];
+
+  const analyzedIxs = [];
+  const findings = [];
+
+  allIxs.forEach((ix, idx) => {
+    const programId = ix.programId || "";
+    const progInfo = KNOWN_PROGRAMS[programId] || { name: ix.program || `Unknown (${shortAddr(programId)})`, trusted: false };
+    const parsed = ix.parsed;
+    let action = parsed?.type ? `${ix.program || "prog"}::${parsed.type}` : "Invoke";
+    let detail = `${progInfo.name}`;
+    const ixFindings = [];
+
+    if (parsed && typeof parsed === "object") {
+      const t = parsed.type;
+      const info = parsed.info || {};
+      if (t === "setAuthority" && info.newAuthority) {
+        const isOwner = info.authorityType === "accountOwner" || info.authorityType === "closeAccount";
+        detail = `SetAuthority(${info.authorityType}) on ${shortAddr(info.account || info.mint)} -> ${shortAddr(info.newAuthority)}`;
+        ixFindings.push({
+          id: "DRN-001",
+          severity: isOwner ? "CRITICAL" : "HIGH",
+          points: isOwner ? 60 : 35,
+          title: `Token SetAuthority (${info.authorityType})`,
+          detail
+        });
+      } else if (t === "assign" && info.owner) {
+        detail = `System::Assign ${shortAddr(info.account)} -> ${shortAddr(info.owner)}`;
+        ixFindings.push({
+          id: "DRN-002",
+          severity: "CRITICAL",
+          points: 55,
+          title: "Wallet Ownership Hijack (System::Assign)",
+          detail
+        });
+      } else if (t === "approve" || t === "approveChecked") {
+        const amt = BigInt(String(info.amount || info.tokenAmount?.amount || "0"));
+        const isUnl = amt >= UNLIMITED_APPROVE_THRESHOLD;
+        detail = `Approve delegate ${shortAddr(info.delegate)} for ${amt.toString()}`;
+        ixFindings.push({
+          id: "DRN-003",
+          severity: isUnl ? "CRITICAL" : "HIGH",
+          points: isUnl ? 45 : 25,
+          title: isUnl ? "Unlimited Token Delegate Approval" : "SPL Token Delegate Approval",
+          detail
+        });
+      } else if (t === "closeAccount" && info.destination && info.destination !== feePayer) {
+        detail = `CloseAccount ${shortAddr(info.account)} -> ${shortAddr(info.destination)}`;
+        ixFindings.push({
+          id: "DRN-004",
+          severity: "HIGH",
+          points: 30,
+          title: "Token Account Close to Third-Party Destination",
+          detail
+        });
+      } else if (t === "authorize" && programId === STAKE_PROGRAM) {
+        detail = `Stake::Authorize on ${shortAddr(info.stakeAccount)}`;
+        ixFindings.push({
+          id: "DRN-005",
+          severity: "CRITICAL",
+          points: 55,
+          title: "Stake Account Authority Hijack",
+          detail
+        });
+      } else if (t === "transfer" && programId === SYSTEM_PROGRAM) {
+        const lam = BigInt(String(info.lamports || "0"));
+        const sol = Number(lam) / 1e9;
+        detail = `Transfer ${sol.toFixed(4)} SOL (${shortAddr(info.source)} -> ${shortAddr(info.destination)})`;
+        if (lam >= LARGE_SOL_LAMPORTS && info.source === feePayer && info.destination !== feePayer) {
+          ixFindings.push({
+            id: "DRN-006",
+            severity: "MEDIUM",
+            points: 20,
+            title: `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
+            detail
+          });
+        }
+      }
+    } else if (programId && !progInfo.trusted) {
+      ixFindings.push({
+        id: "DRN-007",
+        severity: "MEDIUM",
+        points: 15,
+        title: `Unverified Program Invocation (${progInfo.name})`,
+        detail: `Invokes non-allowlisted program ${shortAddr(programId)}.`
+      });
+    }
+
+    findings.push(...ixFindings);
+    analyzedIxs.push({
+      index: idx,
+      programId,
+      programName: progInfo.name,
+      trustedProgram: progInfo.trusted,
+      action,
+      detail,
+      findings: ixFindings
+    });
+  });
+
+  if (tx?.meta?.err) {
+    findings.push({
+      id: "DRN-008",
+      severity: "MEDIUM",
+      points: 20,
+      title: "On-Chain Transaction Execution Failed",
+      detail: `Transaction reverted on-chain: ${JSON.stringify(tx.meta.err)}`
+    });
+  }
+
+  return finalizeFirewallReport({
+    source: "mainnet-signature",
+    signature,
+    version: tx?.version === 0 ? "v0" : "legacy",
+    slot: tx?.slot ?? null,
+    feePayer,
+    accountCount: keys.length,
+    altCount: (msg.addressTableLookups || []).length,
+    instructions: analyzedIxs,
+    findings,
+    simulation: {
+      executed: true,
+      err: tx?.meta?.err || null,
+      computeUnitsConsumed: tx?.meta?.computeUnitsConsumed ?? null
+    }
+  });
+}
+
+function finalizeFirewallReport({
+  source,
+  signature = null,
+  version,
+  slot = null,
+  feePayer = null,
+  byteLength = null,
+  accountCount = 0,
+  altCount = 0,
+  instructions = [],
+  findings = [],
+  simulation = null
+}) {
+  // Deduplicate identical (id + detail) findings
+  const dedup = [];
+  const seen = new Set();
+  for (const f of findings) {
+    const k = `${f.id}|${f.detail}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    dedup.push(f);
+  }
+  const score = Math.min(100, dedup.reduce((s, f) => s + Number(f.points || 0), 0));
+  const hasCritical = dedup.some((f) => f.severity === "CRITICAL");
+  const verdict = hasCritical || score >= 50 ? "DRAINER_BLOCK" : score >= 15 ? "WARN" : "SAFE";
+  const allowSign = verdict !== "DRAINER_BLOCK";
+
+  const digestInput = JSON.stringify({
+    v: VERSION,
+    source,
+    verdict,
+    score,
+    feePayer,
+    ids: dedup.map((d) => d.id)
+  });
+  const firewallDigest = createHash("sha256").update(digestInput).digest("hex").slice(0, 16);
+
+  const summary =
+    verdict === "DRAINER_BLOCK"
+      ? `BLOCK SIGNING — ${dedup.length} critical drainer signal(s) detected (${dedup.map((d) => d.id).join(", ")}).`
+      : verdict === "WARN"
+        ? `REVIEW CAREFULLY — ${dedup.length} elevated caution signal(s) detected before signing.`
+        : `SAFE TO SIGN — ${instructions.length} instruction(s) decoded across allowlisted Solana programs with zero drainer indicators.`;
+
+  return {
+    schema: "solscope.tx-firewall.v1",
+    toolVersion: VERSION,
+    source,
+    signature,
+    version,
+    slot,
+    byteLength,
+    feePayer,
+    accountCount,
+    altCount,
+    instructionCount: instructions.length,
+    verdict,
+    allowSign,
+    riskScore: score,
+    summary,
+    firewallDigest,
+    findings: dedup,
+    instructions,
+    simulation
+  };
+}
+
+/**
+ * Inspect a raw Base64 Solana transaction (unsigned or signed) with optional live RPC simulation.
+ */
+export async function inspectRawTransactionBase64(base64Tx, { simulate = false, rpcUrl } = {}) {
+  const clean = String(base64Tx || "").trim();
+  const raw = Buffer.from(clean, "base64");
+  if (raw.length < 70) throw new Error("Input is not a valid Base64 Solana transaction");
+  const decoded = decodeSolanaTransactionBytes(raw);
+
+  const analyzedIxs = [];
+  const findings = [];
+  for (const ix of decoded.instructions) {
+    const res = analyzeCompiledInstruction(ix, decoded.feePayer);
+    analyzedIxs.push(res);
+    findings.push(...res.findings);
+  }
+  if (decoded.addressTableLookups.length > 0) {
+    findings.push({
+      id: "DRN-007",
+      severity: "MEDIUM",
+      points: 10,
+      title: `Versioned v0 Address Lookup Table (${decoded.addressTableLookups.length} ALT)`,
+      detail: `Transaction resolves hidden accounts via ${decoded.addressTableLookups.length} Address Lookup Table(s). Always simulate before signing.`
+    });
+  }
+
+  let simulation = { executed: false, err: null, computeUnitsConsumed: null };
+  if (simulate) {
+    const simRes = await simulateTransactionRpc(clean, { rpcUrl });
+    if (simRes.ok && simRes.value) {
+      simulation = {
+        executed: true,
+        err: simRes.value.err || null,
+        computeUnitsConsumed: simRes.value.unitsConsumed ?? null,
+        logsCount: Array.isArray(simRes.value.logs) ? simRes.value.logs.length : 0,
+        endpoint: simRes.endpoint
+      };
+      if (simRes.value.err) {
+        findings.push({
+          id: "DRN-008",
+          severity: "MEDIUM",
+          points: 20,
+          title: "Pre-Sign Simulation Reverted",
+          detail: `Solana RPC simulateTransaction returned error: ${JSON.stringify(simRes.value.err)}`
+        });
+      }
+    } else {
+      simulation = { executed: false, error: simRes.error || "RPC simulation unavailable" };
+    }
+  }
+
+  return finalizeFirewallReport({
+    source: "raw-base64",
+    version: decoded.version,
+    byteLength: decoded.byteLength,
+    feePayer: decoded.feePayer,
+    accountCount: decoded.accountKeys.length,
+    altCount: decoded.addressTableLookups.length,
+    instructions: analyzedIxs,
+    findings,
+    simulation
+  });
+}
+
+/**
+ * Build synthetic, wire-accurate Base64 Solana transactions for deterministic offline testing & live UI demos!
+ */
+export function buildSyntheticTransactionBase64(kind = "drainer") {
+  const victim = decodeBase58("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
+  const attacker = decodeBase58("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin");
+  const tokenAcct = decodeBase58("3emsAVdmGKERbHjmGfQ6oZ1e35dkf5iYcS6U4CPKFVaa");
+  const tokenProg = decodeBase58("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+  const sysProg = decodeBase58("11111111111111111111111111111111");
+  const memoProg = decodeBase58("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+  const zeroSig = new Uint8Array(64);
+  const blockhash = new Uint8Array(32).fill(7);
+
+  const chunks = [];
+  chunks.push(writeCompactU16(1), zeroSig);
+
+  if (kind === "safe") {
+    // Legacy safe Memo + tiny 0.01 SOL transfer
+    const keys = [victim, attacker, sysProg, memoProg];
+    const header = Uint8Array.from([1, 0, 2]);
+    // System transfer 0.01 SOL (10_000_000 lamports)
+    const ix1Data = new Uint8Array(12);
+    ix1Data[0] = 2; // Transfer
+    const dv = new DataView(ix1Data.buffer);
+    dv.setBigUint64(4, 10_000_000n, true);
+    const ix1 = Uint8Array.from([2, 2, 0, 1, ix1Data.length, ...ix1Data]);
+    const memoBytes = Buffer.from("SolScope verified safe demo", "utf8");
+    const ix2 = Uint8Array.from([3, 1, 0, memoBytes.length, ...memoBytes]);
+    chunks.push(header, writeCompactU16(keys.length), ...keys, blockhash, writeCompactU16(2), ix1, ix2);
+    return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("base64");
+  }
+
+  if (kind === "v0-approve") {
+    // Versioned v0 transaction with Unlimited SPL Approve + ALT
+    const keys = [victim, tokenAcct, attacker, tokenProg];
+    const header = Uint8Array.from([0x80, 1, 0, 1]); // v0 prefix + header
+    const ixData = new Uint8Array(9);
+    ixData[0] = 4; // Approve
+    new DataView(ixData.buffer).setBigUint64(1, 0xffff_ffff_ffff_ffffn, true); // u64::MAX
+    const ix1 = Uint8Array.from([3, 3, 1, 2, 0, ixData.length, ...ixData]);
+    const lut = Uint8Array.from([1, ...attacker, 1, 0, 1, 1]);
+    chunks.push(header, writeCompactU16(keys.length), ...keys, blockhash, writeCompactU16(1), ix1, lut);
+    return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("base64");
+  }
+
+  // Default: "drainer" — Multi-instruction SPL SetAuthority(AccountOwner) + System::Assign wallet hijack!
+  const keys = [victim, tokenAcct, attacker, tokenProg, sysProg];
+  const header = Uint8Array.from([1, 0, 2]);
+  // ix1: SPL Token SetAuthority(AccountOwner=2, Some(attacker))
+  const ix1Data = new Uint8Array(35);
+  ix1Data[0] = 6; // SetAuthority
+  ix1Data[1] = 2; // AccountOwner
+  ix1Data[2] = 1; // Some
+  ix1Data.set(attacker, 3);
+  const ix1 = Uint8Array.from([3, 2, 1, 0, ix1Data.length, ...ix1Data]);
+  // ix2: System::Assign(victim -> attacker program)
+  const ix2Data = new Uint8Array(36);
+  ix2Data[0] = 1; // Assign
+  ix2Data.set(attacker, 4);
+  const ix2 = Uint8Array.from([4, 1, 0, ix2Data.length, ...ix2Data]);
+
+  chunks.push(header, writeCompactU16(keys.length), ...keys, blockhash, writeCompactU16(2), ix1, ix2);
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("base64");
+}
+
+/**
+ * Unified entry point: inspect a live mainnet tx signature, a raw Base64 tx, OR a deterministic --mock fixture.
+ */
+export async function inspectTransaction(input, { mock = false, simulate = false, rpcUrl } = {}) {
+  if (mock) {
+    const k = String(input || "drainer").toLowerCase();
+    const kind = k === "safe" ? "safe" : k.includes("approve") || k.includes("v0") ? "v0-approve" : "drainer";
+    const b64 = buildSyntheticTransactionBase64(kind);
+    const report = await inspectRawTransactionBase64(b64, { simulate: false });
+    return { ...report, mockMode: true, mockPreset: kind, rawBase64: b64 };
+  }
+
+  const trimmed = String(input || "").trim();
+  if (!trimmed) throw new Error("Provide a Solana transaction signature or raw Base64 transaction");
+
+  // Heuristic: Base58 Solana tx signature is 80..92 Base58 chars with no +/=
+  const looksLikeSig = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/.test(trimmed);
+  if (looksLikeSig) {
+    const res = await fetchParsedTransactionRpc(trimmed, { rpcUrl, timeoutMs: 8000 });
+    if (!res.ok || !res.transaction) {
+      throw new Error(`Could not fetch Solana transaction ${trimmed.slice(0, 12)}...: ${res.error || "not found"}`);
+    }
+    return analyzeParsedRpcTransaction(res.transaction, trimmed);
+  }
+
+  return inspectRawTransactionBase64(trimmed, { simulate, rpcUrl });
+}

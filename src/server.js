@@ -35,6 +35,7 @@ import { PRESETS } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
 import { getMintAddress } from "./report-utils.js";
 import { auditAlertSignalsCsv } from "./cluster-engine.js";
+import { inspectTransaction } from "./tx-firewall.js";
 import { fetchNetworkPulse, scanTokens } from "./solscan-client.js";
 import { VERSION } from "./version.js";
 
@@ -335,6 +336,31 @@ export function createSolScopeServer(overrides = {}) {
         return sendJson(res, 200, await inspect(mint, inspectOpts));
       } catch (err) {
         throw new HttpError(upstreamStatus(err), err.message);
+      }
+    },
+
+    "/api/tx": async (req, res, url) => {
+      requireMethod(req, ["GET", "POST"]);
+      assertNoClientRpc(url.searchParams);
+      let input = "";
+      let mock = false;
+      let simulate = false;
+      if (req.method === "GET") {
+        input = (url.searchParams.get("sig") || url.searchParams.get("tx") || "").trim();
+        mock = url.searchParams.get("mock") === "1" || url.searchParams.get("mock") === "true";
+        simulate = url.searchParams.get("simulate") === "1";
+      } else {
+        const body = await readJsonBody(req, BODY_LIMITS.policy);
+        input = String(body.tx || body.base64 || body.signature || "").trim();
+        mock = Boolean(body.mock);
+        simulate = Boolean(body.simulate);
+      }
+      if (!mock && !input) throw new HttpError(400, "Provide ?sig=<tx> or POST { tx: '<base64|sig>' }");
+      try {
+        const report = await inspectTransaction(input || "drainer", { mock, simulate });
+        return sendJson(res, 200, report);
+      } catch (err) {
+        throw new HttpError(400, err.message);
       }
     },
 
