@@ -1,229 +1,135 @@
-# SolScope — Zero-API-Key Solana Token Risk, Token-2022 TLV & Slippage Inspector
+# SolScope v1.1.0 — Full-Stack Solana Pre-Execution Firewall & AI Research Agent
 
-**SolScope** is a zero-dependency, zero-API-key Solana developer CLI, GitHub Action, and dark-mode web dashboard for auditing any mainnet SPL Token or Token-2022 mint in ~1 second — decoding raw binary layouts, classifying 1-hop PDA holder controllers with pure-JS Ed25519 curve math, checking Token-2022 integration readiness, and gating CI/CD pipelines.
+> **Audit any Solana SPL / Token-2022 mint, expose hidden sybil wallet cabals, block pre-sign wallet drainers, and generate line-by-line cited AI research briefs — with 0 npm dependencies and 0 API keys required.**
+
+[![Live Browser Scanner](https://img.shields.io/badge/Live_App-GitHub_Pages-14F195?style=for-the-badge)](https://newgodev.github.io/solscope/)
+[![50s Launch Film](https://img.shields.io/badge/Launch_Film-50s_1080p-00D1FF?style=for-the-badge)](https://newgodev.github.io/solscope/demo.mp4)
+[![Pitch Deck](https://img.shields.io/badge/Pitch_Deck-6_Slides_PDF-9945FF?style=for-the-badge)](https://newgodev.github.io/solscope/deck.pdf)
+[![Tests](https://img.shields.io/badge/Tests-155%2F155_PASS-14F195?style=for-the-badge)](#verification--security-hardening)
+[![Dependencies](https://img.shields.io/badge/npm_deps-0-14F195?style=for-the-badge)](#architecture)
 
 Built for **Superteam Vietnam — Build Station: Winter Challenge** (`Dec 2026 – Jan 2027`).
 
-> **[Launch Live Zero-Backend Mainnet Web App](https://newgodev.github.io/solscope/)** · **[Watch 60s 1080p Demo Video (`docs/demo.mp4`)](./docs/demo.mp4)** · **[Read 6-Slide Pitch Deck (`docs/deck.pdf`)](./docs/deck.pdf)** · **[Live Mainnet Casebook](./docs/MAINNET_CASEBOOK.md)** · **[AI Agent `SKILL.md`](./SKILL.md)**
-
-## What's New in v1.0.0 — Full-Stack Solana Pre-Execution Firewall & Live Browser Engine
-
-SolScope v1.0.0 upgrades from a token checker into a **complete zero-dependency Solana Pre-Execution Firewall** across **Browser, CLI, HTTP API, GitHub Action, and 7-Tool MCP**:
-
-| Pillar | What v1.0.0 Ships |
-|---|---|
-| **Live Zero-Backend Browser Mainnet Web App (`docs/index.html`)** | Open **[newgodev.github.io/solscope](https://newgodev.github.io/solscope/)** and paste **any live Solana mainnet mint, transaction signature, raw Base64 tx, or `signals.csv`** — decoded directly in-browser via CORS-enabled Solana RPC + DexScreener + RugCheck with zero backend server and zero unsafe DOM sinks. |
-| **Pre-Sign Transaction Drainer Firewall (`src/tx-firewall.js`, `solscope tx`)** | Pure-JS **Legacy & Versioned v0 (+ ALT)** wire decoder + optional live `simulateTransaction` catching **`DRN-001` SPL/T22 `SetAuthority` takeover**, **`DRN-002` `System::Assign` wallet hijack**, **`DRN-003` Unlimited `Approve`**, **`DRN-004` third-party `CloseAccount`**, **`DRN-005` `Stake::Authorize`**, and unverified programs (`SAFE` / `WARN` / `DRAINER_BLOCK`, CLI exit code `2` on block). |
-| **Interactive Pure-SVG Cabal Cluster Network Graph** | Visualizes **Shared SOL Funder** (red solid edges) and **Synchronized `<=30`-slot Jito Co-Buyer** (amber dashed edges) collapse directly in both the local dashboard and live GitHub Pages app. |
-| **7th Token-Frugal MCP Tool + `/api/tx` + 148/148 Tests** | Adds `solscope_inspect_tx` MCP tool, `GET/POST /api/tx`, and full end-to-end deterministic + live mainnet verification (**148/148 passing**). |
-
-## Previous Release Highlights (v0.7.0) — Live Wallet-Cluster & Cabal Forensics ("5 Wallets or 1 Actor?")
-
-Zero-dependency, zero-API-key **Live Coordinated Wallet & Shared-Funder Cluster Engine** (`src/cluster-engine.js`) — answering *"N top wallets bought or hold this token; is that N independent actors, or 1 actor splitting across N wallets?"* live on mainnet **and** over offline alert CSVs:
-
-| Feature | What it does |
-|---|---|
-| **Live Zero-API-Key RPC Funder & Co-Buyer Graph (`src/cluster-engine.js`)** | Resolves top non-pool holder genesis SOL funders (`getSignaturesForAddress` + `getTransaction` SystemProgram `transfer`/`createAccount`, automatically excluding CEX hot wallets) and synchronized entry windows (`<=30` slots / `15s`) into **Union-Find Effective Independent Actors** + **HHI concentration jump**. Automatically accelerates when `SOLSCAN_API_KEY` (`funded_by` + `/token/defi/activities`) is enabled. |
-| **16-Rule 5-State Risk Signals Matrix (`src/signal-engine.js`)** | Adds Rule #15 (`coordinated-co-buyers`) and Rule #16 (`effective-actor-collapse`), preserving fail-closed 5-state honesty (`alert` / `observation` / `pass` / `unavailable` / `not_applicable`). |
-| **`solscope clusters` CLI + Offline CSV Signal Auditor** | Run live mainnet cluster forensics (`solscope clusters RAY`, `solscope clusters SOLC --mock`) **or** audit historical wallet-alert CSVs (`solscope clusters --csv signals.csv --trades trades.csv`) with Jaccard co-buying similarity & follower return summaries. |
-| **6th Token-Frugal MCP Tool + HTTP API + Web UI Panel** | Adds `solscope_wallet_clusters` MCP tool, `GET /api/clusters`, `POST /api/audit-signals`, and the dark-mode **Live Wallet-Cluster & Cabal Forensics** dashboard panel (zero `innerHTML` sinks, **143/143 automated tests passing**). |
-
-### How SolScope v0.7.0 Compares
-
-| Capability | **SolScope v0.7.0** | RugCheck | Birdeye | CSV-Only Cluster CLIs | Static Program Scanners |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Raw Token-2022 Binary TLV Decode (Exact BigInt) | **Yes (Zero-Key)** | Partial API | Paid API | No | Programs only |
-| Live Shared-Funder + Slot Co-Buyer Collapse | **Yes (Live RPC + Solscan + CSV)** | Opaque flag | Paid only | Offline CSV only | No |
-| 5-State Missing-Data Honesty (Never Fakes Safe) | **16 Rules** | Single score | Partial | Manual | Static |
-| 6-Tool ~95% Token-Frugal MCP + LazorKit Guardrail | **Yes** | No | No | No | No |
-| CI/CD Policy Gate (SARIF + Exit Codes + SVG Badge) | **Yes** | No | No | No | CLI only |
-
-## Previous Release Highlights (v0.6.0 — Solscan Pro API v2 Hybrid Engine, 5-State Signals & Launchpad Radar)
-
-Built on **Superteam Vietnam × Solscan Build Station** on-chain data architecture while preserving SolScope's **zero-dependency, zero-API-key** core:
-
-| Feature | What it does |
-|---|---|
-| **14-Rule 5-State Risk Signals Matrix (`src/signal-engine.js`)** | "Signals, not just a score" — every check emits `alert` / `observation` / `pass` / `unavailable` / `not_applicable` with exact value, window, threshold & source. **Missing data is never counted as `0` or safe.** Adds Unicode/RTL/fake-checkmark name-spoofing detection, 5-minute dump detection (`sells > 2.5x buys` & `-50%`), liquidity/MCap ratio floor, launchpad origin, and shared-funder insider clustering. |
-| **Launchpad New-Token Radar (`solscope scan`, `GET /api/scan`, 4th UI Tab)** | Screens up to 20–30 newest Solana tokens filtered by Launchpad (`Pump.fun`, `Raydium LaunchLab`, `Meteora`, `Moonshot`, `LetsBonk`), liquidity & 24h volume with 9-rule triage. Uses Solscan `/token/list-v2` + `/token/meta/multi` when `SOLSCAN_API_KEY` is set, and automatically falls back to live zero-key DexScreener Solana discovery when unset. |
-| **Optional Solscan Pro API v2 Hybrid Proxy (`src/solscan-client.js`)** | Server-side `SOLSCAN_API_KEY` (never exposed to browser) unlocks Top-5 trader 24h volume share (`trader_top_5_volume_pct_24h`), deduplicated 1h top traders (`trans_id` max-USD aggregator dedup), CEX/DEX holder labels + `funded_by` sybil cluster detection, 1D/7D/30D historical trend signals, and Free Level 1 Network Pulse (`/api/network-pulse`). |
-| **Zero-Request Holder Exclusion Toggles** | Interactive `Exclude pools & DEX accounts` and `Exclude exchanges (CEX)` toggles in the Web UI strike through excluded accounts and recompute Top-1 & Top-10 concentration live with **0 extra API calls** (unlabelled & team wallets stay fail-closed). |
-| **Offline Judge Demo Mode (`?mock=1` / `--mock`) & 5th MCP Tool** | Deterministic fixtures run through the exact same signal/risk/policy rules for instant zero-key demos (including clean Pump.fun launch, 99.4% top-5 wash bot, and RTL-spoofed honeypot), plus `solscope_scan_tokens` MCP tool. |
-
-## What's New in v0.5.0 — Zero-Dep AI-Agent Firewall, Token-Frugal MCP & LazorKit Guardrail
-
-| Feature | What it does |
-|---|---|
-| **Token-Frugal Zero-Dep MCP Server (`solscope mcp`)** | Native JSON-RPC 2.0 stdio MCP server (`src/mcp-server.js`, **0 npm deps**) with default `detail: "brief"` mode that cuts LLM context payload by **94.1%–96.7%** (~550–1,100 B vs ~13–19 KB full JSON) plus 10-mint single-call batching (`solscope_batch_guard`) and drop-in [`SKILL.md`](./SKILL.md). |
-| **Native LazorKit AI-Agent Wallet Guardrail (`solscope guard`)** | Deterministic pre-execution `ALLOW` / `LIMIT` / `BLOCK` policy engine (`src/lazorkit-guard.js` + `agent-wallet` preset + `/api/lazorkit-guard`) outputting safe USD trade caps, session-key scopes, and SHA-256 `policyDigest`. |
-| **Wash-Volume Forensics & Plain-English Verdict** | Multi-DEX 24h volume/liquidity ratio, buy/sell order-flow skew, single-pool concentration haircuts, explainable evidence bullets, and 1-sentence human verdicts (`src/market-insights.js`). |
-| **Solana Microscope Alert Adapter (`--microscope`)** | Emits `solscope.microscope.v1` structured JSON alert events (`/api/microscope`, `src/microscope-adapter.js`) directly ingestible by `solana-foundation/solana-microscope`. |
-| **Live Interactive Mainnet Showcase** | Static zero-backend GitHub Pages demo (`docs/index.html`) showing live mainnet benchmarks (`RAY`, `PYUSD`, `USDC`, `BONK`, `JUP`, `BERN`). |
-
-## What's New in v0.3.0
-
-| Feature | What it does |
-|---|---|
-| **Pure-JS Ed25519 curve & canonical PDA derivation** | Zero-dep RFC 8032 §5.1.3 `isOnEd25519Curve`, `createProgramAddressSync`, `findProgramAddressSync` (bump `255..1`), `deriveAssociatedTokenAddress`, and `deriveExtraAccountMetaListPda` (`src/ed25519-curve.js`). |
-| **1-Hop PDA holder controller classification** | Raw 165B SPL & Token-2022 token-account decoder (`src/token-account-decoder.js`) + batched `getMultipleAccounts` 1-hop controller lookup distinguishing `eoa-wallet`, `verified-protocol-pda`, `unverified-pda`, `program-owned-vault`, and `unknown`. Computes `effectiveTop10Pct`, `distinctOwnerCount`, and `topOwnerPct` (e.g., live `BERN`: `46.06%` raw → **`27.18%` effective** after excluding the verified `18.88%` FluxBeam Pool PDA; live `RAY`: `77.89%` top-10 across just **5 distinct owners**, top owner `49.19%`). |
-| **Epoch-aware `TransferFeeConfig` & `PermissionedBurn` (ID 28)** | Fetches live `getEpochInfo` to evaluate `olderTransferFee` vs `newerTransferFee` accurately — fixing a real mainnet discrepancy on `BERN` (**`269 bps` / `2.69%`** active at epoch `1110 >= 698`, not stale `420 bps`). Detects scheduled fee hikes (`t22-transfer-fee-increase-pending`), mutable fee authorities, and Token-2022 `PermissionedBurn` (TLV ID `28`). |
-| **TransferHook `ExtraAccountMetaList` PDA audit** | Automatically derives and inspects the hook's `ExtraAccountMetaList` PDA (`["extra-account-metas", mint]`), decoding the `105,185,161,152,192,163,68,203` discriminator, extra account count, and mutable/signer flags (`t22-transfer-hook-uninitialized`, `t22-transfer-hook-authority-mutable`, `t22-transfer-hook-high-cu-accounts`). |
-| **Token-2022 Integration Readiness checklist** | Deterministic `T22-*` developer guidance (`src/integration-readiness.js`) rendered in CLI, Markdown PR comments, and the Web UI — covering `transfer_checked_with_fee`, `PermanentDelegate` isolation, `MintCloseAuthority`, `ConfidentialTransfer`, `PermissionedBurn`, `ScaledUiAmount`, and `TransferHook` CPI resolution. |
-| **3 built-in Policy Presets + `init-policy` + GitHub Action** | Presets: `strict-listing`, `defi-collateral`, and `regulated-stable` (e.g., live `PYUSD` fails `strict-listing` exit `2` on `t22-permanent-delegate`, passes `regulated-stable` exit `0` at `2.0 bps` live Jupiter slippage). Adds `solscope init-policy`, `--annotations` (`::error` / `::warning` / `::notice`), `GET /api/policy-presets`, 1-click UI Policy Gate, and zero-install Composite Action (`action.yml`). |
-
-### Previous Release Highlights (`v0.2.0`)
-- Complete Token-2022 TLV decoding (`GroupPointer`, `TokenGroup`, `GroupMemberPointer`, `TokenGroupMember`, `ConfidentialMintBurn`, `InterestBearingConfig`, `ScaledUiAmount`).
-- `BPFLoaderUpgradeable` Program / ProgramData inspector (`solscope program <ID>`).
-- CI policy gating (`--max-risk`, `--fail-on`, `--policy`, `--md`, `--sarif` 2.1.0), snapshot regression `diff`, `compare`, `batch`, and SSRF-hardened HTTP API (`400`/`413`/`415`, strict CSP, zero unsafe HTML sinks).
-
-Everything from v0.1.0 and v0.2.0 remains backwards-compatible (`schemaVersion: "1.0.0"`, `toolVersion: "0.3.0"`).
-
-## Quickstart (Node.js >= 20, Zero `npm install` Needed)
-
-```bash
-# Inspect any mainnet mint (default command)
-node bin/solscope.js BERN
-node bin/solscope.js PYUSD --json
-
-# Gate with built-in policy presets (exit 0 = pass, 2 = policy fail, 1 = error)
-node bin/solscope.js PYUSD --policy-preset strict-listing --annotations   # exit 2
-node bin/solscope.js PYUSD --policy-preset regulated-stable --md          # exit 0
-node bin/solscope.js BERN --policy solscope.policy.json --sarif > solscope.sarif
-
-# Scaffold a customized policy file
-node bin/solscope.js init-policy defi-collateral > solscope.policy.json
-
-# Compare, batch, program, regression diff
-node bin/solscope.js compare USDC PYUSD --md
-node bin/solscope.js batch RAY,JUP,BONK --policy-preset defi-collateral
-node bin/solscope.js program TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
-node bin/solscope.js RAY --json > before.json
-node bin/solscope.js diff before.json --live --fail-on-regression
-
-# Dashboard (default http://127.0.0.1:8797) and tests
-node src/server.js
-npm test                      # 136 offline deterministic tests, zero network, zero network
-node test/mainnet-smoke.test.js
-```
-
-`--fail-on` accepts kebab-case or `UPPER_SNAKE_CASE` factor IDs (36 documented IDs in `solscope --help`) plus wildcards such as `t22-*`.
-
-## Zero-Install GitHub Action (`action.yml`)
-
-Use SolScope directly in any Solana repo — zero `npm install`, single RPC pass per mint, outputs `passed`, `risk-score`, `markdown-file`, `sarif-file`, and native PR annotations:
-
-```yaml
-jobs:
-  token-gate:
-    runs-on: ubuntu-latest
-    permissions: { security-events: write, contents: read }
-    steps:
-      - uses: newgodev/solscope@v0.3.0
-        with:
-          mints: "USDC,PYUSD,BERN"
-          policy-preset: "defi-collateral"
-          sarif-file: "solscope.sarif"
-          annotations: "true"
-      - if: always()
-        uses: github/codeql-action/upload-sarif@v3
-        with: { sarif_file: solscope.sarif }
-```
-
-See [`.github/workflows/solscope-gate.example.yml`](.github/workflows/solscope-gate.example.yml) for a full PR-comment + SARIF upload workflow.
-
-## Policy File (`solscope.policy.json`)
-
-```json
-{
-  "maxRiskScore": 60,
-  "failOnFlags": ["t22-permanent-delegate", "t22-paused", "t22-transfer-hook-upgradeable", "liquidity-none"],
-  "denyExtensions": ["NonTransferable"],
-  "maxTransferFeeBps": 100,
-  "maxSlippageBps1k": 300,
-  "minLiquidityUsd": 50000,
-  "maxTop10Pct": 80,
-  "maxEffectiveTop10Pct": 65,
-  "requireRevokedMint": false,
-  "requireRevokedFreeze": false,
-  "requireImmutableTransferHook": true
-}
-```
-
-| Rule | Fails when |
-|---|---|
-| `maxRiskScore` | risk score is above the limit |
-| `failOnFlags` | a listed risk factor (or wildcard like `t22-*`) is active |
-| `denyExtensions` | a listed Token-2022 extension is on the mint (case-insensitive) |
-| `maxTransferFeeBps` | the epoch-effective active transfer fee is above the limit |
-| `maxSlippageBps1k` | the $1,000 round trip (live Jupiter quote, else x·y=k model) exceeds the limit or is unavailable |
-| `minLiquidityUsd` | total DEX liquidity is below the limit |
-| `maxTop10Pct` | raw top-10 holders exceed the limit (skipped if holder data is unavailable) |
-| `maxEffectiveTop10Pct` | non-protocol top-10 holders (excluding verified protocol PDAs only) exceed the limit |
-| `requireRevokedMint` / `requireRevokedFreeze` | the authority is still set |
-| `requireImmutableTransferHook` | a transfer hook's program is upgradeable, unverified, or its `TransferHook` update authority is still mutable |
-
-## HTTP API
-
-| Route | Notes |
-|---|---|
-| `GET /api/health`, `GET /api/presets`, `GET /api/policy-presets` | Service health (`version: "0.3.0"`), token presets, and 3 built-in CI policy presets |
-| `GET /api/inspect?mint=&quotes=&fresh=` | Full inspection report including 1-hop PDA holder classes & `integrationReadiness` |
-| `GET /api/compare?a=&b=&quotes=1\|0` | Side-by-side `{ a, b, comparison }` |
-| `POST /api/batch` | `{ mints: string[1..10], quotes?, policy? }` — body ≤ 16 KB |
-| `GET /api/program?id=` | `BPFLoaderUpgradeable` loader + upgrade authority |
-| `POST /api/policy` | `{ report \| mint, policy?, preset?, format?: "md" \| "sarif" \| "annotations" }` — body ≤ 256 KB |
-
-Security: Base58 validation on every mint/program parameter (`400`), streaming body caps (`413`), `application/json` required on POST (`415`), client-controlled `rpc` rejected (`400` SSRF protection), static files confined to `public/` with strict CSP, and zero unsafe HTML sinks in `public/app.js`.
-
-## Architecture
-
-```
-├── action.yml                    # Zero-install GitHub Composite Action
-├── .github/workflows/            # Example PR gate + SARIF upload workflow
-├── scripts/github-action.mjs     # Single-RPC Action entrypoint
-├── bin/solscope.js               # CLI: inspect | compare | batch | program | diff | init-policy
-├── solscope.policy.json          # Starter CI policy (11 rules)
-├── src/
-│   ├── ed25519-curve.js          # Pure-JS RFC 8032 Ed25519 curve check & PDA derivation
-│   ├── token-account-decoder.js  # 165B SPL + Token-2022 TLV holder & ExtraAccountMetaList decoder
-│   ├── integration-readiness.js  # Deterministic T22-* Token-2022 developer checklist
-│   ├── mint-decoder.js           # 82B SPL + Token-2022 TLV (incl. epoch fees & PermissionedBurn)
-│   ├── program-inspector.js      # BPFLoaderUpgradeable Program / ProgramData decoder
-│   ├── risk-engine.js            # 0-100 risk score + 36-factor catalog
-│   ├── policy-engine.js          # 11-rule policy gate, 3 presets, Markdown/SARIF/Annotations
-│   ├── diff-engine.js            # Snapshot regression diff
-│   ├── compare-engine.js         # Side-by-side compare + bounded batch runner
-│   ├── report-utils.js           # Defensive report accessors, Markdown escaping
-│   ├── inspector.js              # Orchestrator, 1-hop PDA enrichment & 30s cache
-│   ├── server.js                 # Hardened HTTP server + JSON API
-│   └── cli-args.js, rpc-client.js, market-client.js, slippage.js, bigint-math.js, base58.js, presets.js, version.js
-├── public/                       # Dark-mode Web UI (index.html, styles.css, app.js)
-└── test/                         # unit.test.js (6), v02.test.js (56), v03.test.js (48), mainnet-smoke.test.js
-```
-
-## Built-in Mainnet Presets
-
-| Symbol | Standard | Why It's Interesting to Inspect |
-|---|---|---|
-| `SOL` | SPL Token (82B) | Native Wrapped SOL (`supply=0` on mint account edge case) |
-| `USDC` | SPL Token (82B) | Regulated stablecoin with active Circle mint & freeze authorities |
-| `RAY` | SPL Token (82B) | `77.89%` raw top-10 owned by just **5 distinct owners** (`49.19%` top owner) |
-| `JUP` | SPL Token (82B) | Governance token with DAO/vesting PDAs (`verified-protocol-pda` vs `unverified-pda`) |
-| `BONK` | SPL Token (82B) | Massive 5-decimal supply (`BigInt` precision stress test) |
-| `PYUSD` | **Token-2022 (866B)** | 8 live TLV extensions, 6 `T22-*` readiness warnings, fails `strict-listing` / passes `regulated-stable` |
-| `BERN` | **Token-2022 (278B)** | Epoch-aware **`269 bps` (2.69%)** active `TransferFeeConfig` (down from older `420 bps`) + `46.06%` → `27.18%` effective top-10 via verified FluxBeam PDA |
-
-## License
-
-MIT
+### 1-Click Live Mainnet Deep-Links (Zero Backend · Runs Directly in Browser)
+- **Live Token-2022 + 8-Wallet Graph (`WHOOPZEE`):** https://newgodev.github.io/solscope/?mint=WHOOPZEE
+- **Live 8-Extension Token-2022 TLV (`PYUSD`):** https://newgodev.github.io/solscope/?mint=PYUSD
+- **Live TransferFee Token-2022 (`BERN`):** https://newgodev.github.io/solscope/?mint=BERN
+- **Live Pre-Sign Tx Drainer Firewall:** https://newgodev.github.io/solscope/?tab=tx
+- **Browser CSV Cabal Signal Auditor:** https://newgodev.github.io/solscope/?tab=csv
 
 ---
 
-## Pro CI/CD Policy Pack & Security Rulesets (Support Open-Source)
+## Visual Proof (Real Mainnet & Live Browser Captures)
 
-The **SolScope CLI, Web UI, and GitHub Action** remain **100% free & MIT open-source** forever.  
-If your Solana DEX, launchpad, treasury, or security team wants drop-in production rulesets and continuous monitoring out of the box:
+### 1. Live Mainnet Token-2022 Binary TLV Decode + 8-Wallet RPC Graph
+![SolScope Live Mainnet WHOOPZEE Audit](docs/assets/preview_mainnet_graph.png)
 
-- **[SolScope Pro CI/CD Policy & Token-2022 Semgrep Pack ($20 USD)](https://newgod2727.gumroad.com/l/solscope-pro-pack)** — Includes the zero-dependency 24KB `solscope-watchlist-monitor.mjs` continuous drift & webhook alert daemon, **23 validated Semgrep rules** for Anchor / Token-2022 / JS BigInt security, 5 production JSON policies (CEX / DEX / Vault / Custody / Snipe), and a full deployment playbook.
-- **[Web3 Smart Contract & Solana Defensive Audit Arsenal 2026 ($29 USD)](https://newgod2727.gumroad.com/l/web3-audit-arsenal-2026)** — 4-Gate defensive triage masterbook, 20-class EVM / Solana / ZK vulnerability atlas, and a standalone Foundry + Halmos symbolic invariant suite.
-- **[Complete Bundle ($39 USD — Save $10)](https://newgod2727.gumroad.com/l/web3-security-complete-bundle)** — Use launch code **`SOLSCOPE25`** for **25% off**.
+### 2. Line-by-Line Cited AI Research Analyst Brief (`[tool @ UTC]` Facts vs Inferences vs Missing Data)
+![SolScope AI Research Analyst Brief](docs/assets/preview_ai_brief.png)
+
+### 3. Pre-Sign Wire-Level Solana Transaction Drainer Firewall (`Legacy` & `Versioned v0 + ALT`)
+![SolScope Pre-Sign Tx Drainer Firewall](docs/assets/preview_tx_firewall.png)
+
+<details>
+<summary><strong>4. Interactive SVG Sybil Cabal Collapse Graph (7 Top Wallets &rarr; 3 Actors &middot; 57.1% Collapse &middot; +1,171 HHI)</strong></summary>
+
+![SolScope Cabal Network Graph](docs/assets/preview_cabal_graph.png)
+
+</details>
+
+---
+
+## Why SolScope Wins vs Single-Score Scanners
+
+| Capability | SolScope v1.1 | RugCheck | Birdeye | CSV CLIs | Program Tools |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Raw Token-2022 Binary TLV Decode** (Exact BigInt + byte 166+ offsets) | **Live Zero-Key** | Partial API | Paid API | None | Programs only |
+| **Live Shared-Funder + <=30-Slot Co-Buy Collapse** (`5w -> 1 Actor`) | **Live RPC + CSV** | Opaque Flag | Paid | Offline CSV | None |
+| **5-State Missing-Data Honesty** (Never marks unavailable as safe) | **16 Rules (5-State)** | 1 Score | Partial | Manual | Static |
+| **Line-by-Line Cited AI Analyst Brief** (`[tool @ UTC]` facts vs inference) | **Live UI + MCP #8** | None | Prompt only | None | None |
+| **Pre-Sign Legacy & v0 Tx Drainer Firewall** (`DRN-001..008`) | **Wire Decode + CI** | None | None | None | None |
+| **Dual-Partner Cross-Verification** (RPC + Solscan Pro v2 + Birdeye) | **Server-Side Hybrid** | None | Single-source | None | None |
+
+---
+
+## Quickstart (0 `npm install` Required — Pure Node.js >=20 ESM)
+
+```bash
+git clone https://github.com/newgodev/solscope
+cd solscope
+
+# 1. Run all 155 automated unit, MCP, firewall, Birdeye & HTTP tests (~2.2s)
+npm test
+
+# 2. Live Solana Mainnet binary Token-2022 audit (zero API keys)
+node bin/solscope.js PYUSD
+node bin/solscope.js 68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa
+
+# 3. Wallet-cluster cabal collapse & offline CSV signal auditor
+node bin/solscope.js clusters SOLC --mock
+node bin/solscope.js clusters --csv signals.csv --trades trades.csv
+
+# 4. Pre-sign transaction drainer firewall (exits 2 on DRAINER_BLOCK)
+node bin/solscope.js tx drainer --mock
+
+# 5. Launch local hardened dark-mode dashboard & API server (http://127.0.0.1:8797)
+npm start
+```
+
+---
+
+## 8-Tool Token-Frugal MCP Server (Claude Desktop / Cursor / Claude Code)
+
+SolScope exposes **8 focused MCP tools** (strictly within the optimal 6–10 tool budget for reliable tool selection, cutting LLM context tokens by ~90% vs raw RPC dumps):
+
+| Tool | Purpose |
+| :--- | :--- |
+| `solscope_check_token` | Compact Token-2022 TLV + 16-rule 5-state audit packet |
+| `solscope_research_brief` | **NEW v1.1:** Line-by-line cited AI Analyst Brief (`[tool @ UTC]`, facts vs inference vs gaps) |
+| `solscope_wallet_clusters` | Live shared-SOL-funder + <=30-slot co-buy Union-Find actor collapse & HHI jump |
+| `solscope_inspect_tx` | Pre-sign Legacy & v0 wire drainer detector (`SetAuthority`, `System::Assign`, unlimited `Approve`) |
+| `solscope_lazorkit_guard` | Deterministic SHA-256 `ALLOW / LIMIT / BLOCK` swap policy for autonomous agent session keys |
+| `solscope_batch_guard` | Screen up to 10 mints in a single tool round-trip |
+| `solscope_scan_tokens` | Launchpad new-token radar screening (Pump.fun / Raydium / Meteora / Solscan `/token/list-v2`) |
+| `solscope_check_program` | Upgradeable BPF Loader v3 program authority & immutability check |
+
+Drop this into Claude Desktop, Cursor, or Claude Code `mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "solscope": {
+      "command": "node",
+      "args": ["bin/solscope.js", "mcp"],
+      "env": {
+        "SOLSCAN_API_KEY": "",
+        "BIRDEYE_API_KEY": ""
+      }
+    }
+  }
+}
+```
+
+---
+
+## Dual-Partner Hybrid Architecture (Zero-Key + Solscan Pro v2 + Birdeye Data)
+
+API keys stay **strictly server-side** in environment variables (`.env` is gitignored, keys are never sent to browsers or JSON responses):
+
+| Mode | Required Env | Capabilities |
+| :--- | :--- | :--- |
+| **`zero-key-live`** (default) | None | Direct Solana RPC raw binary decode, 1-hop Ed25519 PDA classification, live RPC holder clusters, DexScreener, Raydium, Jupiter, RugCheck, Pre-Sign Tx Firewall |
+| **`hybrid-solscan`** | `SOLSCAN_API_KEY` | Adds Solscan Pro API v2 `/token/statistic`, `/defi/activities` (`trans_id` dedup), `/account/metadata/multi` (`funded_by`), `/token/list-v2`, 7D/30D history |
+| **`hybrid-birdeye`** | `BIRDEYE_API_KEY` | Adds Birdeye Data `/defi/token_overview`, `/defi/token_security`, `/defi/v3/token/holder`, `/defi/v2/tokens/top_traders`, `/defi/multi_price` (30s TTL cache, timeouts, provenance) |
+| **`dual-partner-hybrid`** | Both keys | Full cross-source liquidity divergence detection (plans around conservative lower bound) + raw RPC rescue whenever indexers omit `mintAuthority`/`freezeAuthority` |
+
+---
+
+## Verification & Security Hardening
+
+- **155 / 155 automated tests passing** (`npm test` runs in ~2.2s across `unit`, `v02`, `v03`, `v04`, `v05`, `v06`, `v07`, `v10`, `v11`).
+- **Live Solana Mainnet Casebook:** See [docs/MAINNET_CASEBOOK.md](docs/MAINNET_CASEBOOK.md) for reproducible mainnet audits (`PYUSD`, `WHOOPZEE`, `GROKAMI`, `BERN`, `RAY`, `BONK`, `USDC`).
+- **Zero-trust server & browser posture:** `0` npm dependencies, zero client-controlled RPC SSRF, strict Content-Security-Policy, and `0` unsafe DOM sinks across all web assets.
+
+## License
+MIT License — Built by [@Newgodev](https://github.com/newgodev).

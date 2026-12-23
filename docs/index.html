@@ -84,6 +84,7 @@
             <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-sm" id="copyTokenSummaryBtn" type="button">Copy Telegram/Discord Alert</button>
               <button class="btn btn-sm" id="copyTokenJsonBtn" type="button">Copy JSON Report</button>
+          <button class="btn btn-sm" id="copyShareLinkBtn" type="button">Copy Share Link</button>
             </div>
           </div>
 
@@ -257,6 +258,29 @@ node bin/solscope.js clusters SOLC --mock   # 7 wallets -&gt; 3 independent acto
 node bin/solscope.js tx drainer --mock      # Pre-Sign Drainer Firewall -&gt; DRAINER_BLOCK (exit 2)
 node bin/solscope.js mcp                    # 7-tool ~95% token-frugal AI Agent MCP server</pre>
       </div>
+    
+      <div class="card" id="mcpSetupCard">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">8-Tool AI Agent MCP Server (Claude Desktop / Cursor / Claude Code)</h3>
+            <div class="card-sub">Zero npm dependencies - add SolScope to any MCP host in 3 seconds (~90% smaller agent context than raw RPC dumps).</div>
+          </div>
+          <button class="btn btn-sm btn-primary" id="copyMcpConfigBtn" type="button">Copy mcp.json</button>
+        </div>
+        <pre class="status-banner" id="mcpConfigPre" style="margin:0; white-space:pre; overflow:auto; color:#cbd5e1; background:#03060d;">{
+  "mcpServers": {
+    "solscope": {
+      "command": "node",
+      "args": ["bin/solscope.js", "mcp"],
+      "env": {
+        "SOLSCAN_API_KEY": "",
+        "BIRDEYE_API_KEY": ""
+      }
+    }
+  }
+}</pre>
+      </div>
+
     </section>
 
     <footer class="foot">

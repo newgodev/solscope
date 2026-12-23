@@ -403,6 +403,7 @@ async function runLiveMainnetInspect(mint) {
     const guardDecision = riskScore >= 60 || clu.verdict === "CABAL_ALERT" ? "BLOCK" : riskScore >= 30 ? "LIMIT" : "ALLOW";
     const elapsedMs = Math.round(performance.now() - t0);
     renderTokenReport({ mint: clean, symbol: dex.symbol, name: dex.name, modeLabel: `LIVE MAINNET slot ${acctRes.context?.slot || "?"}`, elapsedMs, mintInfo, dex, walletClusters: clu, signals, riskScore, guardDecision });
+    try { const u = new URL(window.location.href); u.searchParams.set("mint", clean); window.history.replaceState({}, "", u.toString()); } catch {}
     banner.textContent = `Live mainnet audit complete in ${elapsedMs}ms — decoded ${mintInfo.accountBytes}B raw binary (${mintInfo.extensions.length} Token-2022 TLV extensions) directly in browser.`;
   } catch (err) {
     banner.textContent = `Live RPC error: ${err.message}`;
@@ -635,5 +636,49 @@ $("csvLoadSampleBtn").addEventListener("click", loadCsvSample);
 $("runCsvAuditBtn").addEventListener("click", runCsvAudit);
 
 populateCasebook();
-loadCabalDemo();
+
+  const PRESET_ALIASES = {
+    PYUSD: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+    BERN: "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo",
+    WHOOPZEE: "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa",
+    RAY: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+    BONK: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+  };
+
+  $("copyShareLinkBtn")?.addEventListener("click", async () => {
+    const m = ($("resMint")?.textContent?.trim().split(/\s+/)[0]) || $("mintInput")?.value?.trim() || "";
+    const u = new URL(window.location.href);
+    u.search = "";
+    if (m && !m.startsWith("So1CabalDemo")) u.searchParams.set("mint", m);
+    try {
+      await navigator.clipboard.writeText(u.toString());
+      $("copyShareLinkBtn").textContent = "Copied URL!";
+      setTimeout(() => { $("copyShareLinkBtn").textContent = "Copy Share Link"; }, 1800);
+    } catch {}
+  });
+
+  $("copyMcpConfigBtn")?.addEventListener("click", async () => {
+    const txt = $("mcpConfigPre")?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(txt);
+      $("copyMcpConfigBtn").textContent = "Copied mcp.json!";
+      setTimeout(() => { $("copyMcpConfigBtn").textContent = "Copy mcp.json"; }, 1800);
+    } catch {}
+  });
+
+  const qp = new URLSearchParams(window.location.search);
+  const qTab = (qp.get("tab") || "").toLowerCase();
+  const qMintRaw = (qp.get("mint") || "").trim();
+  if (qTab === "tx") activateTab("tabBtnTx");
+  else if (qTab === "csv") activateTab("tabBtnCsv");
+  else if (qTab === "casebook" || qTab === "mcp") activateTab("tabBtnCasebook");
+
+  if (qMintRaw) {
+    const resolved = PRESET_ALIASES[qMintRaw.toUpperCase()] || qMintRaw;
+    $("mintInput").value = resolved;
+    runLiveMainnetInspect(resolved);
+  } else {
+    loadCabalDemo();
+  }
+
 $("txInput").value = TX_PRESETS.drainer;
