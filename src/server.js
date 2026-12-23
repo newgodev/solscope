@@ -42,6 +42,7 @@ import { VERSION } from "./version.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = resolve(__dirname, "..", "public");
+const DOCS_DIR = resolve(__dirname, "..", "docs");
 
 export const BODY_LIMITS = Object.freeze({ batch: 16 * 1024, policy: 256 * 1024, audit: 256 * 1024 });
 const MAX_DISCARD_BYTES = 1024 * 1024;
@@ -300,8 +301,9 @@ export function createSolScopeServer(overrides = {}) {
       requireMethod(req, ["GET", "HEAD"]);
       assertNoClientRpc(url.searchParams);
       const mint = url.searchParams.get("mint") || "";
+      const isMock = url.searchParams.get("mock") === "1";
       if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
-      if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      if (!isMock && !isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
       const rawAmt = url.searchParams.get("amountUsd");
       const amountUsd = rawAmt === null || rawAmt === "" ? 1000 : Number(rawAmt);
       const action = url.searchParams.get("action") || "swap";
@@ -319,8 +321,9 @@ export function createSolScopeServer(overrides = {}) {
       requireMethod(req, ["GET", "HEAD"]);
       assertNoClientRpc(url.searchParams);
       const mint = url.searchParams.get("mint") || "";
+      const isMock = url.searchParams.get("mock") === "1";
       if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
-      if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      if (!isMock && !isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
       try {
         const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
         return sendJson(res, 200, buildMicroscopeAlert(report));
@@ -575,6 +578,14 @@ export function createSolScopeServer(overrides = {}) {
       }
       if (pathname === "/styles.css" || pathname === "/app.js") {
         return await serveStatic(res, pathname.slice(1));
+      }
+      if (pathname === "/live" || pathname === "/live/" || pathname === "/live/index.html" || pathname === "/live/live-app.js" || pathname === "/live/live-styles.css") {
+        const fname = pathname === "/live" || pathname === "/live/" ? "index.html" : pathname.slice("/live/".length);
+        const fpath = resolve(DOCS_DIR, fname);
+        const body = await readFile(fpath);
+        const ext = extname(fname);
+        res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        return res.end(req.method === "HEAD" ? "" : body);
       }
 
       res.writeHead(404);

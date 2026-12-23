@@ -8,6 +8,14 @@ const REGULATED_STABLECOIN_MINTS = new Set([
   "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"  // USDG
 ]);
 
+const KNOWN_LST_MINTS = new Set([
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1",  // bSOL
+  "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v",  // jupSOL
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm"  // INF
+]);
+
 /**
  * Static catalog of every factor ID the engine can emit (used by `--fail-on` validation, `--help`,
  * and as stable SARIF rule metadata). `severity` is the worst severity the factor can carry.
@@ -80,6 +88,7 @@ export function computeExecutionRisk({
   let score = 0;
 
   const isRegulatedStable = REGULATED_STABLECOIN_MINTS.has(mintInfo.mint);
+  const isKnownLst = KNOWN_LST_MINTS.has(mintInfo.mint);
   const addFactor = (id, severity, points, title, detail) => {
     score += points;
     factors.push({ id, severity, points, title, detail });
@@ -94,6 +103,14 @@ export function computeExecutionRisk({
         8,
         "Active Mint Authority (Regulated Issuer)",
         `Mint authority ${mintInfo.mintAuthority.slice(0, 8)}... can mint supply. Expected for fiat-backed stablecoins, but still represents issuer custody risk.`
+      );
+    } else if (isKnownLst) {
+      addFactor(
+        "mint-authority-regulated",
+        "low",
+        4,
+        "Stake-Pool Withdraw Authority (Liquid Staking Token)",
+        `Authority ${mintInfo.mintAuthority.slice(0, 8)}... is a known Solana LST stake-pool withdraw authority (mints/burns on stake deposit/withdrawal), not an arbitrary token-team inflation key.`
       );
     } else {
       addFactor(

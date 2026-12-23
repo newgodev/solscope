@@ -164,8 +164,9 @@ export async function enrichHoldersViaRpc(topHolders, opts = {}) {
       const { holder, owner } = candidates[idx];
       // If Solscan already provided fundedBy AND we already have timing, skip RPC probe
       const existingFunder = holder.fundedBy || null;
-      const existingSlot = Number.isFinite(Number(holder.firstSeenSlot)) ? Number(holder.firstSeenSlot) : null;
-      const existingTime = Number.isFinite(Number(holder.firstSeenTime)) ? Number(holder.firstSeenTime) : null;
+      const posNum = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+      const existingSlot = posNum(holder.firstSeenSlot);
+      const existingTime = posNum(holder.firstSeenTime);
       if (existingFunder && (existingSlot !== null || existingTime !== null)) {
         enrichedByOwner.set(owner, {
           owner,
@@ -312,7 +313,8 @@ export function buildWalletClusterGraph({
 
   const walletsWithFunder = nodes.filter((n) => n.fundedBy !== null).length;
   const walletsWithTiming = nodes.filter((n) => n.firstSeenSlot !== null || n.firstSeenTime !== null).length;
-  const hasAnyTelemetry = walletsWithFunder >= 2 || walletsWithTiming >= 2;
+  const minTimeCov = Math.max(2, Math.ceil(nodes.length * 0.6));
+  const hasAnyTelemetry = walletsWithFunder >= 2 || walletsWithTiming >= minTimeCov;
 
   const uf = new UnionFind(nodes.map((n) => n.wallet));
   const edges = [];

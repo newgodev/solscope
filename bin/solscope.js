@@ -155,6 +155,27 @@ function renderPretty(r) {
       `${tc}${C.bold}RISK ${r.risk.score}/100 (${r.risk.tier})${C.reset}`
   );
   console.log(`${C.bold}${C.cyan}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${C.reset}`);
+  const feeBps = Number(r.mint?.extensionSummary?.transferFeeBps || 0);
+  const permDel = r.mint?.extensionSummary?.permanentDelegate;
+  const drainTxt = permDel
+    ? (r.mint.mint === "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" || r.mint.mint === "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo"
+      ? "ISSUER-CONTROLLED (regulated PermanentDelegate)"
+      : "YES — PermanentDelegate can seize/burn")
+    : (r.mint?.freezeAuthority ? "CAUTION — active FreezeAuthority" : "NO — no permanent delegate");
+  const taxTxt = feeBps > 0 ? `${(feeBps / 100).toFixed(2)}% (${feeBps} bps ACTIVE)` : "0% (0 bps)";
+  const cabalTxt = r.clusters?.verdict ? `${r.clusters.verdict} (cov: ${r.clusters.telemetryCoverage?.walletsWithFunder ?? 0} funders)` : "UNAVAILABLE (0-key RPC)";
+  const row1k = (r.slippage?.rows || r.slippage?.table || []).find((x) => x.tradeUsd === 1000);
+  const row10k = (r.slippage?.rows || r.slippage?.table || []).find((x) => x.tradeUsd === 10000);
+  const rt1k = row1k?.jupiterLive?.roundTripBps ?? row1k?.constantProduct?.roundTripModelBps ?? null;
+  const rt10k = r.slippage?.effective10kRoundTripBps ?? row10k?.jupiterLive?.roundTripBps ?? row10k?.constantProduct?.roundTripModelBps ?? null;
+  const exitTxt = rt1k != null || rt10k != null
+    ? `$1k: ${rt1k != null ? (rt1k / 100).toFixed(2) + "%" : "N/A"} | $10k: ${rt10k != null ? (rt10k / 100).toFixed(2) + "%" : "N/A"}`
+    : "N/A (no indexed DEX pool)";
+  console.log(`  ${C.bold}3-SECOND TRADE TICKET${C.reset}`);
+  console.log(`    DRAIN:     ${drainTxt}`);
+  console.log(`    TAX:       ${taxTxt}`);
+  console.log(`    CABAL:     ${cabalTxt}`);
+  console.log(`    EXIT COST: ${exitTxt}`);
   console.log(`  Mint:       ${r.mint.mint}`);
   console.log(
     `  Price:      ${r.identity.priceUsd != null ? formatUsd(r.identity.priceUsd) : "N/A"}   ` +

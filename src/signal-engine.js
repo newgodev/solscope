@@ -29,6 +29,14 @@ export const SIGNAL_THRESHOLDS = Object.freeze({
   minClusterFunders: 2
 });
 
+const KNOWN_LST_MINTS = new Set([
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1",  // bSOL
+  "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v",  // jupSOL
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm"  // INF
+]);
+
 const REGULATED_STABLES = new Set([
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
   "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
@@ -384,6 +392,7 @@ export function evaluateTokenSignals({
   };
 
   const isStable = REGULATED_STABLES.has(mintInfo?.mint);
+  const isLst = KNOWN_LST_MINTS.has(mintInfo?.mint);
   const stat = solscan?.statistic || null;
   const hist = solscan?.history || null;
 
@@ -396,9 +405,9 @@ export function evaluateTokenSignals({
     push(
       "mint-authority",
       "permissions",
-      isStable ? "observation" : "alert",
-      isStable ? "Mint authority enabled (regulated issuer)" : "Mint authority enabled",
-      `Authority ${String(mintInfo.mintAuthority).slice(0, 8)}... can mint additional supply.`,
+      isStable || isLst ? "observation" : "alert",
+      isStable ? "Mint authority enabled (regulated issuer)" : isLst ? "Stake-pool withdraw authority (LST)" : "Mint authority enabled",
+      isLst ? `Stake-pool withdraw authority ${String(mintInfo.mintAuthority).slice(0, 8)}... mints LST against staked SOL.` : `Authority ${String(mintInfo.mintAuthority).slice(0, 8)}... can mint additional supply.`,
       { value: mintInfo.mintAuthority, threshold: "revoked (null)", source: "solana-rpc" }
     );
   } else {

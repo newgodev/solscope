@@ -1,4 +1,4 @@
-// SolScope v1.2.0 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall
+// SolScope v1.3.0 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall
 // 0 npm deps · 0 unsafe DOM sinks · Direct browser CORS Solana JSON-RPC + DexScreener + RugCheck
 
 const PUBLIC_RPC = "https://solana-rpc.publicnode.com";
@@ -14,7 +14,30 @@ const PRESET_ALIASES = {
   BERN: "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo",
   WHOOPZEE: "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa",
   RAY: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
-  BONK: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+  BONK: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+  JITOSOL: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn"
+};
+const REGULATED_STABLE_MINTS = new Set([
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", // USDG
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"  // USDT
+]);
+const KNOWN_LST_MINTS = new Set([
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1",  // bSOL
+  "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v",  // jupSOL
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm"  // INF
+]);
+const KNOWN_WALLET_LABELS = {
+  "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM": "Binance Cold",
+  "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9": "Binance Hot",
+  "GThUX1Atko4tqhN2NaiTazWSeFWMuiUvfFnyJyUghFMJ": "Upbit Cold",
+  "8pFhUqCU7Fkxfg2DLytRDf7a9oK4XGtN92PrYwtVQc6G": "Raydium Treasury",
+  "DdHDoz94o2WJmD9myRobHCwtx1bESpHTd4SSPe6VEZaz": "Raydium Vault",
+  "2ojv9BAiHUrvsm9gxDe7fJSzbNZSJcxZvf8dqmWGHG8S": "Coinbase Hot",
+  "H8sMJSCQxfKiFTCfDR3DUMLPwcRbM61LGFJ8N4dK3WjS": "Coinbase Cold"
 };
 const TX_PRESETS = {
   drainer: "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAIFZ1IFXCCz6dh0Zlbd9zhVUH+Hq22HUj5Mdqf6NglqmesnZJe6C7hlkXK3Lt2MZuGPVhdk2chqYQo6fg95wLr524UPLW4CpHr4JNCatp3ELXDLKMv6JJ+37le50lbBJ2LvBt324ddloZPZy+FGzut5rBy0he1fWzeROoz1hX7/AKkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAgMCAQAjBgIBhQ8tbgKkevgk0Jq2ncQtcMsoy/okn7fuV7nSVsEnYu8EAQAkAQAAAIUPLW4CpHr4JNCatp3ELXDLKMv6JJ+37le50lbBJ2Lv",
@@ -85,6 +108,37 @@ function b64ToBytes(b64) {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+function bytesToB64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+function decodeBase58(str) {
+  const s = String(str || "").trim();
+  if (!s) throw new Error("Empty Base58 address");
+  let zeros = 0;
+  while (zeros < s.length && s[zeros] === "1") zeros++;
+  let num = 0n;
+  for (let i = zeros; i < s.length; i++) {
+    const val = B58.indexOf(s[i]);
+    if (val < 0) throw new Error(`Invalid Base58 character "${s[i]}"`);
+    num = num * 58n + BigInt(val);
+  }
+  const bytes = [];
+  while (num > 0n) { bytes.push(Number(num & 0xffn)); num >>= 8n; }
+  bytes.reverse();
+  const out = new Uint8Array(zeros + bytes.length);
+  out.set(bytes, zeros);
+  return out;
+}
+function calcExitRoundTripPct(topPoolLiqUsd, tradeUsd, activeFeeBps = 0) {
+  if (!Number.isFinite(topPoolLiqUsd) || topPoolLiqUsd <= 0) return null;
+  const reserveOneSide = topPoolLiqUsd / 2;
+  const impactOneWay = tradeUsd / (reserveOneSide + tradeUsd);
+  const lpFeeRoundTrip = 0.005; // ~25 bps x 2
+  const taxRoundTrip = (Number(activeFeeBps || 0) * 2) / 10000;
+  return Math.min(99.9, Math.round((impactOneWay * 2 + lpFeeRoundTrip + taxRoundTrip) * 10000) / 100);
 }
 function readU16(b, o) { return b[o] | (b[o + 1] << 8); }
 function readU32(b, o) { return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; }
@@ -174,7 +228,7 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
           const effEpoch = Number.isFinite(currentEpoch) && currentEpoch !== null ? currentEpoch : null;
           const activeBps = effEpoch !== null
             ? (effEpoch >= newerEpoch ? newerBps : olderBps)
-            : (newerEpoch === 0 ? newerBps : newerBps);
+            : (newerEpoch === 0 ? newerBps : Math.max(olderBps, newerBps));
           transferFeeBps = activeBps;
           ext.feeBps = activeBps;
           ext.olderBps = olderBps;
@@ -438,7 +492,9 @@ let lastTokenReport = null;
 function buildSignals16(mintInfo, dex, holders, clu, mint) {
   const sig = [];
   const add = (id, state, title, detail, weight = 0) => sig.push({ id, state, title, detail, weight });
-  add("mint-authority", mintInfo.mintAuthority ? "observation" : "pass", mintInfo.mintAuthority ? "Mint authority active" : "Mint authority revoked", mintInfo.mintAuthority ? `Active signer: ${shortAddr(mintInfo.mintAuthority)}` : "Supply is permanently fixed on-chain.", mintInfo.mintAuthority ? 14 : 0);
+  const isKnownLst = KNOWN_LST_MINTS.has(mint);
+  const isRegStable = REGULATED_STABLE_MINTS.has(mint);
+  add("mint-authority", mintInfo.mintAuthority ? "observation" : "pass", mintInfo.mintAuthority ? (isKnownLst ? "Stake-pool withdraw authority (LST)" : isRegStable ? "Mint authority active (regulated issuer)" : "Mint authority active") : "Mint authority revoked", mintInfo.mintAuthority ? (isKnownLst ? `Stake-pool authority ${shortAddr(mintInfo.mintAuthority)} mints LST against staked SOL.` : `Active signer: ${shortAddr(mintInfo.mintAuthority)}`) : "Supply is permanently fixed on-chain.", mintInfo.mintAuthority ? (isKnownLst || isRegStable ? 6 : 14) : 0);
   add("freeze-authority", mintInfo.freezeAuthority ? "observation" : "pass", mintInfo.freezeAuthority ? "Freeze authority active" : "Freeze authority revoked", mintInfo.freezeAuthority ? `Can freeze accounts: ${shortAddr(mintInfo.freezeAuthority)}` : "No account freeze capability.", mintInfo.freezeAuthority ? 12 : 0);
 
   const permExt = mintInfo.extensions.find((e) => e.name === "PermanentDelegate");
@@ -504,7 +560,9 @@ function buildSignals16(mintInfo, dex, holders, clu, mint) {
   const dump5m = dex.sells5m !== null && dex.buys5m !== null ? (dex.sells5m > Math.max(5, dex.buys5m * 2.5)) : null;
   add("dump-5m-skew", dump5m === null ? "unavailable" : dump5m ? "alert" : "pass", dump5m === null ? "5m order flow unavailable" : dump5m ? `5m Dump Skew (${dex.sells5m}S / ${dex.buys5m}B)` : `5m Flow Balanced (${dex.buys5m}B / ${dex.sells5m}S)`, "Checks sudden sell-side dump pressure.", dump5m ? 12 : 0);
   const isPump = mint.endsWith("pump") || (dex.topDex || "").includes("pump");
-  add("launchpad-origin", isPump ? "observation" : "pass", isPump ? "Pump.fun Bonding-Curve Origin" : "Standard / Non-Launchpad Mint", isPump ? "Fresh launchpad asset — inspect holder clusters carefully." : "Established deployment.", isPump ? 6 : 0);
+  const ageHours = dex.earliestPairMs ? Math.max(0, (Date.now() - dex.earliestPairMs) / 3600000) : null;
+  const isFreshPool = ageHours !== null && ageHours < 24;
+  add("launchpad-origin", isPump || isFreshPool ? "observation" : "pass", isPump ? "Pump.fun Bonding-Curve Origin" : isFreshPool ? `Recently Listed Pool (${Math.max(1, Math.round(ageHours))}h old)` : "Standard / Non-Launchpad Mint", isPump ? "Fresh launchpad asset — inspect holder clusters carefully." : isFreshPool ? `Earliest Solana DEX pool is only ~${Math.max(1, Math.round(ageHours))}h old.` : "Non-launchpad deployment (>24h or unindexed launch time).", isPump ? 6 : isFreshPool ? 8 : 0);
   const top10 = clu.nodes?.length ? Math.round(clu.nodes.reduce((s, x) => s + Number(x.pct || 0), 0) * 100) / 100 : null;
   add("top10-concentration", top10 === null ? "unavailable" : top10 > 50 ? "alert" : top10 > 30 ? "observation" : "pass", top10 === null ? "Top-10 holders unavailable" : `Top Non-Pool = ${top10}%`, "Aggregated by unique owner; AMM/LP pools excluded.", top10 !== null && top10 > 50 ? 18 : top10 !== null && top10 > 30 ? 8 : 0);
   const hasSpoof = /[\u200B-\u200D\u202E\uFEFF\u2713\u2714\u2611]/.test(`${dex.name || ""} ${dex.symbol || ""}`);
@@ -531,7 +589,10 @@ function buildSignals16(mintInfo, dex, holders, clu, mint) {
 }
 
 function computeBrowserRisk(mintInfo, signals, clu) {
-  const rawScore = signals.reduce((s, x) => s + Number(x.weight || 0), 0);
+  const activeFeeBps = Number(mintInfo.transferFeeBps || 0);
+  let rawScore = signals.reduce((s, x) => s + Number(x.weight || 0), 0);
+  // BUG-2 fix: active transfer tax >= 100 bps (1%+) must NEVER display green ALLOW!
+  if (activeFeeBps >= 100 && rawScore < 36) rawScore = 36;
   const score = Math.min(100, rawScore);
   const hasHardBlock =
     clu.verdict === "CABAL_ALERT" ||
@@ -541,7 +602,7 @@ function computeBrowserRisk(mintInfo, signals, clu) {
       (e.name === "Pausable" && e.paused) ||
       (e.name === "DefaultAccountState" && e.accountState === "Frozen")
     );
-  const guardDecision = hasHardBlock || score >= 60 ? "BLOCK" : score >= 30 ? "LIMIT" : "ALLOW";
+  const guardDecision = hasHardBlock || score >= 60 ? "BLOCK" : (score >= 30 || activeFeeBps >= 100) ? "LIMIT" : "ALLOW";
   return { riskScore: score, guardDecision };
 }
 
@@ -688,6 +749,15 @@ function analyzeRawBase64Browser(rawB64) {
         if (awayFromOwner || awayFromPayer) {
           findings.push({ id: "DRN-004", sev: "HIGH", pts: 35, title: awayFromOwner && !awayFromPayer ? "Token Account Close Sweeps Rent to Fee Payer (Non-Owner)" : "Token Account Close to Third-Party Destination", detail: `Closes ${shortAddr(ix.accounts[0])} (owner ${shortAddr(authority || "unknown")}) and sweeps rent SOL to ${shortAddr(dest)}.` });
         }
+      } else if ((op === 3 || op === 12) && ix.data.length >= 9) {
+        const amt = readU64(ix.data, 1);
+        const dest = ix.accounts[op === 12 ? 2 : 1] || "unknown";
+        const auth = ix.accounts[op === 12 ? 3 : 2] || null;
+        action = op === 12 ? `${pfx}::TransferChecked` : `${pfx}::Transfer`;
+        detail = `Transfer raw ${amt.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(dest)}`;
+        if (amt > 0n && (!auth || auth === dec.feePayer) && dest !== ix.accounts[0]) {
+          findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 20, title: `SPL Token Outflow (${action})`, detail: `Transfers raw ${amt.toString()} token units to ${shortAddr(dest)}. Verify recipient and token mint before signing.` });
+        }
       }
     } else if (ix.programId === STAKE_ID && ix.data.length >= 4) {
       const d = readU32(ix.data, 0);
@@ -799,7 +869,7 @@ function renderAnalystBrief(rep) {
   for (const g of gaps.slice(0, 5)) gBox.appendChild(h("div", { class: "analyst-row r-gap" }, g));
 
   lastAnalystMarkdown = [
-    `# SolScope v1.2.0 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100)`,
+    `# SolScope v1.3.0 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100)`,
     `Mint: ${rep.mint} | Generated: ${nowIso}`,
     "", "## 1. Observed On-Chain Facts", ...facts.map((f) => `- **${f.q}** ${f.s} [${f.c}]`),
     "", "## 2. Risk Inference (Separated)", ...infs.map((x) => `- ${x}`),
@@ -808,10 +878,67 @@ function renderAnalystBrief(rep) {
   ].join("\n");
 }
 
+function renderTradeTicket(rep) {
+  const grid = $("tradeTicketGrid");
+  if (!grid) return;
+  const m = rep.mintInfo, d = rep.dex, clu = rep.walletClusters;
+  const isReg = REGULATED_STABLE_MINTS.has(rep.mint);
+  const perm = m.extensions.find((e) => e.name === "PermanentDelegate" && e.active);
+  const paused = m.extensions.find((e) => e.name === "Pausable" && e.paused);
+  const frozen = m.extensions.find((e) => e.name === "DefaultAccountState" && e.accountState === "Frozen");
+  const nt = m.extensions.find((e) => e.name === "NonTransferable");
+
+  let drainCls = "tc-ok", drainVal = "NO ACTIVE DRAIN EXT", drainSub = "No clawback, soulbound, or active pause extension decoded.";
+  if (paused || nt || frozen) {
+    drainCls = "tc-danger"; drainVal = "YES — LOCK / UNSELLABLE";
+    drainSub = paused ? "Mint is currently PAUSED on-chain." : nt ? "NonTransferable (cannot sell on DEX)." : "DefaultAccountState=Frozen.";
+  } else if (perm) {
+    drainCls = isReg ? "tc-warn" : "tc-danger";
+    drainVal = isReg ? "ISSUER-CONTROLLED" : "YES — PERMANENT DELEGATE";
+    drainSub = isReg ? "Regulated issuer retains clawback/freeze authority (expected for fiat stables, not a honeypot)." : "Delegate can transfer or burn tokens from any holder without approval.";
+  }
+
+  const bps = Number(m.transferFeeBps || 0);
+  const feeExt = m.extensions.find((e) => e.name === "TransferFeeConfig");
+  const taxCls = bps >= 100 ? "tc-danger" : bps > 0 || feeExt ? "tc-warn" : "tc-ok";
+  const taxVal = bps > 0 ? `${(bps / 100).toFixed(2)}% (${bps} bps ACTIVE)` : feeExt ? "0% (0 bps configured)" : "0% TAX";
+  const taxSub = bps >= 100 ? `Every buy + sell loses ~${((bps * 2) / 100).toFixed(2)}% to protocol tax (cannot ALLOW).` : bps > 0 ? `Small active protocol transfer fee (${bps} bps).` : feeExt ? "0 bps deducted today; check fee config authority." : "Standard 0% protocol transfer fee.";
+
+  const fCov = clu.walletsWithFunder || 0, nW = clu.analyzedWalletCount || 0;
+  let cabCls = "tc-warn", cabVal = `UNKNOWN (${fCov}/${nW} funder cov.)`, cabSub = "Public browser RPC cannot trace genesis funders; use CLI + Solscan Pro v2 for full cabal check.";
+  if (clu.verdict === "CABAL_ALERT") {
+    cabCls = "tc-danger"; cabVal = `YES — CABAL (${clu.collapsePct}% collapse)`;
+    cabSub = clu.headline;
+  } else if (clu.verdict === "INDEPENDENT_PASS" && fCov >= 2) {
+    cabCls = "tc-ok"; cabVal = `NO LINKS (${fCov}/${nW} funders)`;
+    cabSub = "Covered wallets show no shared funder or <=30-slot co-buy overlap.";
+  }
+
+  const topLiq = d.topPoolLiquidityUsd ?? d.totalLiquidityUsd;
+  const rt1k = calcExitRoundTripPct(topLiq, 1000, bps);
+  const rt10k = calcExitRoundTripPct(topLiq, 10000, bps);
+  const exCls = rt10k === null ? "tc-warn" : rt10k >= 15 ? "tc-danger" : rt10k >= 5 ? "tc-warn" : "tc-ok";
+  const exVal = rt10k === null ? "UNAVAILABLE" : `$1k: ${rt1k}% · $10k: ${rt10k}%`;
+  const exSub = rt10k === null ? "No Solana DEX pool liquidity returned to model exit slippage." : rt10k >= 15 ? `THIN TOP POOL (${fmtUsd(topLiq)}) — a $10k buy+sell loses ~${rt10k}% to impact + fees.` : `Estimated round-trip exit cost (top pool ${fmtUsd(topLiq)} + LP + tax).`;
+
+  const tb = $("ticketModeBadge");
+  if (tb) {
+    tb.textContent = `${rep.guardDecision} · ${rep.riskScore}/100`;
+    tb.className = `badge ${rep.guardDecision === "BLOCK" ? "b-danger" : rep.guardDecision === "LIMIT" ? "b-warn" : "b-ok"}`;
+  }
+  grid.replaceChildren(
+    h("div", { class: `t-cell ${drainCls}` }, h("div", { class: "t-k" }, "1. Drain / Clawback"), h("div", { class: "t-v" }, drainVal), h("div", { class: "t-s" }, drainSub)),
+    h("div", { class: `t-cell ${taxCls}` }, h("div", { class: "t-k" }, "2. Transfer Tax"), h("div", { class: "t-v" }, taxVal), h("div", { class: "t-s" }, taxSub)),
+    h("div", { class: `t-cell ${cabCls}` }, h("div", { class: "t-k" }, "3. Cabal / Bundles"), h("div", { class: "t-v" }, cabVal), h("div", { class: "t-s" }, cabSub)),
+    h("div", { class: `t-cell ${exCls}` }, h("div", { class: "t-k" }, "4. Exit Cost (RT)"), h("div", { class: "t-v" }, exVal), h("div", { class: "t-s" }, exSub))
+  );
+}
+
 function renderTokenReport(rep) {
   lastTokenReport = rep;
   $("tokenEmptyState")?.classList.add("hidden");
   $("tokenResults")?.classList.remove("hidden");
+  renderTradeTicket(rep);
   $("resTitle").textContent = `${rep.symbol} — ${rep.name}`;
   $("resMint").textContent = `${rep.mint}  (${rep.modeLabel} · ${rep.elapsedMs}ms)`;
   $("resStdBadge").textContent = `${rep.mintInfo.standard} · ${rep.mintInfo.accountBytes}B`;
@@ -947,13 +1074,18 @@ async function runLiveMainnetInspect(mint) {
 
     const pairs = (dexRes?.pairs || []).filter((p) => p.chainId === "solana");
     const topP = pairs.sort((a, b) => Number(b.liquidity?.usd || 0) - Number(a.liquidity?.usd || 0))[0] || null;
+    const pairTimes = pairs.map((p) => Number(p.pairCreatedAt || 0)).filter((t) => Number.isFinite(t) && t > 1e12);
+    const has5m = pairs.some((p) => p.txns?.m5 && (typeof p.txns.m5.buys === "number" || typeof p.txns.m5.sells === "number"));
     const dex = {
       symbol: topP?.baseToken?.symbol || rugRes?.tokenMeta?.symbol || clean.slice(0, 6),
       name: topP?.baseToken?.name || rugRes?.tokenMeta?.name || "Solana Token",
       totalLiquidityUsd: pairs.length ? pairs.reduce((s, p) => s + Number(p.liquidity?.usd || 0), 0) : null,
+      topPoolLiquidityUsd: topP ? Number(topP.liquidity?.usd || 0) : null,
       vol24hUsd: pairs.length ? pairs.reduce((s, p) => s + Number(p.volume?.h24 || 0), 0) : null,
       poolCount: pairs.length, topDex: topP?.dexId || "",
-      buys5m: topP?.txns?.m5?.buys ?? null, sells5m: topP?.txns?.m5?.sells ?? null
+      earliestPairMs: pairTimes.length ? Math.min(...pairTimes) : null,
+      buys5m: has5m ? pairs.reduce((s, p) => s + Number(p.txns?.m5?.buys || 0), 0) : null,
+      sells5m: has5m ? pairs.reduce((s, p) => s + Number(p.txns?.m5?.sells || 0), 0) : null
     };
 
     const knownMap = rugRes?.knownAccounts || {};
@@ -969,7 +1101,7 @@ async function runLiveMainnetInspect(mint) {
         pct: Number(x.pct || 0),
         fundedBy: null,
         firstSeenSlot: null,
-        label: knownMap[x.owner]?.name || (x.insider ? "Insider" : null)
+        label: knownMap[x.owner]?.name || KNOWN_WALLET_LABELS[x.owner] || (x.insider ? "Insider" : null)
       }));
 
     // Deduplicate owners before probing RPC signatures so we don't waste calls on duplicate token accounts
@@ -1064,6 +1196,13 @@ function inspectParsedIxList(ixList, feePayer, findings, rows, isInner = false) 
     } else if (parsed?.type === "authorize" && pid === STAKE_ID) {
       detail = `${isInner ? "[CPI] " : ""}Stake::Authorize -> ${shortAddr(parsed.info?.newAuthority)}`;
       findings.push({ id: "DRN-005", sev: "CRITICAL", pts: 55, title: "Stake Authority Takeover", detail });
+    } else if ((parsed?.type === "transfer" || parsed?.type === "transferChecked") && (pid === SPL_TOKEN_ID || pid === TOKEN_2022_ID)) {
+      const amtStr = String(parsed.info?.amount || parsed.info?.tokenAmount?.uiAmountString || parsed.info?.tokenAmount?.amount || "0");
+      const dest = parsed.info?.destination || "unknown";
+      detail = `${isInner ? "[CPI] " : ""}Token ${parsed.type} ${amtStr} -> ${shortAddr(dest)}`;
+      if (amtStr !== "0" && (!parsed.info?.authority || parsed.info.authority === feePayer)) {
+        findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 20, title: `SPL Token Outflow (${parsed.type})`, detail });
+      }
     } else if (parsed?.type === "transfer" && pid === SYSTEM_ID) {
       const sol = Number(parsed.info?.lamports || 0) / 1e9;
       detail = `${isInner ? "[CPI] " : ""}Transfer ${sol.toFixed(4)} SOL -> ${shortAddr(parsed.info?.destination)}`;
@@ -1286,12 +1425,13 @@ function runCsvAudit() {
 
 function populateCasebook() {
   const rows = [
-    ["USDG", "Token-2022 (866B)", "PermanentDelegate ACTIVE; TransferFee 0bps (configured); TransferHook programId=null", "44 ELEV (CLI)", "$18.40M+", "No links detected (timing cov.)", "485061120"],
-    ["NVDAx", "Token-2022 (679B)", "PermanentDelegate ACTIVE; Pausable (not paused); DefaultAccountState (Initialized); Hook null", "92 CRIT (CLI)", "$2.35M+", "No links detected (timing cov.)", "485061120"],
-    ["PYUSD", "Token-2022 (866B)", "8 TLV exts (PermanentDelegate ACTIVE, 0bps TransferFee, TransferHook null, MintClose)", "44 ELEV (CLI)", "$37.65M", "UNAVAILABLE (fail-closed)", "484979846"],
-    ["WHOOPZEE", "Token-2022 (516B)", "3 TLV exts (TransferFeeConfig 300bps ACTIVE, MetadataPointer, TokenMetadata)", "75 CRIT (CLI)", "$8.1K", "No links detected (pool excl.)", "484979915"],
-    ["BERN", "Token-2022 (278B)", "1 TLV ext (Epoch-aware TransferFeeConfig 269bps ACTIVE since epoch 698)", "49 ELEV (CLI)", "$234.4K", "UNAVAILABLE (fail-closed)", "484979858"],
-    ["RAY", "SPL Token (82B)", "None (classic SPL)", "23 MOD (CLI)", "$11.52M", "UNAVAILABLE (owner dedup)", "484979868"]
+    ["USDG", "Token-2022 (866B)", "PermanentDelegate ACTIVE; TransferFee 0bps (configured); TransferHook programId=null", "44 ELEV (CLI)", "$29.3M total / $18.4M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
+    ["NVDAx", "Token-2022 (679B)", "PermanentDelegate ACTIVE; Pausable (not paused); DefaultAccountState (Initialized); Hook null", "92 CRIT (CLI)", "$4.1M total / $2.35M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
+    ["PYUSD", "Token-2022 (866B)", "8 TLV exts (PermanentDelegate ACTIVE, 0bps TransferFee, TransferHook null, MintClose)", "44 ELEV (CLI)", "$37.65M total", "UNAVAILABLE (fail-closed)", "484979846"],
+    ["WHOOPZEE", "Token-2022 (516B)", "3 TLV exts (TransferFeeConfig 300bps ACTIVE, MetadataPointer, TokenMetadata)", "75 CRIT (CLI)", "$8.1K total", "UNAVAILABLE / pool excl.", "484979915"],
+    ["BERN", "Token-2022 (278B)", "1 TLV ext (Epoch-aware TransferFeeConfig 269bps ACTIVE since epoch 698)", "49 ELEV (CLI)", "$234.4K total", "UNAVAILABLE (fail-closed)", "484979858"],
+    ["RAY", "SPL Token (82B)", "None (classic SPL)", "23 MOD (CLI)", "$11.52M total", "UNAVAILABLE (owner dedup)", "484979868"],
+    ["BONK", "SPL Token (82B)", "None (classic SPL)", "23 MOD (CLI)", "$615.2K total", "UNAVAILABLE (0% funder cov.)", "484979888"]
   ];
   $("casebookBody").replaceChildren(...rows.map((r) => h("tr", null, ...r.map((c) => h("td", null, c)))));
   const cmp = [
@@ -1327,7 +1467,7 @@ $("copyAnalystMdBtn")?.addEventListener("click", async () => { try { await navig
 $("copyTokenSummaryBtn").addEventListener("click", async () => {
   if (!lastTokenReport) return;
   const r = lastTokenReport;
-  const msg = `SolScope v1.2.0 Audit: ${r.symbol} (${r.mint})\nRisk Estimate: ${r.riskScore}/100 | Advisory: ${r.guardDecision} | Std: ${r.mintInfo.standard} (${r.mintInfo.extensions.length} TLV exts)\nClusters: ${r.walletClusters.verdict} (${r.walletClusters.analyzedWalletCount} owners)`;
+  const msg = `SolScope v1.3.0 Audit: ${r.symbol} (${r.mint})\nRisk Estimate: ${r.riskScore}/100 | Advisory: ${r.guardDecision} | Std: ${r.mintInfo.standard} (${r.mintInfo.extensions.length} TLV exts)\nClusters: ${r.walletClusters.verdict} (${r.walletClusters.analyzedWalletCount} owners)`;
   try { await navigator.clipboard.writeText(msg); $("copyTokenSummaryBtn").textContent = "Copied Alert!"; setTimeout(() => { $("copyTokenSummaryBtn").textContent = "Copy Telegram/Discord Alert"; }, 1200); } catch {}
 });
 $("copyTokenJsonBtn").addEventListener("click", async () => {
@@ -1403,3 +1543,116 @@ if ((qTab || qMintRaw) && window.innerWidth <= 640) {
 }
 
 $("txInput").value = TX_PRESETS.drainer;
+
+// --- Interactive Build & Break Tx Sandbox (v1.3.0 — Real Solana Legacy Wire Serializer) ---
+function encCompactU16(v) {
+  const out = []; let n = v;
+  do { let b = n & 0x7f; n >>= 7; if (n > 0) b |= 0x80; out.push(b); } while (n > 0);
+  return new Uint8Array(out);
+}
+function concatU8(parts) {
+  const total = parts.reduce((s, a) => s + a.length, 0);
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const a of parts) { out.set(a, o); o += a.length; }
+  return out;
+}
+function writeU32LE(v) { const b = new Uint8Array(4); b[0] = v & 0xff; b[1] = (v >> 8) & 0xff; b[2] = (v >> 16) & 0xff; b[3] = (v >> 24) & 0xff; return b; }
+function writeU64LE(big) { const b = new Uint8Array(8); let x = BigInt(big); for (let i = 0; i < 8; i++) { b[i] = Number(x & 0xffn); x >>= 8n; } return b; }
+function buildLegacyWireTxB64(keysB58, ixs) {
+  const sig = new Uint8Array(64);
+  const hdr = new Uint8Array([1, 0, 1]);
+  const keyBytes = keysB58.map((k) => { const kb = decodeBase58(k); if (kb.length !== 32) throw new Error(`Address ${k} is not 32 bytes`); return kb; });
+  const bh = new Uint8Array(32).fill(7);
+  const ixBufs = ixs.map((ix) => concatU8([new Uint8Array([ix.progIdx]), encCompactU16(ix.accs.length), new Uint8Array(ix.accs), encCompactU16(ix.data.length), ix.data]));
+  const raw = concatU8([new Uint8Array([1]), sig, hdr, encCompactU16(keysB58.length), ...keyBytes, bh, encCompactU16(ixs.length), ...ixBufs]);
+  return bytesToB64(raw);
+}
+function buildSandboxTxB64(action, amountStr, targetB58) {
+  const VICTIM = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const TOKEN_SRC = "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1";
+  const MINT_DUMMY = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const target = String(targetB58 || "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin").trim();
+  const isMax = /^max$/i.test(String(amountStr || "").trim());
+  const numVal = Number(amountStr);
+  const lamports = isMax ? 10_000_000_000n : BigInt(Math.max(0, Math.round((Number.isFinite(numVal) ? numVal : 0.01) * 1e9)));
+  if (action === "sol_transfer") {
+    const data = concatU8([writeU32LE(2), writeU64LE(lamports)]);
+    return buildLegacyWireTxB64([VICTIM, target, SYSTEM_ID], [{ progIdx: 2, accs: [0, 1], data }]);
+  }
+  if (action === "spl_transfer") {
+    const rawUnits = isMax ? 0xffffffffffffffffn : BigInt(Math.max(1, Math.round((Number.isFinite(numVal) ? numVal : 100) * 1e6)));
+    const data = concatU8([new Uint8Array([12]), writeU64LE(rawUnits), new Uint8Array([6])]);
+    return buildLegacyWireTxB64([VICTIM, TOKEN_SRC, MINT_DUMMY, target, SPL_TOKEN_ID], [{ progIdx: 4, accs: [1, 2, 3, 0], data }]);
+  }
+  if (action === "spl_approve") {
+    const rawUnits = isMax ? 0xffffffffffffffffn : BigInt(Math.max(1, Math.round((Number.isFinite(numVal) ? numVal : 100) * 1e6)));
+    const data = concatU8([new Uint8Array([4]), writeU64LE(rawUnits)]);
+    return buildLegacyWireTxB64([VICTIM, TOKEN_SRC, target, SPL_TOKEN_ID], [{ progIdx: 3, accs: [1, 2, 0], data }]);
+  }
+  if (action === "close_sweep") {
+    return buildLegacyWireTxB64([target, TOKEN_SRC, VICTIM, SPL_TOKEN_ID], [{ progIdx: 3, accs: [1, 0, 2], data: new Uint8Array([9]) }]);
+  }
+  if (action === "create_drain") {
+    const data = concatU8([writeU32LE(0), writeU64LE(lamports), writeU64LE(0n), decodeBase58(target)]);
+    return buildLegacyWireTxB64([VICTIM, target, SYSTEM_ID], [{ progIdx: 2, accs: [0, 1], data }]);
+  }
+  if (action === "sys_assign") {
+    const data = concatU8([writeU32LE(1), decodeBase58(target)]);
+    return buildLegacyWireTxB64([VICTIM, SYSTEM_ID], [{ progIdx: 1, accs: [0], data }]);
+  }
+  if (action === "stake_auth") {
+    const data = concatU8([writeU32LE(1), decodeBase58(target), writeU32LE(0)]);
+    return buildLegacyWireTxB64([VICTIM, TOKEN_SRC, STAKE_ID], [{ progIdx: 2, accs: [1, 0], data }]);
+  }
+  throw new Error(`Unknown sandbox action: ${action}`);
+}
+
+let sandboxChainHead = "0000000000000000";
+let sandboxRunCount = 0;
+async function runSandboxBuild() {
+  const outEl = $("sbSimOutput");
+  try {
+    const act = $("sbAction").value;
+    const amt = $("sbAmount").value.trim();
+    const tgt = $("sbTarget").value.trim();
+    const b64 = buildSandboxTxB64(act, amt, tgt);
+    $("txInput").value = b64;
+    await analyzeTxInput();
+    const rep = analyzeRawBase64Browser(b64);
+    sandboxRunCount++;
+    const rules = rep.findings.map((f) => f.id).join(", ") || "NONE";
+    sandboxChainHead = (await sha256Hex(`${sandboxChainHead}|${sandboxRunCount}|${act}|${amt}|${rep.verdict}|${rules}`)).slice(0, 24);
+    outEl.textContent = `Rebuilt real Legacy wire (${rep.source}) → ${rep.verdict === "SAFE" ? "NO_DRAINER_HIT" : rep.verdict} (${rep.score}/100, allowSign=${rep.allowSign}, rules=${rules}) · SHA-256 Chain #${sandboxRunCount}: ${sandboxChainHead}`;
+    outEl.className = `status-banner ${rep.allowSign ? "" : "err"}`;
+  } catch (err) {
+    outEl.textContent = `Sandbox error: ${err.message}`;
+    outEl.className = "status-banner err";
+  }
+}
+$("sbBuildBtn")?.addEventListener("click", runSandboxBuild);
+$("sbQuickSafeBtn")?.addEventListener("click", () => { $("sbAction").value = "sol_transfer"; $("sbAmount").value = "0.01"; runSandboxBuild(); });
+$("sbQuickWarnBtn")?.addEventListener("click", () => { $("sbAction").value = "sol_transfer"; $("sbAmount").value = "1.5"; runSandboxBuild(); });
+$("sbQuickTokenBtn")?.addEventListener("click", () => { $("sbAction").value = "spl_transfer"; $("sbAmount").value = "500"; runSandboxBuild(); });
+$("sbQuickBlockBtn")?.addEventListener("click", () => { $("sbAction").value = "spl_approve"; $("sbAmount").value = "MAX"; runSandboxBuild(); });
+$("sbSimulateBtn")?.addEventListener("click", async () => {
+  const outEl = $("sbSimOutput");
+  const b64 = $("txInput").value.trim();
+  if (!b64) return;
+  outEl.textContent = "Dry-running simulateTransaction (sigVerify=false, zero broadcast) on Solana mainnet RPC...";
+  outEl.className = "status-banner";
+  try {
+    const res = await rpcCall("simulateTransaction", [b64, { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true }]);
+    const v = res?.value || {};
+    if (v.err) {
+      outEl.textContent = `Mainnet RPC simulateTransaction [DRN-008 fail-closed]: err=${JSON.stringify(v.err)} · unitsConsumed=${v.unitsConsumed ?? 0} (never rewritten as SAFE).`;
+      outEl.className = "status-banner err";
+    } else {
+      outEl.textContent = `Mainnet RPC simulateTransaction OK · unitsConsumed=${v.unitsConsumed ?? 0} · logs=${(v.logs || []).length} line(s) (dry-run only; never broadcast).`;
+      outEl.className = "status-banner";
+    }
+  } catch (err) {
+    outEl.textContent = `Simulation unavailable (fail-closed): ${err.message}`;
+    outEl.className = "status-banner err";
+  }
+});

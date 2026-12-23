@@ -143,6 +143,8 @@ export function evaluateLazorKitGuard(report, opts = {}) {
 
   return {
     schema: "solscope.lazorkit-guard.v1",
+    advisoryOnly: true,
+    enforcementMode: "advisory-policy-packet",
     mint,
     symbol: report?.identity?.symbol || mint.slice(0, 6),
     preset: presetName,

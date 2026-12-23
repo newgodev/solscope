@@ -200,6 +200,9 @@ export function decodeSolanaTransactionBytes(inputBytes) {
     }
   }
 
+  if (pos !== buf.length) {
+    throw new Error(`Trailing garbage bytes (${buf.length - pos}B unparsed)`);
+  }
   return {
     byteLength: buf.length,
     version,
@@ -353,8 +356,19 @@ function analyzeCompiledInstruction(ix, feePayer) {
       }
     } else if (op === 3 || op === 12) {
       const amount = data.length >= 9 ? readU64LE(data, 1) : 0n;
+      const dest = ix.accounts[op === 12 ? 2 : 1] || "unknown";
+      const authority = ix.accounts[op === 12 ? 3 : 2] || null;
       action = op === 12 ? `${prefix}::TransferChecked` : `${prefix}::Transfer`;
-      detail = `Transfer raw ${amount.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[op === 12 ? 2 : 1])}`;
+      detail = `Transfer raw ${amount.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(dest)}`;
+      if (amount > 0n && (!authority || authority === feePayer) && dest !== ix.accounts[0]) {
+        findings.push({
+          id: "DRN-006",
+          severity: "MEDIUM",
+          points: 20,
+          title: `SPL Token Outflow (${action})`,
+          detail: `Transfers raw ${amount.toString()} token units from ${shortAddr(ix.accounts[0])} to ${shortAddr(dest)}. Verify recipient and token mint before signing.`
+        });
+      }
     } else if (op === 8) {
       action = `${prefix}::Burn`;
     }
@@ -455,7 +469,7 @@ function analyzeParsedRpcTransaction(tx, signature) {
           title: isUnl ? "Unlimited Token Delegate Approval" : "SPL Token Delegate Approval",
           detail
         });
-      } else if (t === "closeAccount" && info.destination && info.destination !== feePayer) {
+      } else if (t === "closeAccount" && info.destination && ((info.owner && info.destination !== info.owner) || (feePayer && info.destination !== feePayer))) {
         detail = `CloseAccount ${shortAddr(info.account)} -> ${shortAddr(info.destination)}`;
         ixFindings.push({
           id: "DRN-004",
@@ -473,6 +487,19 @@ function analyzeParsedRpcTransaction(tx, signature) {
           title: "Stake Account Authority Hijack",
           detail
         });
+      } else if ((t === "transfer" || t === "transferChecked") && TOKEN_PROGRAMS.has(programId)) {
+        const amtStr = String(info.amount || info.tokenAmount?.uiAmountString || info.tokenAmount?.amount || "0");
+        const dest = info.destination || "unknown";
+        detail = `Token ${t} ${amtStr} -> ${shortAddr(dest)}`;
+        if (amtStr !== "0" && (!info.authority || info.authority === feePayer)) {
+          ixFindings.push({
+            id: "DRN-006",
+            severity: "MEDIUM",
+            points: 20,
+            title: `SPL Token Outflow (${t})`,
+            detail: `Transfers ${amtStr} token units to ${shortAddr(dest)}. Verify recipient before signing.`
+          });
+        }
       } else if (t === "transfer" && programId === SYSTEM_PROGRAM) {
         const lam = BigInt(String(info.lamports || "0"));
         const sol = Number(lam) / 1e9;

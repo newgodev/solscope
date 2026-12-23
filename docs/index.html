@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SolScope v1.2.0 — Live Solana Pre-Execution Firewall, Token-2022 TLV &amp; Cabal Cluster Graph</title>
+  <title>SolScope v1.3.0 — Live Solana Pre-Execution Firewall, Token-2022 TLV &amp; Cabal Cluster Graph</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./live-styles.css" />
 </head>
@@ -13,9 +13,9 @@
       <div>
         <div class="brand-row">
           <span class="brand-title">SolScope</span>
-          <span class="ver-pill">v1.2.0 · Full-Stack Solana Pre-Execution Firewall</span>
+          <span class="ver-pill">v1.3.0 · Full-Stack Solana Pre-Execution Firewall</span>
         </div>
-        <div class="brand-sub">Zero-Backend Live Mainnet Scanner · Raw Token-2022 TLV Decode · Interactive SVG Cabal Cluster Graph · Pre-Sign Tx Drainer Firewall · CSV Signal Auditor</div>
+        <div class="brand-sub">Paste a mint. See Token-2022 traps, $1k/$10k exit cost, cabal clusters &amp; pre-sign drainers. Browser is zero-key; server-side Solscan Pro v2 + Birdeye Data cross-check when keys are set.</div>
       </div>
       <nav class="nav-links">
         <a class="btn btn-primary" href="./demo.mp4" target="_blank" rel="noopener">50s Launch Film</a>
@@ -29,8 +29,11 @@
       <div class="kpi-card"><div class="kpi-k">Zero Runtime Deps</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
       <div class="kpi-card"><div class="kpi-k">5-State Transparency</div><div class="kpi-v">16 Rules</div><div class="kpi-s">Missing data = Unavailable (never faked as safe)</div></div>
       <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Policy</div><div class="kpi-v">8 Tools · Advisory</div><div class="kpi-s">Token-2022, Clusters, Tx Firewall &amp; Swap Policy</div></div>
-      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">169 / 169 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
+      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">180 / 180 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
     </section>
+    <div class="partner-strip">
+      <strong>Best Integration Hybrid:</strong> Zero-key browser RPC runs here · Server-side <strong>Solscan Pro v2</strong> (<span class="mono">funded_by</span>, DeFi routers) + <strong>Birdeye Data</strong> (<span class="mono">token_security</span>, liquidity divergence) + <strong>8-Tool MCP</strong> activate automatically on CLI/API without ever exposing keys in the browser.
+    </div>
 
     <div class="main-tabs" role="tablist">
       <button class="main-tab active" id="tabBtnToken" type="button" role="tab">1. Live Mainnet Token &amp; Cabal Graph</button>
@@ -81,6 +84,16 @@
       </div>
 
       <div id="tokenResults" class="hidden">
+        <div class="card ticket-card" id="tradeTicketCard">
+          <div class="card-head" style="margin-bottom:10px;">
+            <div>
+              <h3 class="card-title">3-Second Trade Ticket (Plain-English Verdict)</h3>
+              <div class="card-sub" id="ticketSub">Instant pre-trade answer: can I get drained, taxed, rugged by a cabal, or crushed on exit?</div>
+            </div>
+            <span class="badge b-info" id="ticketModeBadge">LIVE TICKET</span>
+          </div>
+          <div class="ticket-grid" id="tradeTicketGrid"></div>
+        </div>
         <div class="grid-2">
           <div class="card">
             <div class="card-head">
@@ -142,7 +155,7 @@
             <div class="analyst-list" id="resAnalystGaps"></div>
           </div>
         </div>
-        <div class="analyst-foot">Research telemetry only (SolScope v1.2.0 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
+        <div class="analyst-foot">Research telemetry only (SolScope v1.3.0 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
       </div>
 
 <div class="card">
@@ -177,6 +190,43 @@
           <button class="chip chip-warn" id="txPresetUnknownBtn" type="button">6. Unknown Program + 2 SOL (WARN)</button>
           <button class="chip chip-warn" id="txPresetBadBtn" type="button">7. Malformed "AAAA" (REJECT)</button>
           <button class="chip chip-pass" id="txPresetSafeBtn" type="button">8. 0.01 SOL + Memo (NO HIT)</button>
+        </div>
+        <div style="background:rgba(4,8,18,0.72);border:1px solid rgba(0,209,255,0.28);border-radius:11px;padding:12px 14px;margin-bottom:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px;">
+            <strong style="font-size:13px;color:#7dd3fc;">Interactive Build &amp; Break Tx Sandbox — Mutate Fields &amp; Rebuild Real Solana Wire Bytes</strong>
+            <span class="mono" style="font-size:11px;color:#94a3b8;">Edits rebuild genuine Legacy wire bytes → live DRN-001..008 → SHA-256 chain</span>
+          </div>
+          <div class="sandbox-grid">
+            <div class="sb-field">
+              <label for="sbAction">Instruction Type</label>
+              <select id="sbAction">
+                <option value="sol_transfer">System::Transfer (SOL Outflow)</option>
+                <option value="spl_transfer">SPL::TransferChecked (Token Outflow)</option>
+                <option value="spl_approve">SPL::Approve (Delegate Allowance)</option>
+                <option value="close_sweep">SPL::CloseAccount (Fee-Payer Rent Sweep)</option>
+                <option value="create_drain">System::CreateAccount (SOL Drain)</option>
+                <option value="sys_assign">System::Assign (Wallet Hijack)</option>
+                <option value="stake_auth">Stake::Authorize (Stake Hijack)</option>
+              </select>
+            </div>
+            <div class="sb-field">
+              <label for="sbAmount">Amount (SOL or Token Units)</label>
+              <input id="sbAmount" type="text" value="0.01" placeholder="e.g. 0.01, 1.5, 5, MAX" />
+            </div>
+            <div class="sb-field">
+              <label for="sbTarget">Recipient / Delegate / Target Base58</label>
+              <input id="sbTarget" type="text" value="9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" />
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button id="sbBuildBtn" class="btn btn-primary btn-sm" type="button">Rebuild Real Wire Bytes &amp; Inspect</button>
+            <button id="sbQuickSafeBtn" class="btn btn-sm" type="button">Preset: 0.01 SOL (No Hit)</button>
+            <button id="sbQuickWarnBtn" class="btn btn-sm" type="button">Mutate → 1.5 SOL (WARN)</button>
+            <button id="sbQuickTokenBtn" class="btn btn-sm" type="button">Mutate → SPL TransferChecked (WARN)</button>
+            <button id="sbQuickBlockBtn" class="btn btn-sm" type="button">Mutate → Unlimited Approve (BLOCK)</button>
+            <button id="sbSimulateBtn" class="btn btn-sm" type="button">Dry-Run RPC simulateTransaction</button>
+          </div>
+          <div id="sbSimOutput" class="status-banner hidden" style="margin-top:8px;"></div>
         </div>
         <textarea id="txInput" class="input" placeholder="Paste raw Base64 Legacy/v0 transaction OR live mainnet Base58 tx signature..."></textarea>
         <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
@@ -274,24 +324,24 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Verified Live Solana Mainnet Casebook (Dec 23, 2026 · Zero API Keys)</h2>
+            <h2 class="card-title">Verified Live Solana Mainnet Casebook (Dec 23–24, 2026 · Zero API Keys)</h2>
             <div class="card-sub">Every capture below was run live on Solana Mainnet-Beta via <span class="mono">node bin/solscope.js &lt;MINT&gt; --json</span></div>
           </div>
           <a class="btn btn-sm btn-purple" href="./deck.pdf" target="_blank" rel="noopener">Open 6-Slide Deck PDF</a>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Token</th><th>Standard (Bytes)</th><th>Decoded TLV Extensions</th><th>Risk</th><th>DEX Liq</th><th>Live Cluster Verdict</th><th>Slot</th></tr></thead>
+            <thead><tr><th>Token</th><th>Standard (Bytes)</th><th>Decoded TLV Extensions</th><th>Risk</th><th>DEX Liq (Total / Top Pool)</th><th>Live Cluster Verdict</th><th>Slot</th></tr></thead>
             <tbody id="casebookBody"></tbody>
           </table>
         </div>
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.2.0 vs Ecosystem Tools</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.3.0 vs Ecosystem Tools</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Capability</th><th>SolScope v1.2.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
+            <thead><tr><th>Capability</th><th>SolScope v1.3.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
@@ -308,7 +358,7 @@ node bin/solscope.js mcp                    # 8-tool compact AI Agent MCP server
         <div class="card-head">
           <div>
             <h3 class="card-title">8-Tool AI Agent MCP Server (Claude Desktop / Cursor / Claude Code)</h3>
-            <div class="card-sub">Zero npm dependencies - add SolScope to any MCP host in 3 seconds (~90% smaller agent context than raw RPC dumps).</div>
+            <div class="card-sub">Zero npm dependencies - add SolScope to any MCP host in 3 seconds (compact structured JSON designed for AI agent tool calls).</div>
           </div>
           <button class="btn btn-sm btn-primary" id="copyMcpConfigBtn" type="button">Copy mcp.json</button>
         </div>
@@ -329,7 +379,7 @@ node bin/solscope.js mcp                    # 8-tool compact AI Agent MCP server
     </section>
 
     <footer class="foot">
-      SolScope v1.2.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks
+      SolScope v1.3.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks
     </footer>
   </div>
 
