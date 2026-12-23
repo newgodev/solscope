@@ -163,7 +163,17 @@ function renderClusterSvg(clu, symbol) {
   const svg = el("svg", { viewBox: "0 0 640 240", width: "100%", height: "240" });
   svg.appendChild(el("rect", { x: 0, y: 0, width: 640, height: 240, rx: 12, fill: "#040710", stroke: "rgba(148,163,184,0.18)" }));
   const nodes = clu.nodes || [];
-  if (!nodes.length) { svg.appendChild(el("text", { x: 320, y: 124, "text-anchor": "middle", fill: "#64748b", "font-size": 13 }, "No non-pool top holders resolved (fail-closed UNAVAILABLE)")); return svg; }
+  if (!nodes.length) {
+    svg.setAttribute("viewBox", "0 0 640 148");
+    const bg = svg.firstChild; if (bg) bg.setAttribute("height", 148);
+    svg.appendChild(el("rect", { x: 24, y: 20, width: 592, height: 108, rx: 10, fill: "rgba(15,23,42,0.72)", stroke: "rgba(148,163,184,0.28)", "stroke-dasharray": "4,4" }));
+    svg.appendChild(el("rect", { x: 44, y: 36, width: 174, height: 22, rx: 11, fill: "rgba(245,158,11,0.16)", stroke: "rgba(245,158,11,0.45)" }));
+    svg.appendChild(el("text", { x: 131, y: 51, "text-anchor": "middle", fill: "#fcd34d", "font-size": 10.5, "font-weight": 800, "font-family": "ui-monospace, monospace" }, "FAIL-CLOSED \u00b7 UNAVAILABLE"));
+    svg.appendChild(el("text", { x: 44, y: 80, fill: "#e2e8f0", "font-size": 12.5, "font-weight": 700 }, "Public RPC skipped top-holder scan on this high-account mint."));
+    svg.appendChild(el("text", { x: 44, y: 100, fill: "#94a3b8", "font-size": 11.5 }, "SolScope never fakes missing holder telemetry as SAFE \u2014 enable SOLSCAN_API_KEY in CLI/API"));
+    svg.appendChild(el("text", { x: 44, y: 115, fill: "#94a3b8", "font-size": 11.5 }, "or click WHOOPZEE / BERN / RAY / SOLC above for live RPC wallet-cluster graphs."));
+    return svg;
+  }
   const cx = 320, cy = 128, cabalSet = new Set();
   for (const c of clu.clusters || []) for (const w of c.wallets) cabalSet.add(w.wallet);
   const pos = new Map();
@@ -175,13 +185,13 @@ function renderClusterSvg(clu, symbol) {
     svg.appendChild(el("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: isF ? "#f43f5e" : "#f59e0b", "stroke-width": isF ? 2.5 : 1.8, "stroke-dasharray": isF ? "none" : "5 4" }));
   }
   for (const { x, y, n } of pos.values()) {
-    const bad = cabalSet.has(n.wallet), r = Math.max(11, Math.min(20, 9 + n.pct * 0.75));
+    const bad = cabalSet.has(n.wallet), r = Math.max(16, Math.min(22, 13 + n.pct * 0.65));
     svg.appendChild(el("circle", { cx: x, cy: y, r, fill: bad ? "rgba(244,63,94,0.22)" : "rgba(20,241,149,0.16)", stroke: bad ? "#f43f5e" : "#14f195", "stroke-width": 2 }));
-    svg.appendChild(el("text", { x, y: y + 3.5, "text-anchor": "middle", fill: "#f8fafc", "font-size": 9.5, "font-weight": 700, "font-family": "ui-monospace, monospace" }, `${n.pct}%`));
+    svg.appendChild(el("text", { x, y: y + 3.5, "text-anchor": "middle", fill: "#f8fafc", "font-size": 9.5, "font-weight": 700, "font-family": "ui-monospace, monospace" }, `${n.pct >= 10 ? Math.round(n.pct) : Number(n.pct.toFixed(1))}%`));
     svg.appendChild(el("text", { x, y: y + r + 11, "text-anchor": "middle", fill: "#94a3b8", "font-size": 9, "font-family": "ui-monospace, monospace" }, n.label || n.short.slice(0, 8)));
   }
-  svg.appendChild(el("circle", { cx, cy, r: 28, fill: "#0f172a", stroke: "#00d1ff", "stroke-width": 2.4 }));
-  svg.appendChild(el("text", { x: cx, y: cy + 4, "text-anchor": "middle", fill: "#7dd3fc", "font-size": 11, "font-weight": 800 }, String(symbol).slice(0, 7)));
+  svg.appendChild(el("circle", { cx, cy, r: 32, fill: "#0f172a", stroke: "#00d1ff", "stroke-width": 2.4 }));
+  svg.appendChild(el("text", { x: cx, y: cy + 4, "text-anchor": "middle", fill: "#7dd3fc", "font-size": (symbol || "").length > 6 ? 9.5 : 11, "font-weight": 800 }, String(symbol).slice(0, 7)));
   svg.appendChild(el("line", { x1: 16, y1: 18, x2: 34, y2: 18, stroke: "#f43f5e", "stroke-width": 2.5 }));
   svg.appendChild(el("text", { x: 40, y: 22, fill: "#cbd5e1", "font-size": 10.5 }, "Shared SOL Funder"));
   svg.appendChild(el("line", { x1: 158, y1: 18, x2: 176, y2: 18, stroke: "#f59e0b", "stroke-width": 2, "stroke-dasharray": "4 3" }));
@@ -294,7 +304,7 @@ async function runLiveMainnetInspect(mint) {
     const [acctRes, dexRes, rugRes] = await Promise.all([
       rpcCall("getAccountInfo", [clean, { encoding: "base64" }]),
       fetch(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(clean)}`).then((r) => r.ok ? r.json() : null).catch(() => null),
-      fetch(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(clean)}/report/summary`).then((r) => r.ok ? r.json() : null).catch(() => null)
+      fetch(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(clean)}/report`).then((r) => r.ok ? r.json() : null).catch(() => null)
     ]);
     if (!acctRes?.value) throw new Error("Mint account not found on Solana Mainnet-Beta");
     const rawB64 = Array.isArray(acctRes.value.data) ? acctRes.value.data[0] : acctRes.value.data;
@@ -307,13 +317,29 @@ async function runLiveMainnetInspect(mint) {
       vol24hUsd: pairs.length ? Math.round(pairs.reduce((s, p) => s + Number(p.volume?.h24 || 0), 0)) : null,
       poolCount: pairs.length, topDex: top?.dexId || null, buys5m: top?.txns?.m5?.buys ?? null, sells5m: top?.txns?.m5?.sells ?? null
     };
-    const rawHolders = (rugRes?.topHolders || []).slice(0, 10).map((x) => ({ owner: x.owner || x.address, pct: Number(x.pct || 0) }));
-    await Promise.all(rawHolders.slice(0, 5).map(async (x) => {
-      try {
-        const sigs = await rpcCall("getSignaturesForAddress", [x.owner, { limit: 20 }]);
-        if (Array.isArray(sigs) && sigs.length > 0) x.firstSeenSlot = sigs[sigs.length - 1].slot;
-      } catch {}
-    }));
+    const knownMap = rugRes?.knownAccounts || {};
+    const isPoolAcct = (addr, owner) => {
+      const k = knownMap[addr] || knownMap[owner];
+      if (!k) return false;
+      const t = `${k.type || ""} ${k.name || ""}`.toLowerCase();
+      return /amm|pool|vault|liquidity|raydium|orca|meteora|pump|burn|lock|creator vault/.test(t);
+    };
+    const rawHolders = (rugRes?.topHolders || [])
+      .filter((x) => x && Number(x.pct || 0) > 0 && !isPoolAcct(x.address, x.owner))
+      .slice(0, 8)
+      .map((x) => ({
+        owner: x.owner || x.address,
+        pct: Math.round(Number(x.pct || 0) * 100) / 100,
+        label: knownMap[x.owner]?.name || (x.insider ? "Insider" : null)
+      }));
+    for (let i = 0; i < Math.min(rawHolders.length, 6); i += 2) {
+      await Promise.all(rawHolders.slice(i, i + 2).map(async (x) => {
+        try {
+          const sigs = await rpcCall("getSignaturesForAddress", [x.owner, { limit: 20 }]);
+          if (Array.isArray(sigs) && sigs.length > 0) x.firstSeenSlot = sigs[sigs.length - 1].slot;
+        } catch {}
+      }));
+    }
     const clu = buildClusterGraph(rawHolders);
     const signals = buildSignals16(mintInfo, dex, rawHolders, clu, clean);
     const riskScore = Math.min(100, signals.filter((s) => s.state === "alert").length * 24 + signals.filter((s) => s.state === "observation").length * 10);
