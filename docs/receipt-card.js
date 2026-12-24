@@ -149,7 +149,7 @@
     var verdict = String(t.verdict || "BLOCK").toUpperCase();
     return {
       kind: t.kind === "tx" ? "tx" : "token",
-      symbol: isSymbolLike(t.symbol) ? String(t.symbol) : clip(String(t.symbol || "TOKEN").replace(/[^\x20-\x7E]/g, "?"), 16),
+      symbol: isSymbolLike(t.symbol) ? String(t.symbol) : clip(String(t.symbol || "TOKEN").replace(/[\x00-\x1F\x7F]/g, "").trim() || "TOKEN", 16),
       name: String(t.name || ""),
       mint: String(t.mint || ""),
       slot: t.slot === undefined || t.slot === null || t.slot === "" ? "n/a" : String(t.slot),

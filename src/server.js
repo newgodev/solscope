@@ -58,7 +58,9 @@ export const LIVE_STATIC_FILES = Object.freeze([
   "live-styles.css",
   "receipt-card.js",
   "audit-bundle.js",
-  "partner-fixtures.js"
+  "partner-fixtures.js",
+  "demo.mp4",
+  "deck.pdf"
 ]);
 
 const RPC_DISABLED_MESSAGE = "Custom RPC URL is disabled on HTTP routes; set SOLANA_RPC_URL server env instead";
@@ -72,7 +74,9 @@ const MIME_TYPES = {
   ".js": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
-  ".png": "image/png"
+  ".png": "image/png",
+  ".mp4": "video/mp4",
+  ".pdf": "application/pdf"
 };
 
 const STATIC_SECURITY_HEADERS = {
@@ -691,10 +695,14 @@ export function createSolScopeServer(overrides = {}) {
         return await routes[pathname](req, res, url);
       }
       if (pathname === "/" || pathname === "/index.html") {
+        res.writeHead(302, { Location: "/live/", "Cache-Control": "no-store" });
+        return res.end();
+      }
+      if (pathname === "/legacy" || pathname === "/legacy/" || pathname === "/legacy/index.html") {
         return await serveStatic(res, "index.html");
       }
-      if (pathname === "/styles.css" || pathname === "/app.js") {
-        return await serveStatic(res, pathname.slice(1));
+      if (pathname === "/styles.css" || pathname === "/app.js" || pathname === "/legacy/styles.css" || pathname === "/legacy/app.js") {
+        return await serveStatic(res, pathname.endsWith("styles.css") ? "styles.css" : "app.js");
       }
       const liveName = pathname === "/live" || pathname === "/live/" ? "index.html" : pathname.startsWith("/live/") ? pathname.slice("/live/".length) : null;
       if (liveName !== null && LIVE_STATIC_FILES.includes(liveName)) {

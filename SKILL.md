@@ -3,7 +3,7 @@ name: solscope-solana-guardrail
 description: Zero-dependency Solana SPL/Token-2022 risk scanner, 14-rule 5-state signal engine, Launchpad Radar, wash-volume detector, and LazorKit AI-agent wallet guardrail via token-frugal MCP (`solscope mcp`). Supports zero-API-key mode + optional Solscan Pro API v2 hybrid enrichment.
 ---
 
-# SolScope v0.6.0 — Token-Frugal Solana Token, Solscan Hybrid Signals & LazorKit Agent Guardrail Skill
+# SolScope v1.4.3 — Token-Frugal Solana Token, Solscan Hybrid Signals & LazorKit Agent Guardrail Skill
 
 Use `solscope` whenever an AI coding agent, trading bot, or LazorKit smart-wallet session key needs to verify whether a Solana token mint or program is safe before executing a transaction, or to screen newly listed launchpad tokens.
 

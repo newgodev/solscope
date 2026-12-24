@@ -58,6 +58,17 @@ const FAKE_BADGE_RE = /[\u2713\u2714\u2705\u2611]/g;
 
 const POOL_DEX_LABEL_RE = /\b(pool|amm|clmm|cpmm|dlmm|vault|liquidity|lp|raydium|orca|whirlpool|meteora|fluxbeam|pump\.?fun|pumpfun|lifinity|phoenix|openbook|serum|dex|market|bonding)\b/i;
 const CEX_LABEL_RE = /\b(binance|coinbase|kraken|okx|bybit|kucoin|gate\.?io|huobi|htx|bitget|mexc|crypto\.com|upbit|bithumb|bitfinex|robinhood|cex|exchange|hot wallet|cold wallet)\b/i;
+const KNOWN_CEX_OWNERS = new Map([
+  ["9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", "Binance Hot Wallet 2"],
+  ["5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9", "Binance Hot Wallet"],
+  ["2ojv9BAiHUrvsm9gxDe7fJSzbNZSJcxZvf8dqmWGHG8S", "Binance Cold Wallet"],
+  ["H8sMJSCQxfKiFTCfDR3DUMLPwcRbM61LGFJ8N4dK3WjS", "Coinbase Hot Wallet"],
+  ["2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm", "Coinbase Hot Wallet 2"],
+  ["5VCwKtCXgCJ6kit5FybXjvriW3xELsFDhYrPSqtJNmcD", "OKX Hot Wallet"],
+  ["AC5RDfQFmDS1deWZos921JfqscXdByf8BKHs5ACWjtW2", "Bybit Hot Wallet"],
+  ["FWznbcNXWQuHTawe9RxvQ2LdCENssh12dsznf4RiouN5", "Kraken Hot Wallet"],
+  ["u6PJ8DtQuPFnfmwHbGFULQ4u4EgjDiyYKjVEsynXq2w", "Gate.io Hot Wallet"]
+]);
 const TEAM_BLOCK_RE = /\b(team|founder|dev|creator|insider|marketing)\b/i;
 
 function round2(n) {
@@ -104,14 +115,15 @@ export function detectSuspiciousNameChars(name, symbol) {
  * Unlabelled accounts always return false for both (fail-closed, never excluded).
  */
 export function classifyHolderExclusionTags(holder) {
-  const label = String(holder?.accountLabel || holder?.knownLabel || "");
+  const knownCexName = KNOWN_CEX_OWNERS.get(holder?.owner) || KNOWN_CEX_OWNERS.get(holder?.address) || "";
+  const label = String(holder?.accountLabel || holder?.knownLabel || knownCexName || "");
   const tags = Array.isArray(holder?.accountTags) ? holder.accountTags.map((t) => String(t).toLowerCase()) : [];
   const ownerType = String(holder?.ownerType || "");
   const isTeamTagged = TEAM_BLOCK_RE.test(label) || tags.some((t) => TEAM_BLOCK_RE.test(t));
 
   const isCex =
     !isTeamTagged &&
-    (tags.some((t) => t.includes("cex") || t.includes("exchange")) || CEX_LABEL_RE.test(label));
+    (Boolean(knownCexName) || tags.some((t) => t.includes("cex") || t.includes("exchange")) || CEX_LABEL_RE.test(label));
 
   const isPoolOrDex =
     !isTeamTagged &&
@@ -618,10 +630,13 @@ export function evaluateTokenSignals({
   }
 
   // 7. 5-Minute Active Dump Check (5m sells > 2.5x buys AND 5m price change < -50%)
-  const topPool = pools?.topPools?.[0] || null;
-  const buy5m = typeof stat?.buyVolume5m === "number" ? stat.buyVolume5m : typeof topPool?.buys5m === "number" ? topPool.buys5m : null;
-  const sell5m = typeof stat?.sellVolume5m === "number" ? stat.sellVolume5m : typeof topPool?.sells5m === "number" ? topPool.sells5m : null;
-  const price5m = typeof stat?.price5mChangePct === "number" ? stat.price5mChangePct : typeof topPool?.priceChange5m === "number" ? topPool.priceChange5m : null;
+  const allPools = Array.isArray(pools?.topPools) ? pools.topPools : [];
+  const topPool = allPools[0] || null;
+  const poolsWithFlow5m = allPools.filter((p) => typeof p?.buys5m === "number" || typeof p?.sells5m === "number");
+  const poolWithPrice5m = allPools.find((p) => typeof p?.priceChange5m === "number") || null;
+  const buy5m = typeof stat?.buyVolume5m === "number" ? stat.buyVolume5m : typeof topPool?.buys5m === "number" ? topPool.buys5m : poolsWithFlow5m.length ? poolsWithFlow5m.reduce((s, p) => s + Number(p.buys5m || 0), 0) : null;
+  const sell5m = typeof stat?.sellVolume5m === "number" ? stat.sellVolume5m : typeof topPool?.sells5m === "number" ? topPool.sells5m : poolsWithFlow5m.length ? poolsWithFlow5m.reduce((s, p) => s + Number(p.sells5m || 0), 0) : null;
+  const price5m = typeof stat?.price5mChangePct === "number" ? stat.price5mChangePct : typeof topPool?.priceChange5m === "number" ? topPool.priceChange5m : poolWithPrice5m ? poolWithPrice5m.priceChange5m : null;
   const dumpSource = typeof stat?.sellVolume5m === "number" ? "solscan" : "dexscreener";
 
   if (buy5m === null || sell5m === null || price5m === null) {
@@ -696,7 +711,8 @@ export function evaluateTokenSignals({
       { value: platform.id, source: platform.source }
     );
   } else {
-    push("launchpad-platform", "lifecycle", "pass", "Non-launchpad / established deployment", "No bonding-curve launchpad origin flagged.", {
+    const lpTitle = ageHours !== null && ageHours < 168 ? "Standard deployment (no launchpad)" : "Non-launchpad / established deployment";
+    push("launchpad-platform", "lifecycle", "pass", lpTitle, "No bonding-curve launchpad origin flagged.", {
       value: "standard",
       source: "on-chain"
     });

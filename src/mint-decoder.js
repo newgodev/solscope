@@ -460,7 +460,15 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram, opts = 
       const length = buf.readUInt16LE(offset + 2);
       offset += 4;
       if (typeId === 0 && length === 0) break; // Uninitialized trailing TLV padding
-      if (offset + length > buf.length) break;
+      if (offset + length > buf.length) {
+        extensions.push({
+          typeId,
+          name: EXTENSION_NAMES[typeId] || `Extension#${typeId}`,
+          rawLength: length,
+          decodeError: `Truncated TLV payload (declared ${length}B, only ${buf.length - offset}B remain)`
+        });
+        break;
+      }
       const payload = buf.subarray(offset, offset + length);
       extensions.push(decodeTlvExtension(typeId, payload));
       offset += length;

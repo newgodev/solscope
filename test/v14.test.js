@@ -1,7 +1,7 @@
 import { buildAnalystBrief } from "../src/analyst-brief.js";
 import { getRpcEndpoints } from "../src/rpc-client.js";
 import { normalizeSolscanDefiActivities } from "../src/solscan-client.js";
-import { aggregateTopTraders1h } from "../src/signal-engine.js";
+import { aggregateTopTraders1h, classifyHolderExclusionTags, evaluateTokenSignals } from "../src/signal-engine.js";
 // SolScope v1.4.0 Comprehensive Regression, Cross-Runtime Parity & Collateral-Freeze Suite (30 tests -> 210/210)
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -46,7 +46,7 @@ import { fetchBirdeyeTokenBundle } from "../src/birdeye-client.js";
 import { redactRpcUrl, detectRpcProvider } from "../src/rpc-client.js";
 import { MCP_TOOLS, handleMcpRequest } from "../src/mcp-server.js";
 import { runMcpTokenBenchmark } from "../src/mcp-benchmark.js";
-import { createSolScopeServer } from "../src/server.js";
+import { createSolScopeServer, LIVE_STATIC_FILES } from "../src/server.js";
 
 function loadBrowserCoreV14() {
   const src = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
@@ -436,7 +436,7 @@ test("v1.4 [18/30]: HTTP /api/audit-bundle serves verifiable mock bundle (200), 
       const r = await fetch(`http://127.0.0.1:${port}/live/${asset}`);
       assert.equal(r.status, 200, `/live/${asset} should return 200`);
     }
-    const blocked = await fetch(`http://127.0.0.1:${port}/live/deck.pdf`);
+    const blocked = await fetch(`http://127.0.0.1:${port}/live/MAINNET_CASEBOOK.md`);
     assert.equal(blocked.status, 404);
   } finally {
     await new Promise((r) => server.close(r));
@@ -600,16 +600,16 @@ test("v1.4 [30/30]: Collateral-Freeze Gate — package.json, version.js, docs/in
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const casebook = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
 
-  assert.equal(VERSION, "1.4.2");
-  assert.equal(pkg.version, "1.4.2");
+  assert.equal(VERSION, "1.4.3");
+  assert.equal(pkg.version, "1.4.3");
   assert.doesNotMatch(idxHtml, /__TESTCOUNT__/);
-  assert.match(idxHtml, /v1\.4\.2/);
-  assert.match(idxHtml, /230 \/ 230 PASS/);
+  assert.match(idxHtml, /v1\.4\.3/);
+  assert.match(idxHtml, /250 \/ 250 PASS/);
   assert.match(idxHtml, /9-Tool AI Agent MCP Server/);
-  assert.match(readme, /SolScope v1\.4\.2/);
-  assert.match(readme, /230%2F230_PASS|230 \/ 230/);
+  assert.match(readme, /SolScope v1\.4\.3/);
+  assert.match(readme, /250%2F250_PASS|250 \/ 250/);
   assert.match(readme, /solscope_audit_bundle/);
-  assert.match(casebook, /SolScope v1\.4\.2/);
+  assert.match(casebook, /SolScope v1\.4\.3/);
   for (const doc of [idxHtml, readme, casebook]) {
     assert.doesNotMatch(doc, /155 \/ 155|155\/155|14-rule/);
   }
@@ -1026,7 +1026,7 @@ test("v1.4.2 [48/50] NR-09: Multi-MEDIUM unverified DeFi transaction returns WAR
 
 test("v1.4.2 [49/50] Browser UI Integrity: APP_VERSION 1.4.2, txKpiAllowSign sync, bundle invalidation, getTokenLargestAccounts fallback & Promise.allSettled enrichment", () => {
   const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
-  assert.match(la, /const APP_VERSION = "1\.4\.2"/);
+  assert.match(la, /const APP_VERSION = "1\.4\.3"/);
   assert.match(la, /syncTxAllowSignKpi/);
   assert.match(la, /currentVerifiedBundleShaFor/);
   assert.match(la, /getTokenLargestAccounts/);
@@ -1036,7 +1036,249 @@ test("v1.4.2 [49/50] Browser UI Integrity: APP_VERSION 1.4.2, txKpiAllowSign syn
 test("v1.4.2 [50/50] Zero Stale Film/Version Badges across README & docs/index.html", () => {
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const idx = fs.readFileSync(path.resolve("docs/index.html"), "utf8");
-  assert.doesNotMatch(readme, /Launch[_ ]Film-50s|v1\.4\.0|v1\.4\.1/);
-  assert.doesNotMatch(idx, /v1\.4\.0|v1\.4\.1|50s Launch Film/);
+  assert.doesNotMatch(readme, /Launch[_ ]Film-50s|v1\.4\.0|v1\.4\.1|v1\.4\.2/);
+  assert.doesNotMatch(idx, /v1\.4\.0|v1\.4\.1|v1\.4\.2|50s Launch Film/);
   assert.match(readme, /preview_cabal_collapse\.png/);
+});
+
+
+// ===================================================================================================
+// SolScope v1.4.3 — Final-Boss Cursor Audit Regression Suite ([51/70] .. [70/70] -> 250/250 PASS)
+// ===================================================================================================
+
+test("v1.4.3 [51/70] P0 Browser computeBrowserRisk: malformed TransferFeeConfig hard-blocks (BLOCK >=55) in BOTH Node and Browser UI path", () => {
+  const raw = B.buildSyntheticMintBytes({
+    mintAuthority: null, freezeAuthority: null,
+    extensions: [{ typeId: 1, payload: new Uint8Array(107) }]
+  });
+  const nm = decodeMintAccount("So11111111111111111111111111111111111111112", Buffer.from(raw), B.TOKEN_2022_ID, { currentEpoch: 1122 });
+  const nr = computeExecutionRisk({ mintInfo: nm, pools: { totalLiquidityUsd: 5e6, topPoolLiquidityUsd: 5e6, poolCount: 2 }, slippage: { effective10kRoundTripBps: 20 } });
+  const nv = deriveExecutionVerdict({ risk: nr, mintInfo: nm });
+  const bm = B.decodeMintBinary(raw, B.TOKEN_2022_ID, 1122);
+  const br = B.computeBrowserRisk(bm, [], { verdict: "UNAVAILABLE" }, { mint: "So11111111111111111111111111111111111111112", dex: { totalLiquidityUsd: 5e6, topPoolLiquidityUsd: 5e6, poolCount: 2 } });
+  assert.equal(nv.verdict, "BLOCK");
+  assert.ok(nr.score >= 55);
+  assert.equal(br.guardDecision, "BLOCK", "P0: Browser computeBrowserRisk must NEVER ALLOW malformed TLV!");
+  assert.ok(br.riskScore >= 55, `Expected browser score >= 55, got ${br.riskScore}`);
+  assert.ok(br.hardBlocks.length > 0);
+});
+
+test("v1.4.3 [52/70] P0 Browser toUnifiedMintInfo preserves decodeError across ALL malformed TLV extensions", () => {
+  const raw = B.buildSyntheticMintBytes({
+    extensions: [
+      { typeId: 1, payload: new Uint8Array(107) },
+      { typeId: 26, payload: (() => { const a = new Uint8Array(33); a[32] = 2; return a; })() },
+      { typeId: 28, payload: new Uint8Array(1) },
+      { typeId: 6, payload: new Uint8Array([9]) },
+      { typeId: 27, payload: new Uint8Array(0) }
+    ]
+  });
+  const bm = B.decodeMintBinary(raw, B.TOKEN_2022_ID, 1122);
+  const um = B.toUnifiedMintInfo(bm, "FakeMint11111111111111111111111111111111111");
+  const errs = um.extensions.filter((e) => Boolean(e.decodeError));
+  assert.equal(errs.length, 5, `Expected all 5 decodeErrors preserved, got ${errs.length}`);
+});
+
+test("v1.4.3 [53/70] P1 Node & Browser TLV Length-Overflow: declared 108B with 20B remaining hard-blocks BOTH sides", () => {
+  const bad = new Uint8Array(166 + 4 + 20);
+  bad[44] = 6; bad[45] = 1; bad[165] = 1; // Token-2022 Mint AccountType=1
+  bad[166] = 1; bad[167] = 0; // typeId = 1 (TransferFeeConfig)
+  bad[168] = 108; bad[169] = 0; // declared length = 108B, only 20B follow!
+  const nm = decodeMintAccount("OverflowMint1111111111111111111111111111111", Buffer.from(bad), B.TOKEN_2022_ID, { currentEpoch: 1122 });
+  assert.ok(nm.extensions.some((e) => Boolean(e.decodeError)), "Node must emit decodeError on TLV length overflow");
+  const nr = computeExecutionRisk({ mintInfo: nm, pools: { totalLiquidityUsd: 5e6, topPoolLiquidityUsd: 5e6, poolCount: 2 }, slippage: { effective10kRoundTripBps: 20 } });
+  assert.equal(deriveExecutionVerdict({ risk: nr, mintInfo: nm }).verdict, "BLOCK");
+  const bm = B.decodeMintBinary(bad, B.TOKEN_2022_ID, 1122);
+  const br = B.computeBrowserRisk(bm, [], { verdict: "UNAVAILABLE" }, { mint: "OverflowMint1111111111111111111111111111111", dex: { totalLiquidityUsd: 5e6, topPoolLiquidityUsd: 5e6, poolCount: 2 } });
+  assert.equal(br.guardDecision, "BLOCK");
+  assert.ok(br.riskScore >= 55);
+});
+
+test("v1.4.3 [54/70] P1 Truncated System::CreateAccount (20B) flagged unparsed & POLICY_DENY in BOTH Node and Browser", async () => {
+  const VICTIM = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const ATTACK = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+  const b58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const d58 = (s) => { let n = 0n; for (const c of s) n = n * 58n + BigInt(b58.indexOf(c)); const o = new Uint8Array(32); for (let i = 31; i >= 0; i--) { o[i] = Number(n & 0xffn); n >>= 8n; } return o; };
+  const ixData = new Uint8Array(20); // disc=0 (CreateAccount), truncated (<52B)
+  const parts = [new Uint8Array([1]), new Uint8Array(64), new Uint8Array([1, 0, 1]), new Uint8Array([3]), d58(VICTIM), d58(ATTACK), new Uint8Array(32), new Uint8Array(32).fill(7), new Uint8Array([1]), new Uint8Array([2, 2, 0, 1, ixData.length]), ixData];
+  const buf = Buffer.concat(parts.map((p) => Buffer.from(p)));
+  const b64 = buf.toString("base64");
+  const rn = await inspectRawTransactionBase64(b64);
+  const rb = B.analyzeRawBase64Browser(b64);
+  assert.ok(rn.decodedOutflow.unparsedSystemOpcodes.includes(0));
+  assert.ok(rb.decodedOutflow.unparsedSystemOpcodes.includes(0));
+  assert.equal(rn.allowSign, false);
+  assert.equal(rb.allowSign, false);
+  assert.equal(evaluateAgentPolicyGate(rn, {}, { walletSolBalance: 10 }).decision, "DENY");
+  assert.equal(B.evaluateAgentPolicyGate(rb, {}, { walletSolBalance: 10 }).decision, "DENY");
+});
+
+test("v1.4.3 [55/70] P1 Unknown System Opcode (99): Browser firewall returns WARN + DRN-006 (matching Node parity)", async () => {
+  const VICTIM = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const b58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const d58 = (s) => { let n = 0n; for (const c of s) n = n * 58n + BigInt(b58.indexOf(c)); const o = new Uint8Array(32); for (let i = 31; i >= 0; i--) { o[i] = Number(n & 0xffn); n >>= 8n; } return o; };
+  const ixData = new Uint8Array([99, 0, 0, 0, 1, 2, 3, 4]);
+  const buf = Buffer.concat([new Uint8Array([1]), new Uint8Array(64), new Uint8Array([1, 0, 1]), new Uint8Array([2]), d58(VICTIM), new Uint8Array(32), new Uint8Array(32).fill(7), new Uint8Array([1]), new Uint8Array([1, 1, 0, ixData.length]), ixData].map((p) => Buffer.from(p)));
+  const b64 = buf.toString("base64");
+  const rn = await inspectRawTransactionBase64(b64);
+  const rb = B.analyzeRawBase64Browser(b64);
+  assert.equal(rn.verdict, "WARN");
+  assert.equal(rb.verdict, "WARN");
+  assert.equal(rb.allowSign, false);
+  assert.ok(rb.findings.some((f) => f.id === "DRN-006"));
+});
+
+test("v1.4.3 [56/70] P2 Browser strict canonical TLV lengths: invalid DefaultAccountState(9) & oversized PermissionedBurn(33B) BLOCK", () => {
+  for (const ext of [{ typeId: 6, payload: new Uint8Array([9]) }, { typeId: 28, payload: new Uint8Array(33) }]) {
+    const raw = B.buildSyntheticMintBytes({ mintAuthority: null, freezeAuthority: null, extensions: [ext] });
+    const bm = B.decodeMintBinary(raw, B.TOKEN_2022_ID, 1122);
+    const br = B.computeBrowserRisk(bm, [], { verdict: "UNAVAILABLE" }, { mint: "BadExt1111111111111111111111111111111111111", dex: { totalLiquidityUsd: 5e6, topPoolLiquidityUsd: 5e6, poolCount: 2 } });
+    assert.equal(br.guardDecision, "BLOCK");
+    assert.ok(br.riskScore >= 55);
+  }
+});
+
+test("v1.4.3 [57/70] P2 Browser dormant ConfidentialTransferMint (65 zero bytes) contributes 0 pts matching Node", () => {
+  const raw = B.buildSyntheticMintBytes({ mintAuthority: null, freezeAuthority: null, extensions: [{ typeId: 4, payload: new Uint8Array(65) }] });
+  const bm = B.decodeMintBinary(raw, B.TOKEN_2022_ID, 1122);
+  const br = B.computeBrowserRisk(bm, [], { verdict: "UNAVAILABLE" }, { mint: "Dormant111111111111111111111111111111111111", dex: { totalLiquidityUsd: 5e6, topPoolLiquidityUsd: 5e6, poolCount: 2 }, holders: { top10Pct: 10, effectiveTop10Pct: 10 } });
+  assert.equal(br.factors.find((f) => f.id === "token2022-confidential")?.points || 0, 0);
+});
+
+test("v1.4.3 [58/70] P2 Unknown-epoch TransferFeeConfig parity: older=300, newer=100, newerEpoch=0 -> BOTH Node and Browser return 300 bps", () => {
+  const raw = B.buildSyntheticMintBytes({
+    extensions: [{ typeId: 1, payload: B.transferFeePayload({ olderEpoch: 0, olderBps: 300, newerEpoch: 0, newerBps: 100 }) }]
+  });
+  const nm = decodeMintAccount("FeePar1111111111111111111111111111111111111", Buffer.from(raw), B.TOKEN_2022_ID, {});
+  const bm = B.decodeMintBinary(raw, B.TOKEN_2022_ID, null);
+  assert.equal(nm.extensionSummary.transferFeeBps, 300);
+  assert.equal(bm.transferFeeBps, 300);
+});
+
+test("v1.4.3 [59/70] P2 applyGateToSession rejects malformed spentTodaySol (-999, NaN, boolean) in BOTH Node and Browser", () => {
+  for (const bad of [-999, "NaN", Infinity, false]) {
+    assert.throws(() => applyGateToSession({ spentTodaySol: bad }, { allowSign: false }));
+    assert.throws(() => B.applyGateToSession({ spentTodaySol: bad }, { allowSign: false }));
+  }
+});
+
+test("v1.4.3 [60/70] P2 Receipt Card preserves Emoji tickers (never replaces with ?) & deterministic UTC keeps SHA stable", () => {
+  const { SolScopeReceipt } = loadBrowserHelperModules();
+  const payload = {
+    kind: "token", symbol: "🚀MEME", name: "Rocket Meme", mint: "So11111111111111111111111111111111111111112",
+    slot: "485061120", utc: "2026-12-24T06:00:00.000Z", verdict: "LIMIT", riskScore: 44, riskTier: "ELEVATED",
+    cells: [{ label: "Drain", value: "OK", status: "ok", detail: "" }, { label: "Tax", value: "0%", status: "ok", detail: "" }, { label: "Cabal", value: "UNKNOWN", status: "unknown", detail: "" }, { label: "Exit", value: "0.02%", status: "ok", detail: "" }]
+  };
+  const r1 = SolScopeReceipt.buildReceiptSvgString(payload);
+  const r2 = SolScopeReceipt.buildReceiptSvgString(payload);
+  assert.equal(r1, r2);
+  assert.ok(r1.includes("🚀MEME"), "Emoji ticker must be preserved, not replaced with ?");
+  assert.ok(!r1.includes("??MEME"));
+});
+
+test("v1.4.3 [61/70] P2 Signal Engine: 13h-old non-launchpad token NEVER labeled 'established deployment'", () => {
+  const nowMs = Date.now();
+  const sig = evaluateTokenSignals({
+    mintInfo: { mint: "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa", isToken2022: true, extensions: [], extensionSummary: {} },
+    pools: { totalLiquidityUsd: 8100, topPools: [{ pairCreatedAt: nowMs - 13 * 3600 * 1000, buys5m: 2, sells5m: 1, priceChange5m: -1 }] },
+    holders: { topHolders: [] }
+  });
+  const lp = sig.items.find((x) => x.id === "launchpad-platform");
+  assert.ok(lp && !/established/i.test(lp.title), `13h token must not say established: ${lp?.title}`);
+});
+
+test("v1.4.3 [62/70] P2 Signal Engine: Known Binance Hot Wallet 2 classified as CEX even without paid Solscan labels", () => {
+  const tags = classifyHolderExclusionTags({ owner: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", accountLabel: null, accountTags: [] });
+  assert.equal(tags.isCex, true);
+});
+
+test("v1.4.3 [63/70] P2 Signal Engine: CLI 5m dump check aggregates secondary pools when top pool priceChange5m is null", () => {
+  const sig = evaluateTokenSignals({
+    mintInfo: { mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", isToken2022: false, extensions: [], extensionSummary: {} },
+    pools: {
+      totalLiquidityUsd: 11e6,
+      topPools: [
+        { liquidityUsd: 7e6, buys5m: null, sells5m: null, priceChange5m: null },
+        { liquidityUsd: 3e6, buys5m: 14, sells5m: 10, priceChange5m: -0.4 }
+      ]
+    },
+    holders: { topHolders: [] }
+  });
+  const d5 = sig.items.find((x) => x.id === "dump-5m");
+  assert.equal(d5.state, "pass", `Expected pass from secondary pool 5m flow, got ${d5.state}`);
+});
+
+test("v1.4.3 [64/70] P2 Analyst Brief aligns headline verdict with tradeTicket & notes stricter LazorKit Guard explicitly", () => {
+  const br = buildAnalystBrief({
+    mint: { address: "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo", standard: "Token-2022", accountBytes: 278, extensions: [], extensionSummary: { transferFeeBps: 269, hasActiveTransferFee: true } },
+    risk: { score: 49, tier: "ELEVATED" },
+    tradeTicket: { verdict: "LIMIT" },
+    lazorkitGuard: { decision: "BLOCK" },
+    signals: { items: [] }
+  });
+  assert.match(br.inferences[0], /Execution Verdict: LIMIT/);
+  assert.match(br.inferences[0], /LazorKit Guard: BLOCK/);
+});
+
+test("v1.4.3 [65/70] P1/P2 Server: GET / redirects 302 -> /live/, /live/demo.mp4 & /live/deck.pdf return 200, /legacy/ updated off v0.6", async () => {
+  assert.ok(LIVE_STATIC_FILES.includes("demo.mp4") && LIVE_STATIC_FILES.includes("deck.pdf"));
+  const server = createSolScopeServer();
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  try {
+    const rRoot = await fetch(`http://127.0.0.1:${port}/`, { redirect: "manual" });
+    assert.equal(rRoot.status, 302);
+    assert.equal(rRoot.headers.get("location"), "/live/");
+    const rDemo = await fetch(`http://127.0.0.1:${port}/live/demo.mp4`, { method: "HEAD" });
+    assert.equal(rDemo.status, 200);
+    assert.equal(rDemo.headers.get("content-type"), "video/mp4");
+    const rDeck = await fetch(`http://127.0.0.1:${port}/live/deck.pdf`, { method: "HEAD" });
+    assert.equal(rDeck.status, 200);
+    assert.equal(rDeck.headers.get("content-type"), "application/pdf");
+    const rLeg = await fetch(`http://127.0.0.1:${port}/legacy/`);
+    assert.equal(rLeg.status, 200);
+    assert.doesNotMatch(await rLeg.text(), /v0\.6/);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("v1.4.3 [66/70] P1 Mobile 390x844 CSS: body.results-active collapses top marketing strip below 900px so 3s ticket fits above fold", () => {
+  const css = fs.readFileSync(path.resolve("docs/live-styles.css"), "utf8");
+  assert.match(css, /@media \(max-width: 899px\)/);
+  assert.match(css, /body\.results-active \.hero-kpis \{ display: none; \}/);
+});
+
+test("v1.4.3 [67/70] P2 Browser Holder Summary uses fallback holderSourceRows & Jupiter audit topHoldersPercentage", () => {
+  const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
+  assert.match(la, /buildBrowserHolderSummary\(holderSourceRows, knownMap\)/);
+  assert.match(la, /topHoldersPercentage/);
+  assert.match(la, /auditedAtUtc/);
+});
+
+test("v1.4.3 [68/70] P2 Offline SOLC dynamic heading & fixture brief provenance (never claims live dexscreener/RPC)", () => {
+  const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
+  const idx = fs.readFileSync(path.resolve("docs/index.html"), "utf8");
+  assert.match(idx, /id="resClusterTitle"/);
+  assert.match(la, /Offline Cabal & Wallet-Cluster Graph \(Synthetic SOLC Fixture\)/);
+  assert.match(la, /solscope:offline-fixture @/);
+});
+
+test("v1.4.3 [69/70] P2 Casebook Freeze Parity: Markdown & Tab 4 both include JitoSOL + matched USDG/BONK metrics", () => {
+  const cb = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
+  const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
+  assert.match(cb, /\$29\.3M/);
+  assert.match(la, /\$29\.3M/);
+  assert.match(cb, /23\/100/);
+  assert.match(la, /"BONK".*"23 MOD \(ALLOW\)"/);
+  assert.match(la, /"JitoSOL".*"9 LOW \(ALLOW\)"/);
+  assert.doesNotMatch(cb, /\$20M\+/);
+});
+
+test("v1.4.3 [70/70] Full Version Freeze: package.json, src/version.js, docs/live-app.js, .env.example & SKILL.md all match 1.4.3", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+  assert.equal(pkg.version, "1.4.3");
+  assert.equal(VERSION, "1.4.3");
+  assert.doesNotMatch(fs.readFileSync(path.resolve(".env.example"), "utf8"), /v1\.3\.0/);
+  assert.doesNotMatch(fs.readFileSync(path.resolve("SKILL.md"), "utf8"), /v0\.6\.0/);
 });

@@ -1,4 +1,4 @@
-// SolScope v1.4.0 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall
+// SolScope v1.4.3 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall
 // 0 npm deps · 0 unsafe DOM sinks · Direct browser CORS Solana JSON-RPC + DexScreener + RugCheck + Jupiter Lite
 // Classic-script compatible on purpose: the pure helpers above renderTradeTicket() are executed inside
 // Node vm.runInNewContext by the test suites, so this file never uses module syntax or top-level Web APIs.
@@ -229,7 +229,7 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
         ext.invalidOnMint = true;
         ext.decodeError = "Account-only extension found on Mint account";
       } else if (typeId === 1) {
-        if (len >= 108) {
+        if (len === 108) {
           const configAuthority = readOptPubkey(bytes, pos);
           const withdrawAuthority = readOptPubkey(bytes, pos + 32);
           const olderEpoch = Number(readU64(bytes, pos + 72));
@@ -239,7 +239,7 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
           const effEpoch = Number.isFinite(currentEpoch) && currentEpoch !== null ? currentEpoch : null;
           const activeBps = effEpoch !== null
             ? (effEpoch >= newerEpoch ? newerBps : olderBps)
-            : (newerEpoch === 0 ? newerBps : Math.max(olderBps, newerBps));
+            : Math.max(olderBps, newerBps);
           transferFeeBps = activeBps;
           ext.feeBps = activeBps;
           ext.olderBps = olderBps;
@@ -257,7 +257,7 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
           ext.withdrawAuthority = withdrawAuthority;
           ext.active = activeBps > 0;
           ext.state = activeBps > 0 ? "active" : "configured";
-        } else ext.decodeError = `Truncated TransferFeeConfig (${len}B < 108B)`;
+        } else ext.decodeError = `Malformed TransferFeeConfig (${len}B != 108B)`;
       } else if (typeId === 3) {
         if (len >= 32) {
           const closeAuthority = readOptPubkey(bytes, pos);
@@ -266,7 +266,7 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
           ext.state = closeAuthority ? "active" : "configured";
         } else ext.decodeError = `Truncated MintCloseAuthority (${len}B < 32B)`;
       } else if (typeId === 4) {
-        if (len >= 65) {
+        if (len === 65 && (bytes[pos + 32] === 0 || bytes[pos + 32] === 1)) {
           const authority = readOptPubkey(bytes, pos);
           const autoApprove = bytes[pos + 32] === 1;
           const auditor = readOptPubkey(bytes, pos + 33);
@@ -275,15 +275,15 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
           ext.auditor = auditor;
           ext.active = Boolean(authority || auditor || autoApprove);
           ext.state = ext.active ? "active" : "dormant";
-        } else ext.decodeError = `Truncated ConfidentialTransferMint (${len}B < 65B)`;
+        } else ext.decodeError = `Malformed ConfidentialTransferMint (${len}B)`;
       } else if (typeId === 6) {
-        if (len >= 1) {
+        if (len === 1 && bytes[pos] <= 2) {
           const states = ["Uninitialized", "Initialized", "Frozen"];
-          const st = states[bytes[pos]] || `Unknown(${bytes[pos]})`;
+          const st = states[bytes[pos]];
           ext.accountState = st;
           ext.active = st === "Frozen";
           ext.state = st === "Frozen" ? "frozen" : "initialized";
-        } else ext.decodeError = "Truncated DefaultAccountState";
+        } else ext.decodeError = `Malformed DefaultAccountState (${len}B, state=${len >= 1 ? bytes[pos] : "empty"})`;
       } else if (typeId === 9) {
         ext.nonTransferable = true;
         ext.active = true;
@@ -339,7 +339,7 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
           ext.state = ext.active ? "active" : "configured";
         } else ext.decodeError = `Truncated ScaledUiAmount (${len}B < 56B)`;
       } else if (typeId === 26) {
-        if (len >= 33 && (bytes[pos + 32] === 0 || bytes[pos + 32] === 1)) {
+        if (len === 33 && (bytes[pos + 32] === 0 || bytes[pos + 32] === 1)) {
           const authority = readOptPubkey(bytes, pos);
           const paused = bytes[pos + 32] === 1;
           ext.authority = authority;
@@ -348,12 +348,12 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
           ext.state = paused ? "paused" : "configured";
         } else ext.decodeError = `Malformed Pausable payload (${len}B)`;
       } else if (typeId === 28) {
-        if (len >= 32) {
+        if (len === 32) {
           const authority = readOptPubkey(bytes, pos);
           ext.authority = authority;
           ext.active = Boolean(authority);
           ext.state = authority ? "active" : "configured";
-        } else ext.decodeError = `Truncated PermissionedBurn (${len}B < 32B)`;
+        } else ext.decodeError = `Malformed PermissionedBurn (${len}B != 32B)`;
       }
       extensions.push(ext);
       pos += len;
@@ -756,6 +756,9 @@ function analyzeRawBase64Browser(rawB64, opts) {
         const sol = Number(readU64(ix.data, 4)) / 1e9;
         action = "System::TransferWithSeed"; detail = `TransferWithSeed ${sol.toFixed(4)} SOL`;
         if (sol >= 0.5) findings.push({ id: "DRN-006", sev: "HIGH", pts: 35, title: `SOL Outflow via TransferWithSeed (${sol.toFixed(2)} SOL)`, detail });
+      } else if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(d) || (d === 0 && ix.data.length < 52) || ((d === 2 || d === 5 || d === 11) && ix.data.length < 12) || (d === 3 && ix.data.length < 44)) {
+        action = `System::Unparsed(#${d})`; detail = `Unparsed/truncated System instruction opcode ${d} (${ix.data.length}B)`;
+        findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 25, title: `Unparsed System Program Instruction (opcode ${d})`, detail });
       }
     } else if ((ix.programId === SPL_TOKEN_ID || ix.programId === TOKEN_2022_ID) && ix.data.length >= 1) {
       const op = ix.data[0], pfx = ix.programId === TOKEN_2022_ID ? "Token2022" : "SPL";
@@ -1036,14 +1039,14 @@ function toUnifiedMintInfo(bm, mint) {
   const isToken2022 = src.isToken2022 !== undefined ? Boolean(src.isToken2022) : exts.length > 0;
   const feeBps = fee ? Number(fee.feeBps ?? src.transferFeeBps ?? 0) : Number(src.transferFeeBps || 0);
   const hasSchedule = fee && fee.olderBps !== undefined && fee.newerBps !== undefined;
-  const confPresent = exts.some((e) => e.name === "ConfidentialTransferMint" || e.name === "ConfidentialMintBurn" || e.name === "ConfidentialTransferFeeConfig");
+  const confActive = exts.some((e) => !e.decodeError && (e.name === "ConfidentialMintBurn" || ((e.name === "ConfidentialTransferMint" || e.name === "ConfidentialTransferFeeConfig") && e.active !== false)));
   return {
     mint: mint || src.mint || "",
     mintAuthority: src.mintAuthority || null,
     freezeAuthority: src.freezeAuthority || null,
     isToken2022,
     isNativeWrappedSol: (mint || src.mint) === WSOL_MINT,
-    extensions: exts.map((e) => ({ name: e.name })),
+    extensions: exts.map((e) => (e.decodeError ? { name: e.name, decodeError: e.decodeError } : { name: e.name })),
     extensionSummary: {
       names: exts.map((e) => e.name),
       transferFeeBps: feeBps,
@@ -1062,7 +1065,7 @@ function toUnifiedMintInfo(bm, mint) {
         ? { authority: sc.authority ?? null, multiplier: finiteOrNullNum(sc.multiplier), newMultiplier: finiteOrNullNum(sc.newMultiplier), newMultiplierEffectiveTimestamp: String(sc.effectiveTimestamp ?? 0) }
         : null,
       interestBearing: ib && ib.currentRateBps !== undefined ? { currentRateBps: ib.currentRateBps } : null,
-      confidentialTransfer: confPresent ? { present: true } : null,
+      confidentialTransfer: confActive ? { present: true, isDormant: false } : null,
       permissionedBurnAuthority: pb ? pb.authority ?? null : null
     }
   };
@@ -1645,7 +1648,11 @@ function evaluateAgentPolicyGate(txReport, policyConfig, sessionState) {
 }
 function applyGateToSession(sessionState, gate) {
   const st = sessionState || {};
-  const spent = Number(st.spentTodaySol ?? 0) || 0;
+  if (st.spentTodaySol !== undefined && st.spentTodaySol !== null && st.spentTodaySol !== "") {
+    const chk = Number(st.spentTodaySol);
+    if (typeof st.spentTodaySol === "boolean" || !Number.isFinite(chk) || chk < 0) throw new Error("sessionState.spentTodaySol must be a finite non-negative number");
+  }
+  const spent = Number(st.spentTodaySol ?? 0);
   if (!gate || gate.allowSign !== true) return { ...st, spentTodaySol: spent };
   const next = { ...st, spentTodaySol: Math.round((spent + gate.txSolOut) * 1e9) / 1e9 };
   if (st.walletSolBalance !== undefined && st.walletSolBalance !== null && gate.projectedWalletBalanceSol !== null) next.walletSolBalance = gate.projectedWalletBalanceSol;
@@ -1752,7 +1759,7 @@ function extractDecodedOutflow(dec) {
           const counted = Boolean(to && from !== to);
           if (counted) solOut += lamports;
           solTransfers.push({ kind: "System::TransferWithSeed", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
-        } else if (!KNOWN_SYS.has(disc) || ((disc === 0 || disc === 2 || disc === 5 || disc === 11) && data.length < 12)) {
+        } else if (!KNOWN_SYS.has(disc) || (disc === 0 && data.length < 52) || ((disc === 2 || disc === 5 || disc === 11) && data.length < 12)) {
           unparsedSystemOpcodes.push(disc);
         }
       }
@@ -2620,7 +2627,8 @@ async function fetchJupiterVerified(mint, opts) {
     if (!res.ok) return null;
     const list = await res.json();
     const exact = Array.isArray(list) ? list.find((t) => t.id === mint) : null;
-    return exact ? { isVerified: Boolean(exact.isVerified) } : null;
+    const topPct = Number(exact?.audit?.topHoldersPercentage);
+    return exact ? { isVerified: Boolean(exact.isVerified), topHoldersPercentage: Number.isFinite(topPct) && topPct > 0 ? Math.min(100, Math.round(topPct * 100) / 100) : null } : null;
   } catch {
     return null;
   } finally {
@@ -2678,7 +2686,7 @@ function nextTourIndex(current, delta) {
 }
 
 // --- Browser audit-bundle layer bodies (sealed by docs/audit-bundle.js SolScopeBundle.sealAuditBundle) ---
-const APP_VERSION = "1.4.2";
+const APP_VERSION = "1.4.3";
 const DRN_RULE_IDS = ["DRN-001", "DRN-002", "DRN-003", "DRN-004", "DRN-005", "DRN-006", "DRN-007", "DRN-008"];
 function buildBrowserBundleLayers(state) {
   const st = state || {};
@@ -2857,10 +2865,13 @@ function renderAnalystBrief(rep) {
   };
   const exts = (m.extensions || []).map(fmtExtLabel);
 
+  const srcDex = rep.isFixture ? `solscope:offline-fixture @ ${utc}` : `dexscreener @ ${utc}`;
+  const srcRpc = rep.isFixture ? `solscope:offline-fixture @ ${utc}` : `solana-rpc:getAccountInfo @ ${utc}`;
+  const srcHold = rep.isFixture ? `solscope:offline-fixture @ ${utc}` : `rugcheck:/report + rpc @ ${utc}`;
   const facts = [
-    { q: "Is it alive?", s: `DEX liquidity ${fmtUsd(d.totalLiquidityUsd)} across ${d.poolCount || 0} Solana pool(s); 24h volume ${fmtUsd(d.vol24hUsd)}.`, c: `dexscreener @ ${utc}` },
-    { q: "Is it safe?", s: `${m.standard} (${m.accountBytes}B raw): MintAuth=${m.mintAuthority ? "ACTIVE" : "REVOKED"}, FreezeAuth=${m.freezeAuthority ? "ACTIVE" : "REVOKED"}${exts.length ? `, TLV=[${exts.join(", ")}]` : ""}.`, c: `solana-rpc:getAccountInfo @ ${utc}` },
-    { q: "Who holds it?", s: (clu.nodes?.length || 0) > 0 ? `${clu.nodes.length} unique non-pool owner(s) inspected (multiple token accounts per owner aggregated; AMM/LP vaults excluded).` : `Top-holder breakdown unavailable on public RPC tier (fail-closed).`, c: `rugcheck:/report + rpc @ ${utc}` },
+    { q: "Is it alive?", s: `DEX liquidity ${fmtUsd(d.totalLiquidityUsd)} across ${d.poolCount || 0} Solana pool(s); 24h volume ${fmtUsd(d.vol24hUsd)}.`, c: srcDex },
+    { q: "Is it safe?", s: `${m.standard} (${m.accountBytes}B raw): MintAuth=${m.mintAuthority ? "ACTIVE" : "REVOKED"}, FreezeAuth=${m.freezeAuthority ? "ACTIVE" : "REVOKED"}${exts.length ? `, TLV=[${exts.join(", ")}]` : ""}.`, c: srcRpc },
+    { q: "Who holds it?", s: (clu.nodes?.length || 0) > 0 ? `${clu.nodes.length} unique non-pool owner(s) inspected (multiple token accounts per owner aggregated; AMM/LP vaults excluded).` : `Top-holder breakdown unavailable on public RPC tier (fail-closed).`, c: srcHold },
     { q: "Who is buying?", s: clu.verdict === "INDEPENDENT_PASS" ? `${clu.nodes.length} owners inspected (timing ${clu.walletsWithTiming}/${clu.analyzedWalletCount}, funder ${clu.walletsWithFunder}/${clu.analyzedWalletCount}): no shared-funder or <=30-slot co-buy links detected.` : clu.verdict !== "UNAVAILABLE" ? `${clu.nodes.length} owners collapse into ${clu.effectiveActorCount} effective group(s) (${clu.verdict}, collapse ${clu.collapsePct}%, HHI +${clu.hhiDelta}).` : `Cluster telemetry unavailable on public RPC (funder ${clu.walletsWithFunder || 0}/${clu.analyzedWalletCount || 0}, timing ${clu.walletsWithTiming || 0}/${clu.analyzedWalletCount || 0}; fail-closed).`, c: `solscope:cluster-engine @ ${utc}` }
   ];
   for (const f of facts) {
@@ -2892,7 +2903,7 @@ function renderAnalystBrief(rep) {
   for (const g of gaps.slice(0, 5)) gBox.appendChild(h("div", { class: "analyst-row r-gap" }, g));
 
   lastAnalystMarkdown = [
-    `# SolScope v1.4.2 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
+    `# SolScope v1.4.3 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
     `Mint: ${rep.mint} | Generated: ${nowIso}`,
     "", "## 1. Observed On-Chain Facts", ...facts.map((f) => `- **${f.q}** ${f.s} [${f.c}]`),
     "", "## 2. Risk Inference (Separated)", ...infs.map((x) => `- ${x}`),
@@ -3016,7 +3027,13 @@ function renderTokenReport(rep) {
   lastBundle = null;
   $("tokenEmptyState")?.classList.add("hidden");
   $("tokenResults")?.classList.remove("hidden");
-  if (typeof document !== "undefined" && document.body) document.body.classList.add("results-active");
+  if (typeof document !== "undefined" && document.body) {
+    const wasActive = document.body.classList.contains("results-active");
+    document.body.classList.add("results-active");
+    if (!wasActive && typeof window !== "undefined" && window.innerWidth <= 899 && window.scrollY > 0) {
+      try { window.scrollTo(0, 0); } catch {}
+    }
+  }
   renderTradeTicket(rep);
   renderRiskBreakdown(rep);
   renderXray(rep);
@@ -3081,6 +3098,8 @@ function renderTokenReport(rep) {
   const cb = $("resClusterBadge");
   cb.textContent = clu.verdict === "INDEPENDENT_PASS" ? "NO_LINKS_DETECTED" : clu.verdict;
   cb.className = `badge ${clu.verdict === "CABAL_ALERT" ? "b-danger" : clu.verdict === "COORDINATED_OBSERVATION" ? "b-warn" : clu.verdict === "INDEPENDENT_PASS" ? "b-ok" : "b-muted"}`;
+  const ct = $("resClusterTitle");
+  if (ct) ct.textContent = rep.isFixture ? "Offline Cabal & Wallet-Cluster Graph (Synthetic SOLC Fixture)" : "Live Cabal & Wallet-Cluster Network Graph";
   $("resClusterSub").textContent = clu.headline;
   $("resClusterCard").className = `card ${clu.verdict === "CABAL_ALERT" ? "card-danger" : ""}`;
   $("resClusterKpis").replaceChildren(
@@ -3146,7 +3165,8 @@ function assembleTokenReport(base, clu, ctx) {
     factors: r.factors, hardBlocks: r.hardBlocks, transferTaxFloorApplied: r.transferTaxFloorApplied,
     unifiedMintInfo: r.unifiedMintInfo, slippage: r.slippage,
     jupiterQuotes: ctx.jupiterQuotes || null, holdersSummary: ctx.holders || null,
-    rawAccountSha256: base.rawAccountSha256 || null, tlvMap: base.tlvMap || null
+    rawAccountSha256: base.rawAccountSha256 || null, tlvMap: base.tlvMap || null,
+    auditedAtUtc: base.auditedAtUtc || new Date().toISOString()
   };
 }
 
@@ -3292,9 +3312,11 @@ async function runLiveMainnetInspect(mint) {
       mint: clean, mintInfo, dex, holders: rawHolders,
       modeLabel: `LIVE MAINNET slot ${slot || "?"}${currentEpoch ? ` · epoch ${currentEpoch}` : ""}`,
       elapsedMs, slot: slot || null, isFixture: false,
-      rawAccountSha256: sha256Bytes(rawBytes), tlvMap: buildTlvByteMap(rawBytes, acctRes.value.owner)
+      rawAccountSha256: sha256Bytes(rawBytes), tlvMap: buildTlvByteMap(rawBytes, acctRes.value.owner),
+      auditedAtUtc: new Date().toISOString()
     };
-    const ctx = { mint: clean, dex, holders: buildBrowserHolderSummary(rugRes?.topHolders, knownMap), jupiterQuotes: { status: "pending", rows: [] } };
+    const initialHolders = buildBrowserHolderSummary(holderSourceRows, knownMap);
+    const ctx = { mint: clean, dex, holders: initialHolders, jupiterQuotes: { status: "pending", rows: [] } };
     // 1) Render immediately with the x*y=k exit model (same unified risk engine as the CLI).
     renderTokenReport(assembleTokenReport(base, clu, ctx));
     // 2) Non-blocking enrichment: live Jupiter CLMM exit quotes (4s timeout), Jupiter verified flag and
@@ -3305,7 +3327,10 @@ async function runLiveMainnetInspect(mint) {
     const enrichState = { jupiterQuotes: null, jupiterMeta: null, transferHookProgram: null };
     const applyEnrich = () => {
       if (seq !== activeInspectSeq) return;
-      renderTokenReport(assembleTokenReport(base, clu, { ...ctx, ...enrichState }));
+      const effHolders = ctx.holders || (enrichState.jupiterMeta && enrichState.jupiterMeta.topHoldersPercentage !== null
+        ? { top10Pct: enrichState.jupiterMeta.topHoldersPercentage, effectiveTop10Pct: enrichState.jupiterMeta.topHoldersPercentage, verifiedProtocolVaultCount: 0, verifiedProtocolVaultPct: 0, sourceLabel: "Jupiter Tokens v2 Audit Summary" }
+        : null);
+      renderTokenReport(assembleTokenReport(base, clu, { ...ctx, ...enrichState, holders: effHolders }));
       const q = enrichState.jupiterQuotes;
       const liveTxt = q && q.status === "live" ? "live Jupiter CLMM exit quote applied" : `x*y=k exit model (Jupiter ${q && q.reason ? q.reason : "unavailable"})`;
       banner.textContent = `Live mainnet audit complete in ${elapsedMs}ms — decoded ${mintInfo.accountBytes}B raw binary (${mintInfo.extensions.length} Token-2022 TLV extensions) directly in browser · ${liveTxt}.`;
@@ -3914,7 +3939,9 @@ function currentVerifiedBundleShaFor(kind) {
   return gateMatch && verMatch ? lastBundle.bundleSha256 : null;
 }
 function currentReceiptData(kind) {
-  const utc = new Date().toISOString();
+  const srcRep = kind === "token" ? lastTokenReport : lastTxReport;
+  if (srcRep && !srcRep.auditedAtUtc) srcRep.auditedAtUtc = new Date().toISOString();
+  const utc = (srcRep && srcRep.auditedAtUtc) || new Date().toISOString();
   const sha = currentVerifiedBundleShaFor(kind);
   const data = kind === "token"
     ? (lastTokenReport ? buildTokenReceiptData(lastTokenReport, utc, sha) : null)
@@ -3942,13 +3969,14 @@ async function handleReceipt(kind, action, statusId) {
 
 function populateCasebook() {
   const rows = [
-    ["USDG", "Token-2022 (866B)", "PermanentDelegate ACTIVE; TransferFee 0bps (configured); TransferHook programId=null", "44 ELEV (CLI)", "$29.3M total / $18.4M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
-    ["NVDAx", "Token-2022 (679B)", "Regulated RWA Custody (PermDelegate + ScaledUi 1.003×); Pausable (not paused); Hook null", "48 ELEVATED (RWA · Live Quote)", "$4.63M total / $2.35M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
-    ["PYUSD", "Token-2022 (866B)", "8 TLV exts (PermanentDelegate ACTIVE, 0bps TransferFee, TransferHook null, MintClose)", "44 ELEV (CLI)", "$37.65M total", "UNAVAILABLE (fail-closed)", "484979846"],
-    ["WHOOPZEE", "Token-2022 (516B)", "3 TLV exts (TransferFeeConfig 300bps ACTIVE, MetadataPointer, TokenMetadata)", "75 CRIT (CLI)", "$8.1K total", "UNAVAILABLE / pool excl.", "484979915"],
-    ["BERN", "Token-2022 (278B)", "1 TLV ext (Epoch-aware TransferFeeConfig 269bps ACTIVE since epoch 698)", "49 ELEV (CLI)", "$234.4K total", "UNAVAILABLE (fail-closed)", "484979858"],
-    ["RAY", "SPL Token (82B)", "None (classic SPL)", "18 MOD (Live Quote)", "$11.52M total", "UNAVAILABLE (owner dedup)", "484979868"],
-    ["BONK", "SPL Token (82B)", "None (classic SPL)", "23 MOD (CLI)", "$615.2K total", "UNAVAILABLE (0% funder cov.)", "484979888"]
+    ["USDG", "Token-2022 (866B)", "PermanentDelegate ACTIVE; TransferFee 0bps (configured); TransferHook programId=null", "44 ELEV (LIMIT)", "$29.3M total / $18.4M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
+    ["NVDAx", "Token-2022 (679B)", "Regulated RWA Custody (PermDelegate + ScaledUi 1.003×); Pausable (not paused); Hook null", "48 ELEV (RWA · LIMIT)", "$4.63M total / $2.35M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
+    ["PYUSD", "Token-2022 (866B)", "8 TLV exts (PermanentDelegate ACTIVE, 0bps TransferFee, TransferHook null, MintClose)", "44 ELEV (LIMIT)", "$37.65M total", "UNAVAILABLE (fail-closed)", "484979846"],
+    ["WHOOPZEE", "Token-2022 (516B)", "3 TLV exts (TransferFeeConfig 300bps ACTIVE, MetadataPointer, TokenMetadata)", "75 CRIT (BLOCK)", "$8.1K total", "UNAVAILABLE / pool excl.", "484979915"],
+    ["BERN", "Token-2022 (278B)", "1 TLV ext (Epoch-aware TransferFeeConfig 269bps ACTIVE since epoch 698)", "49 ELEV (LIMIT)", "$234.4K total", "UNAVAILABLE (fail-closed)", "484979858"],
+    ["RAY", "SPL Token (82B)", "None (classic SPL)", "18 MOD (ALLOW)", "$11.52M total", "UNAVAILABLE (owner dedup)", "484979868"],
+    ["BONK", "SPL Token (82B)", "None (classic SPL)", "23 MOD (ALLOW)", "$615.2K total", "UNAVAILABLE (0% funder cov.)", "484979888"],
+    ["JitoSOL", "SPL Token (82B)", "Stake-pool withdraw authority (LST allowlist)", "9 LOW (ALLOW)", "$6.69M+ live DEX", "UNAVAILABLE (0% funder cov.)", "485061120"]
   ];
   $("casebookBody").replaceChildren(...rows.map((r) => h("tr", null, ...r.map((c) => h("td", null, c)))));
   const cmp = [
@@ -4072,7 +4100,7 @@ if (qMintRaw) {
   }
 }
 
-if ((qTab || qMintRaw) && window.innerWidth <= 640) {
+if (qTab && !qMintRaw && window.innerWidth <= 640) {
   setTimeout(() => { document.querySelector(".main-tabs")?.scrollIntoView({ behavior: "auto", block: "start" }); }, 60);
 }
 
@@ -4229,7 +4257,7 @@ $("txShareBtn")?.addEventListener("click", () => handleReceipt("tx", "share", "t
 let tourIndex = -1;
 function clearTourFocus() { document.querySelectorAll(".tour-focus").forEach((el) => el.classList.remove("tour-focus")); }
 function runTourAction(action) {
-  if (action === "token") { if (!lastTokenReport) loadCabalDemo(); }
+  if (action === "token") { if (!lastTokenReport || lastTokenReport.isFixture) { $("mintInput").value = PRESET_ALIASES.USDG; runLiveMainnetInspect(PRESET_ALIASES.USDG); } }
   else if (action === "replay") { runJudgeReplaySuite(); }
   else if (action === "csv") { loadCsvSample(); }
   else if (action === "partner") { runPartnerReplay(); }

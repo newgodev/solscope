@@ -148,8 +148,11 @@ export function buildAnalystBrief(report) {
 
   // 2. Risk Inference (Explicitly separated from raw observed facts!)
   const inferences = [];
-  const decision = guard.decision || (risk.score >= 60 ? "BLOCK" : risk.score >= 30 ? "LIMIT" : "ALLOW");
-  inferences.push(`Execution Guardrail: ${decision} (Risk Score ${risk.score ?? "?"}/100, tier ${risk.tier || "UNKNOWN"}).`);
+  const ticketDecision = report?.tradeTicket?.verdict || (risk.score >= 60 ? "BLOCK" : risk.score >= 30 ? "LIMIT" : "ALLOW");
+  const guardDecision = guard.decision || ticketDecision;
+  const decision = ticketDecision;
+  const guardNote = guardDecision !== ticketDecision ? ` · LazorKit Guard: ${guardDecision} (stricter default policy threshold)` : "";
+  inferences.push(`Execution Verdict: ${ticketDecision} (Risk Score ${risk.score ?? "?"}/100, tier ${risk.tier || "UNKNOWN"})${guardNote}.`);
 
   const alerts = signals.filter((s) => s.state === "alert");
   const obs = signals.filter((s) => s.state === "observation");

@@ -154,7 +154,7 @@ export function extractDecodedOutflow(decoded) {
           const counted = Boolean(to && from !== to);
           if (counted) solOut += lamports;
           solTransfers.push({ kind: "System::TransferWithSeed", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
-        } else if (!KNOWN_SYSTEM_OPCODES.has(disc) || ((disc === 0 || disc === 2 || disc === 5 || disc === 11) && data.length < 12)) {
+        } else if (!KNOWN_SYSTEM_OPCODES.has(disc) || (disc === 0 && data.length < 52) || ((disc === 2 || disc === 5 || disc === 11) && data.length < 12)) {
           unparsedSystemOpcodes.push(disc);
         }
       }
@@ -557,9 +557,9 @@ function analyzeCompiledInstruction(ix, feePayer) {
       action = "System::TransferWithSeed";
       detail = `TransferWithSeed ${sol.toFixed(4)} SOL -> ${shortAddr(ix.accounts[2] || ix.accounts[1])}`;
       if (sol >= 0.5) findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `SOL Outflow via TransferWithSeed (${sol.toFixed(2)} SOL)`, detail });
-    } else if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(disc)) {
-      action = `System::UnknownOpcode(${disc})`;
-      detail = `Unrecognized System Program opcode ${disc} (${data.length}B) — fail-closed review required`;
+    } else if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(disc) || (disc === 0 && data.length < 52) || ((disc === 2 || disc === 5 || disc === 11) && data.length < 12) || (disc === 3 && data.length < 44)) {
+      action = `System::UnparsedOpcode(${disc})`;
+      detail = `Unrecognized or truncated System Program opcode ${disc} (${data.length}B) — fail-closed review required`;
       findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Unparsed System Program Opcode (${disc})`, detail });
     } else if (disc === 1 && data.length >= 36) {
       const newOwner = encodeBase58(data.subarray(4, 36));

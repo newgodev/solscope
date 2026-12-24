@@ -277,10 +277,20 @@ export function evaluateAgentPolicyGate(txReport, policyConfig = {}, sessionStat
 
 /** Advance a session after a decision: only an ALLOWed (signed) transaction consumes daily budget. */
 export function applyGateToSession(sessionState = {}, gate, nowIso = null) {
+  if (sessionState !== null && sessionState !== undefined && typeof sessionState !== "object") {
+    throw new AgentPolicyInputError("sessionState must be an object");
+  }
+  const st = sessionState || {};
   const todayUtc = String(nowIso || new Date().toISOString()).slice(0, 10);
-  const rolledOver = Boolean(sessionState.utcDay && sessionState.utcDay !== todayUtc);
-  const rawSpent = rolledOver ? 0 : Number(sessionState.spentTodaySol ?? 0);
-  const spentLam = Number.isFinite(rawSpent) && rawSpent >= 0 ? solToLamports(rawSpent) : 0n;
+  const rolledOver = Boolean(st.utcDay && st.utcDay !== todayUtc);
+  if (st.spentTodaySol !== undefined && st.spentTodaySol !== null && st.spentTodaySol !== "") {
+    const checkSpent = Number(st.spentTodaySol);
+    if (typeof st.spentTodaySol === "boolean" || !Number.isFinite(checkSpent) || checkSpent < 0) {
+      throw new AgentPolicyInputError("sessionState.spentTodaySol must be a finite non-negative number");
+    }
+  }
+  const rawSpent = rolledOver ? 0 : Number(st.spentTodaySol ?? 0);
+  const spentLam = solToLamports(rawSpent);
   const bal = sessionState.walletSolBalance;
   if (!gate || gate.allowSign !== true) return { ...sessionState, utcDay: todayUtc, spentTodaySol: lamportsToSol(spentLam) };
   const addLam = solToLamports(Number(gate.txSolOut || 0));
