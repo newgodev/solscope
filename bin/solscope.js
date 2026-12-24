@@ -116,6 +116,8 @@ ${C.bold}Diff:${C.reset}
 ${C.bold}General:${C.reset}
   --rpc <url>         Use custom Solana RPC URL (enables direct getTokenLargestAccounts)
   --no-quotes         Skip live Jupiter round-trip quotes (faster, analytical model only)
+  --no-l2-proofs      Disable checked-in SHA-256 verified Solscan L2 capture overlay in zero-key CLI
+  --fail-on-limit     For guard: return exit code 3 on LIMIT decisions (requiring human approval) even when amount <= safe cap
   --mock              Run deterministic offline fixtures through the same rules (no network/key)
   --presets           List built-in verified Solana mainnet presets
   -h, --help          Show this help message
@@ -408,6 +410,7 @@ async function runInspect(opts) {
   const report = await inspectToken(opts.targets[0], {
     rpcUrl: opts.rpcUrl,
     enableLiveQuotes: opts.enableLiveQuotes,
+    useVerifiedL2Proofs: opts.useVerifiedL2Proofs !== false,
     fresh: true,
     mock: opts.mock
   });
@@ -486,6 +489,7 @@ async function runGuard(opts) {
   const report = await inspectToken(opts.targets[0], {
     rpcUrl: opts.rpcUrl,
     enableLiveQuotes: opts.enableLiveQuotes,
+    useVerifiedL2Proofs: opts.useVerifiedL2Proofs !== false,
     mock: Boolean(opts.mock),
     fresh: true
   });
@@ -516,6 +520,8 @@ async function runGuard(opts) {
     }
     console.log("");
   }
+  if (guard.decision === "BLOCK") return 2;
+  if (guard.decision === "LIMIT" && opts.failOnLimit) return 3;
   return guard.allow ? 0 : 2;
 }
 
@@ -588,6 +594,7 @@ ${C.bold}${C.cyan}SolScope Wallet-Cluster Signal Audit${C.reset}  ${C.dim}(offli
   const report = await inspectToken(opts.targets[0], {
     rpcUrl: opts.rpcUrl,
     enableLiveQuotes: false,
+    useVerifiedL2Proofs: opts.useVerifiedL2Proofs !== false,
     mock: Boolean(opts.mock)
   });
   const clu = report.walletClusters;

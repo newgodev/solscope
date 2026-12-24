@@ -33,6 +33,7 @@ export const KNOWN_PROGRAMS = Object.freeze({
   "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P": { name: "Pump.fun Bonding Curve", trusted: false }
 });
 
+const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const TOKEN_PROGRAMS = new Set([
   "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
@@ -169,6 +170,18 @@ export function extractDecodedOutflow(decoded) {
         authority: ix.accounts[checked ? 3 : 2] || null,
         amountRaw: amount.toString(),
         decimals: checked && data.length >= 10 ? data[9] : null
+      });
+    } else if (ix.programId === TOKEN_2022_PROGRAM && data.length >= 19 && data[0] === 26 && data[1] === 1) {
+      // Token-2022 TransferFeeExtension::TransferCheckedWithFee (outer opcode 26, sub-opcode 1)
+      const amount = readU64LE(data, 2);
+      tokenTransfers.push({
+        kind: "TransferCheckedWithFee",
+        source: ix.accounts[0] || null,
+        mint: ix.accounts[1] || null,
+        destination: ix.accounts[2] || null,
+        authority: ix.accounts[3] || null,
+        amountRaw: amount.toString(),
+        decimals: data[10]
       });
     }
   }
@@ -349,6 +362,8 @@ function readCompactU16(buf, offset) {
   for (let i = 0; i < 3; i++) {
     if (pos >= buf.length) throw new Error("Truncated compact-u16 in Solana transaction");
     const b = buf[pos++];
+    if (i > 0 && b === 0) throw new Error("Non-canonical compact-u16 encoding (zero continuation byte)");
+    if (i === 2 && ((b & 0x80) !== 0 || b > 3)) throw new Error("Invalid compact-u16 encoding (exceeds u16 range)");
     val |= (b & 0x7f) << shift;
     if ((b & 0x80) === 0) return { value: val, offset: pos };
     shift += 7;
@@ -411,12 +426,26 @@ export function decodeSolanaTransactionBytes(inputBytes) {
     pos += 64;
   }
 
-  // Check Versioned (v0) prefix byte (MSB set: 0x80 = v0)
+  // Check Versioned (v0) prefix byte (MSB set: 0x80 = v0; reject unsupported v1+ fail-closed!)
   let version = "legacy";
   if ((buf[pos] & 0x80) !== 0) {
     const verNum = buf[pos] & 0x7f;
     version = `v${verNum}`;
     pos += 1;
+    if (verNum > 0) {
+      return {
+        version,
+        unsupportedVersion: verNum,
+        signatures,
+        header: { numRequiredSignatures: 0, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 0 },
+        accountKeys: [],
+        feePayer: null,
+        recentBlockhash: null,
+        instructions: [],
+        addressTableLookups: [],
+        byteLength: buf.length
+      };
+    }
   }
 
   if (pos + 3 > buf.length) throw new Error("Truncated message header");
@@ -548,6 +577,10 @@ function analyzeCompiledInstruction(ix, feePayer) {
       action = "System::AuthorizeNonceAccount";
       detail = `Reassign nonce authority ${shortAddr(ix.accounts[0])} -> ${shortAddr(newAuth)}`;
       findings.push({ id: "DRN-002", severity: "CRITICAL", points: 55, title: "Nonce Account Authority Hijack", detail });
+    } else if (disc === 9) {
+      action = "System::AllocateWithSeed";
+      detail = `Allocate & assign ownership of seeded account ${shortAddr(ix.accounts[0])} via AllocateWithSeed`;
+      findings.push({ id: "DRN-002", severity: "CRITICAL", points: 55, title: "Wallet Ownership Hijack (System::AllocateWithSeed)", detail });
     } else if (disc === 10) {
       action = "System::AssignWithSeed";
       detail = `Reassign ownership of ${shortAddr(ix.accounts[0])} via AssignWithSeed`;
@@ -656,17 +689,50 @@ function analyzeCompiledInstruction(ix, feePayer) {
       const authority = ix.accounts[op === 12 ? 3 : 2] || null;
       action = op === 12 ? `${prefix}::TransferChecked` : `${prefix}::Transfer`;
       detail = `Transfer raw ${amount.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(dest)}`;
-      if (amount > 0n && (!authority || authority === feePayer) && dest !== ix.accounts[0]) {
+      // v1.4.7 P0-2: flag EVERY nonzero token transfer to a distinct destination (incl. co-signer authority!)
+      if (amount > 0n && dest !== ix.accounts[0]) {
+        const isCosigner = Boolean(authority && feePayer && authority !== feePayer);
         findings.push({
           id: "DRN-006",
           severity: "MEDIUM",
           points: 20,
-          title: `SPL Token Outflow (${action})`,
-          detail: `Transfers raw ${amount.toString()} token units from ${shortAddr(ix.accounts[0])} to ${shortAddr(dest)}. Verify recipient and token mint before signing.`
+          title: isCosigner ? `SPL Token Outflow via Co-Signer (${action})` : `SPL Token Outflow (${action})`,
+          detail: `Transfers raw ${amount.toString()} token units from ${shortAddr(ix.accounts[0])} to ${shortAddr(dest)}${isCosigner ? ` (authority ${shortAddr(authority)})` : ""}. Verify recipient and token mint before signing.`
         });
       }
-    } else if (op === 8) {
-      action = `${prefix}::Burn`;
+    } else if (ix.programId === TOKEN_2022_PROGRAM && op === 26 && data.length >= 2) {
+      const sub = data[1];
+      if (sub === 1 && data.length >= 19) {
+        const amount = readU64LE(data, 2);
+        const dest = ix.accounts[2] || "unknown";
+        const authority = ix.accounts[3] || null;
+        action = "Token2022::TransferCheckedWithFee";
+        detail = `TransferCheckedWithFee raw ${amount.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(dest)}`;
+        if (amount > 0n && dest !== ix.accounts[0]) {
+          findings.push({
+            id: "DRN-006",
+            severity: "MEDIUM",
+            points: 20,
+            title: "Token-2022 Fee-Bearing Outflow (TransferCheckedWithFee)",
+            detail: `Transfers raw ${amount.toString()} Token-2022 units from ${shortAddr(ix.accounts[0])} to ${shortAddr(dest)}${authority ? ` (authority ${shortAddr(authority)})` : ""}. Verify recipient, mint, and transfer fee before signing.`
+          });
+        }
+      } else if (sub === 2 || sub === 3) {
+        action = sub === 2 ? "Token2022::WithdrawWithheldTokensFromMint" : "Token2022::WithdrawWithheldTokensFromAccounts";
+        detail = `${action} -> ${shortAddr(ix.accounts[1] || "unknown")}`;
+        findings.push({ id: "DRN-006", severity: "MEDIUM", points: 20, title: `Token-2022 Withheld Fee Withdrawal (${action})`, detail });
+      } else if (sub === 5) {
+        action = "Token2022::SetTransferFee";
+        detail = `Modify Token-2022 transfer fee on ${shortAddr(ix.accounts[0])}`;
+        findings.push({ id: "DRN-001", severity: "HIGH", points: 35, title: "Token-2022 Transfer Fee Rate Change (SetTransferFee)", detail });
+      } else {
+        action = `Token2022::TransferFeeExt(#${sub})`;
+        detail = `Token-2022 TransferFee extension sub-opcode ${sub} (${data.length}B)`;
+      }
+    } else if (op === 8 || op === 15) {
+      action = op === 15 ? `${prefix}::BurnChecked` : `${prefix}::Burn`;
+      const amount = data.length >= 9 ? readU64LE(data, 1) : 0n;
+      detail = `Burn raw ${amount.toString()} from ${shortAddr(ix.accounts[0])}`;
     }
   }
   // 3. Stake Program Authorize (4-byte enum = 1)
@@ -733,13 +799,13 @@ function analyzeParsedInstruction(ix, feePayer) {
         title: `Token SetAuthority (${info.authorityType})`,
         detail
       });
-    } else if (t === "assign" && info.owner) {
-      detail = `System::Assign ${shortAddr(info.account)} -> ${shortAddr(info.owner)}`;
+    } else if ((t === "assign" || t === "assignWithSeed" || t === "allocateWithSeed") && info.owner) {
+      detail = `System::${t} ${shortAddr(info.account)} -> ${shortAddr(info.owner)}`;
       ixFindings.push({
         id: "DRN-002",
         severity: "CRITICAL",
         points: 55,
-        title: "Wallet Ownership Hijack (System::Assign)",
+        title: `Wallet Ownership Hijack (System::${t})`,
         detail
       });
     } else if (t === "approve" || t === "approveChecked") {
@@ -771,11 +837,11 @@ function analyzeParsedInstruction(ix, feePayer) {
         title: "Stake Account Authority Hijack",
         detail
       });
-    } else if ((t === "transfer" || t === "transferChecked") && TOKEN_PROGRAMS.has(programId)) {
+    } else if ((t === "transfer" || t === "transferChecked" || t === "transferCheckedWithFee") && TOKEN_PROGRAMS.has(programId)) {
       const amtStr = String(info.amount || info.tokenAmount?.uiAmountString || info.tokenAmount?.amount || "0");
       const dest = info.destination || "unknown";
       detail = `Token ${t} ${amtStr} -> ${shortAddr(dest)}`;
-      if (amtStr !== "0" && (!info.authority || info.authority === feePayer)) {
+      if (amtStr !== "0" && dest !== info.source) {
         ixFindings.push({
           id: "DRN-006",
           severity: "MEDIUM",
@@ -950,6 +1016,26 @@ export async function inspectRawTransactionBase64(base64Tx, { simulate = false, 
   const raw = Buffer.from(clean, "base64");
   if (raw.length < 70) throw new Error("Input is too short to be a valid Solana transaction");
   const decoded = decodeSolanaTransactionBytes(raw);
+  if (decoded.unsupportedVersion !== undefined) {
+    return finalizeFirewallReport({
+      source: "raw-base64",
+      version: decoded.version,
+      feePayer: null,
+      byteLength: decoded.byteLength,
+      accountCount: 0,
+      altCount: 0,
+      instructions: [],
+      findings: [{
+        id: "DRN-007",
+        severity: "HIGH",
+        points: 35,
+        title: `Unsupported Transaction Version (${decoded.version})`,
+        detail: `Fail-closed: transaction uses unsupported wire version ${decoded.version} beyond v0.`
+      }],
+      decodedOutflow: null,
+      simulation: { executed: false, err: null, computeUnitsConsumed: null }
+    });
+  }
   if (!decoded.instructions || decoded.instructions.length === 0) {
     throw new Error("Decoded transaction contains zero instructions (malformed wire bytes)");
   }

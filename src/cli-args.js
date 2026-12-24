@@ -98,6 +98,8 @@ export function parseCliArgs(argv) {
   let partnerFixtures = false;
   let killSwitch = false;
   let allowUnknownPrograms = false;
+  let useVerifiedL2Proofs = true;
+  let failOnLimit = false;
   const gatePolicy = {};
   const gateSession = {};
 
@@ -219,6 +221,10 @@ export function parseCliArgs(argv) {
       killSwitch = true;
     } else if (arg === "--allow-unknown-programs") {
       allowUnknownPrograms = true;
+    } else if (arg === "--no-l2-proofs") {
+      useVerifiedL2Proofs = false;
+    } else if (arg === "--fail-on-limit") {
+      failOnLimit = true;
     } else if (arg.startsWith("-") && arg.length > 1) {
       throw new CliUsageError(`Unknown option: ${arg}`);
     } else {
@@ -395,6 +401,11 @@ export function parseCliArgs(argv) {
       break;
   }
 
+  if (failOnLimit && out.command !== "guard") {
+    throw new CliUsageError('--fail-on-limit is only supported by the "guard" subcommand');
+  }
+  if (!useVerifiedL2Proofs) out.useVerifiedL2Proofs = false;
+  if (failOnLimit) out.failOnLimit = true;
   if (mock) out.mock = true;
   return out;
 }

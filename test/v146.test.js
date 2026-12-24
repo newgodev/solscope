@@ -90,29 +90,46 @@ test("v1.4.6 [2/14] evaluateLazorKitGuard hard-blocks CABAL_ALERT (KOLMAS 42) an
 
 test("v1.4.6 [3/14] extractVerifiedProtocolFromTx confirms Streamflow init tx and rejects unknown custom programs", () => {
   const streamProg = "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m";
+  const targetPda = "47dGuhznRMizGjpFVoCg87ub4EkPKZemFwLq6a37w8MM";
   const goodTx = {
     transaction: {
       message: {
-        accountKeys: [{ pubkey: "ComputeBudget111111111111111111111111111111" }, { pubkey: streamProg }],
-        instructions: [{ programId: streamProg }]
+        accountKeys: [{ pubkey: "ComputeBudget111111111111111111111111111111" }, { pubkey: streamProg }, { pubkey: targetPda }],
+        instructions: [{ programId: streamProg, accounts: [targetPda] }]
       }
     },
-    meta: { innerInstructions: [] }
+    meta: {
+      err: null,
+      innerInstructions: [
+        {
+          index: 0,
+          instructions: [
+            { programId: "11111111111111111111111111111111", parsed: { type: "createAccount", info: { newAccount: targetPda } } },
+            { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", parsed: { type: "initializeAccount3", info: { account: targetPda } } }
+          ]
+        }
+      ]
+    }
   };
-  const m = extractVerifiedProtocolFromTx(goodTx);
+  const m = extractVerifiedProtocolFromTx(goodTx, targetPda);
   assert.equal(m.programId, streamProg);
   assert.equal(m.label, "Streamflow");
 
   const evilTx = {
     transaction: {
       message: {
-        accountKeys: [{ pubkey: "AtkrCustomVaultProg111111111111111111111111" }],
-        instructions: [{ programId: "AtkrCustomVaultProg111111111111111111111111" }]
+        accountKeys: [{ pubkey: "AtkrCustomVaultProg111111111111111111111111" }, { pubkey: targetPda }],
+        instructions: [{ programId: "AtkrCustomVaultProg111111111111111111111111", accounts: [targetPda] }]
       }
     },
-    meta: { innerInstructions: [] }
+    meta: {
+      err: null,
+      innerInstructions: [
+        { index: 0, instructions: [{ programId: "11111111111111111111111111111111", parsed: { type: "createAccount", info: { newAccount: targetPda } } }] }
+      ]
+    }
   };
-  assert.equal(extractVerifiedProtocolFromTx(evilTx), null);
+  assert.equal(extractVerifiedProtocolFromTx(evilTx, targetPda), null);
 });
 
 test("v1.4.6 [4/14] classifyHolderOwner upgrades self-owned-token-escrow ONLY with verified registry programId", () => {
@@ -157,7 +174,7 @@ test("v1.4.6 [6/14] Solscan L2 Proof Pack seals GTR verified Streamflow PDA & ca
   const pack = JSON.parse(readFileSync("fixtures/live-solscan-captures/solscan-l2-proofs.json", "utf8"));
   const { packSha256, ...core } = pack;
   assert.equal(sha256Hex(canonicalJson(core)), packSha256);
-  assert.equal(pack.version, "1.4.6");
+  assert.equal(pack.version, "1.4.7");
   const gtr = pack.tokens["CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp"];
   assert.equal(gtr.walletClusters.creatorLink.verifiedPdas.length, 1);
   assert.equal(gtr.walletClusters.creatorLink.unverifiedPdas.length, 0);
@@ -220,7 +237,7 @@ test("v1.4.6 [8/14] Live mainnet auditBundle.json has ZERO So1ScopePartnerFixtur
       gate: null,
       partnerReplay: null
     });
-    JSON.stringify(SolScopeBundle.sealAuditBundle({ ...layers, generatedAt: "2026-12-24T08:00:00.000Z", toolVersion: "1.4.6" }));
+    JSON.stringify(SolScopeBundle.sealAuditBundle({ ...layers, generatedAt: "2026-12-24T08:00:00.000Z", toolVersion: "1.4.7" }));
   `, ctx);
   assert.ok(!bundleJson.includes("So1ScopePartnerFixture"), "Live bundle must NEVER embed So1ScopePartnerFixture");
   const parsed = JSON.parse(bundleJson);
@@ -273,7 +290,7 @@ test("v1.4.6 [11/14] 30D Trend Chart strictly filters mid-series 0-holder API gl
 
 test("v1.4.6 [12/14] README.md truth parity: 310/310 badge, 7 endpoints, KolMas 9w->3a, WHOOPZEE 4.67%/-31.33%, MCP row | 10 |", () => {
   const rm = readFileSync("README.md", "utf8");
-  assert.ok(rm.includes("Tests-310%2F310_PASS"), "Top README badge must match exact test count");
+  assert.ok(rm.includes("Tests-330%2F330_PASS"), "Top README badge must match exact test count");
   assert.ok(!rm.includes("260%2F260_PASS"), "No stale 260/260 badge");
   assert.ok(rm.includes("All 7 Solscan Pro v2 endpoints"), "Must cite all 7 Solscan Pro v2 endpoints");
   assert.ok(rm.includes("9w -> 3a"), "KolMas must match 9w -> 3a");
@@ -292,11 +309,11 @@ test("v1.4.6 [13/14] Mobile 390px CSS containment enforces overflow-x: clip on h
 
 test("v1.4.6 [14/14] Uniform v1.4.6 version freeze & zero stale v1.4.5/296 across collateral", () => {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "1.4.6");
-  assert.equal(VERSION, "1.4.6");
+  assert.equal(pkg.version, "1.4.7");
+  assert.equal(VERSION, "1.4.7");
   for (const f of ["README.md", "SKILL.md", "docs/index.html", "docs/MAINNET_CASEBOOK.md", "docs/deck.html", "public/index.html"]) {
     const txt = readFileSync(f, "utf8");
-    assert.ok(txt.includes("1.4.6"), `${f} must include 1.4.6`);
+    assert.ok(txt.includes("1.4.7"), `${f} must include 1.4.7`);
     assert.ok(!txt.includes("v1.4.5"), `${f} must not contain stale v1.4.5`);
     assert.ok(!txt.includes("296 / 296"), `${f} must not contain stale 296 / 296`);
   }

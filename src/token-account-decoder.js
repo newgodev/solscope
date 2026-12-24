@@ -214,13 +214,30 @@ export function decodeTokenAccount(address, base64Data, ownerProgram = TOKEN_PRO
  * verified DeFi/vesting/multisig protocol in VERIFIED_PROTOCOL_REGISTRY (e.g. Streamflow)
  * was actually invoked as a program in top-level or inner instructions.
  */
-export function extractVerifiedProtocolFromTx(tx) {
+const ESCROW_INIT_IX_TYPES = new Set([
+  "createAccount",
+  "createAccountWithSeed",
+  "initializeAccount",
+  "initializeAccount2",
+  "initializeAccount3",
+  "create",
+  "createIdempotent"
+]);
+
+export function extractVerifiedProtocolFromTx(tx, targetPda) {
+  // v1.4.7 P0-4 Fail-Closed Target-Aware Verification:
+  // 1. Transaction MUST have succeeded (meta.err === null).
+  // 2. targetPda MUST be a concrete Base58 address (>=32 chars).
+  // 3. A TOP-LEVEL instruction MUST invoke a VERIFIED_PROTOCOL_REGISTRY program AND explicitly list targetPda in its accounts.
+  // 4. That SAME top-level instruction's innerInstructions frame MUST execute a System/Token account creation or initialization CPI on targetPda!
   if (!tx || typeof tx !== "object") return null;
-  const programIds = new Set();
-  const addPid = (pid) => {
-    if (typeof pid === "string" && pid.length >= 32) programIds.add(pid);
-  };
+  if (!tx.meta || tx.meta.err !== null) return null;
+  if (typeof targetPda !== "string" || targetPda.length < 32) return null;
+
   const msg = tx.transaction?.message;
+  const topIxs = Array.isArray(msg?.instructions) ? msg.instructions : [];
+  if (topIxs.length === 0) return null;
+
   const keys = Array.isArray(msg?.accountKeys)
     ? msg.accountKeys.map((k) => (typeof k === "string" ? k : k?.pubkey)).filter(Boolean)
     : [];
@@ -229,21 +246,54 @@ export function extractVerifiedProtocolFromTx(tx) {
     for (const k of loaded.writable || []) keys.push(k);
     for (const k of loaded.readonly || []) keys.push(k);
   }
-  const collectIx = (ixs) => {
-    for (const ix of ixs || []) {
-      if (ix?.programId) addPid(ix.programId);
-      else if (typeof ix?.programIdIndex === "number" && keys[ix.programIdIndex]) addPid(keys[ix.programIdIndex]);
-    }
-  };
-  collectIx(msg?.instructions);
-  for (const inner of tx.meta?.innerInstructions || []) collectIx(inner?.instructions);
-  for (const pid of programIds) {
-    if (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pid)) {
-      return { programId: pid, label: VERIFIED_PROTOCOL_REGISTRY.defiPrograms[pid], category: "defi" };
-    }
-    if (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms, pid)) {
-      return { programId: pid, label: VERIFIED_PROTOCOL_REGISTRY.multisigPrograms[pid], category: "multisig" };
-    }
+
+  const innerByIndex = new Map();
+  for (const grp of Array.isArray(tx.meta?.innerInstructions) ? tx.meta.innerInstructions : []) {
+    if (typeof grp?.index === "number") innerByIndex.set(grp.index, grp.instructions || []);
+  }
+
+  const resolvePid = (ix) =>
+    ix?.programId || (typeof ix?.programIdIndex === "number" ? keys[ix.programIdIndex] : null) || null;
+  const resolveAccounts = (ix) =>
+    (Array.isArray(ix?.accounts) ? ix.accounts : [])
+      .map((a) => (typeof a === "string" ? a : typeof a === "number" ? keys[a] : null))
+      .filter(Boolean);
+
+  for (let idx = 0; idx < topIxs.length; idx++) {
+    const ix = topIxs[idx];
+    const pid = resolvePid(ix);
+    if (!pid) continue;
+    const isDefi = Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pid);
+    const isMulti = Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms, pid);
+    if (!isDefi && !isMulti) continue;
+
+    const topAccounts = resolveAccounts(ix);
+    if (!topAccounts.includes(targetPda)) continue;
+
+    const frameInners = innerByIndex.get(idx) || [];
+    const initializedTarget = frameInners.some((inIx) => {
+      const inPid = resolvePid(inIx);
+      const isStdInitProg =
+        inPid === SYSTEM_PROGRAM_ID ||
+        inPid === TOKEN_PROGRAM_ID ||
+        inPid === TOKEN_2022_PROGRAM_ID ||
+        inPid === "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+      if (!isStdInitProg) return false;
+      const pType = inIx?.parsed?.type;
+      const pInfo = inIx?.parsed?.info || {};
+      if (pType && ESCROW_INIT_IX_TYPES.has(pType)) {
+        return pInfo.newAccount === targetPda || pInfo.account === targetPda;
+      }
+      return false;
+    });
+    if (!initializedTarget) continue;
+
+    return {
+      programId: pid,
+      label: isDefi ? VERIFIED_PROTOCOL_REGISTRY.defiPrograms[pid] : VERIFIED_PROTOCOL_REGISTRY.multisigPrograms[pid],
+      category: isDefi ? "defi" : "multisig",
+      instructionIndex: idx
+    };
   }
   return null;
 }

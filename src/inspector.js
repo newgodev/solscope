@@ -43,7 +43,31 @@ import {
   decodeTokenAccount,
   extractVerifiedProtocolFromTx
 } from "./token-account-decoder.js";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { canonicalJson, sha256Hex } from "./canonical.js";
 import { VERSION } from "./version.js";
+
+const __inspDir = path.dirname(fileURLToPath(import.meta.url));
+const VERIFIED_L2_PACK_PATH = path.resolve(__inspDir, "../fixtures/live-solscan-captures/solscan-l2-proofs.json");
+
+function loadVerifiedL2ProofForMint(mint) {
+  try {
+    if (!fs.existsSync(VERIFIED_L2_PACK_PATH)) return null;
+    const pack = JSON.parse(fs.readFileSync(VERIFIED_L2_PACK_PATH, "utf8"));
+    if (!pack || !pack.packSha256 || !pack.tokens) return null;
+    const { packSha256, ...packCore } = pack;
+    if (sha256Hex(canonicalJson(packCore)) !== packSha256) return null;
+    const tok = pack.tokens[mint];
+    if (!tok || !tok.snapshotSha256) return null;
+    const { snapshotSha256, ...tokCore } = tok;
+    if (sha256Hex(canonicalJson(tokCore)) !== snapshotSha256) return null;
+    return { token: tok, packSha256, capturedAtUtc: pack.capturedAtUtc || tok.capturedAtUtc || null };
+  } catch {
+    return null;
+  }
+}
 
 const CACHE_TTL_MS = 30_000;
 const CACHE_MAX_ENTRIES = 200;
@@ -225,7 +249,7 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
   for (const h of escrowProbes) {
     try {
       const txRes = await fetchParsedTransactionRpc(h.fundedByTx, { rpcUrl: opts.rpcUrl, timeoutMs: 3500 });
-      const matched = txRes.ok ? extractVerifiedProtocolFromTx(txRes.transaction) : null;
+      const matched = txRes.ok ? extractVerifiedProtocolFromTx(txRes.transaction, h.owner) : null;
       if (matched) {
         const upgraded = classifyHolderOwner({
           owner: h.owner,
@@ -942,7 +966,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     holders,
     pools: poolsSummary,
     slippage,
-    jupiterMeta: jupMetaRes.token
+    jupiterMeta: jupMetaRes.token || (!jupMetaRes.ok ? { isVerified: false, unavailable: true, error: jupMetaRes.error || "unavailable" } : null)
   });
 
   const hasSolscanFunders = (holders?.topHolders || []).some((h) => Boolean(h.fundedBy));
@@ -964,13 +988,27 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     mintInfo.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ||
     mintInfo.mint === "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB" ||
     mintInfo.mint === "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh";
-  const walletClusters = buildWalletClusterGraph({
+  let walletClusters = buildWalletClusterGraph({
     topHolders: holders?.topHolders || [],
     defiActivities: solscanBundle.defiActivities || [],
     rpcEnrichment,
     creatorProfile: solscanBundle.creatorProfile || null,
     isRegulatedIssuer
   });
+  if (!hasSolscanApiKey() && opts.useVerifiedL2Proofs !== false && walletClusters.verdict === "UNAVAILABLE") {
+    const l2Proof = loadVerifiedL2ProofForMint(mintInfo.mint);
+    if (l2Proof?.token?.walletClusters) {
+      const ts = String(l2Proof.capturedAtUtc || "").slice(0, 16).replace("T", " ");
+      walletClusters = {
+        ...l2Proof.token.walletClusters,
+        sourceMode: "verified-solscan-l2-capture",
+        snapshotSha256: l2Proof.token.snapshotSha256,
+        packSha256: l2Proof.packSha256,
+        solscanSourceLabel: `VERIFIED SOLSCAN PRO L2 CAPTURE (${ts} UTC 繚 SHA-256 verified)`
+      };
+      endpointsCalled.push("solscan-l2-verified-capture");
+    }
+  }
 
   const signals = evaluateTokenSignals({
     identity,

@@ -1,4 +1,4 @@
-// SolScope v1.4.6 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall + Solscan Pro L2 Hybrid
+// SolScope v1.4.7 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall + Solscan Pro L2 Hybrid
 // 0 npm deps · 0 unsafe DOM sinks · Direct browser CORS Solana JSON-RPC + DexScreener + RugCheck + Jupiter Lite
 // Classic-script compatible on purpose: the pure helpers above renderTradeTicket() are executed inside
 // Node vm.runInNewContext by the test suites, so this file never uses module syntax or top-level Web APIs.
@@ -646,6 +646,8 @@ function readCompactU16Checked(buf, off) {
   for (let i = 0; i < 3; i++) {
     if (p >= buf.length) throw new Error("Truncated compact-u16 length");
     const b = buf[p++];
+    if (i > 0 && b === 0) throw new Error("Non-canonical compact-u16 encoding");
+    if (i === 2 && ((b & 0x80) !== 0 || b > 3)) throw new Error("Invalid compact-u16 encoding (exceeds u16 range)");
     val |= (b & 0x7f) << shift;
     if ((b & 0x80) === 0) return { val, off: p };
     shift += 7;
@@ -754,6 +756,9 @@ function analyzeRawBase64Browser(rawB64, opts) {
         const newAuth = encodeBase58(ix.data.subarray(4, 36));
         action = "System::AuthorizeNonceAccount"; detail = `Reassign nonce authority -> ${shortAddr(newAuth)}`;
         findings.push({ id: "DRN-002", sev: "CRITICAL", pts: 55, title: "Nonce Account Authority Hijack", detail });
+      } else if (d === 9) {
+        action = "System::AllocateWithSeed"; detail = `Allocate & assign ownership of ${shortAddr(ix.accounts[0])} via AllocateWithSeed`;
+        findings.push({ id: "DRN-002", sev: "CRITICAL", pts: 55, title: "Wallet Ownership Hijack (System::AllocateWithSeed)", detail });
       } else if (d === 10) {
         action = "System::AssignWithSeed"; detail = `Reassign ${shortAddr(ix.accounts[0])} via AssignWithSeed`;
         findings.push({ id: "DRN-002", sev: "CRITICAL", pts: 55, title: "Wallet Ownership Hijack (System::AssignWithSeed)", detail });
@@ -775,11 +780,11 @@ function analyzeRawBase64Browser(rawB64, opts) {
         if (hasNew) findings.push({ id: "DRN-001", sev: "CRITICAL", pts: 60, title: `Token SetAuthority (${aType})`, detail });
       } else if ((op === 4 || op === 13) && ix.data.length >= 9) {
         const amt = readU64(ix.data, 1);
-        const isMax = amt >= 0xffffffffffff0000n;
+        const isMax = amt >= 1_000_000_000_000_000n;
         const delegate = op === 13 ? ix.accounts[2] : ix.accounts[1];
         action = op === 13 ? `${pfx}::ApproveChecked` : `${pfx}::Approve`;
         detail = `Approve delegate ${shortAddr(delegate)} (${isMax ? "UNLIMITED" : amt.toString()})`;
-        findings.push({ id: "DRN-003", sev: isMax ? "CRITICAL" : "HIGH", pts: isMax ? 45 : 30, title: isMax ? "Unlimited SPL Token Delegate Approval" : "SPL Token Delegate Approval", detail });
+        findings.push({ id: "DRN-003", sev: isMax ? "CRITICAL" : "HIGH", pts: isMax ? 45 : 25, title: isMax ? "Unlimited SPL Token Delegate Approval" : "SPL Token Delegate Approval", detail });
       } else if (op === 9) {
         const dest = ix.accounts[1] || "unknown";
         const authority = ix.accounts[2] || null;
@@ -795,8 +800,29 @@ function analyzeRawBase64Browser(rawB64, opts) {
         const auth = ix.accounts[op === 12 ? 3 : 2] || null;
         action = op === 12 ? `${pfx}::TransferChecked` : `${pfx}::Transfer`;
         detail = `Transfer raw ${amt.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(dest)}`;
-        if (amt > 0n && (!auth || auth === dec.feePayer) && dest !== ix.accounts[0]) {
-          findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 20, title: `SPL Token Outflow (${action})`, detail: `Transfers raw ${amt.toString()} token units to ${shortAddr(dest)}. Verify recipient and token mint before signing.` });
+        if (amt > 0n && dest !== ix.accounts[0]) {
+          const isCosigner = Boolean(auth && dec.feePayer && auth !== dec.feePayer);
+          findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 20, title: isCosigner ? `SPL Token Outflow via Co-Signer (${action})` : `SPL Token Outflow (${action})`, detail: `Transfers raw ${amt.toString()} token units to ${shortAddr(dest)}${isCosigner ? ` (authority ${shortAddr(auth)})` : ""}. Verify recipient and token mint before signing.` });
+        }
+      } else if (ix.programId === TOKEN_2022_ID && op === 26 && ix.data.length >= 2) {
+        const sub = ix.data[1];
+        if (sub === 1 && ix.data.length >= 19) {
+          const amt = readU64(ix.data, 2);
+          const dest = ix.accounts[2] || "unknown";
+          const auth = ix.accounts[3] || null;
+          action = "Token2022::TransferCheckedWithFee";
+          detail = `TransferCheckedWithFee raw ${amt.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(dest)}`;
+          if (amt > 0n && dest !== ix.accounts[0]) {
+            findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 20, title: "Token-2022 Fee-Bearing Outflow (TransferCheckedWithFee)", detail: `Transfers raw ${amt.toString()} Token-2022 units to ${shortAddr(dest)}${auth ? ` (authority ${shortAddr(auth)})` : ""}. Verify recipient, mint, and transfer fee before signing.` });
+          }
+        } else if (sub === 2 || sub === 3) {
+          action = sub === 2 ? "Token2022::WithdrawWithheldTokensFromMint" : "Token2022::WithdrawWithheldTokensFromAccounts";
+          detail = `${action} -> ${shortAddr(ix.accounts[1] || "unknown")}`;
+          findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 20, title: `Token-2022 Withheld Fee Withdrawal (${action})`, detail });
+        } else if (sub === 5) {
+          action = "Token2022::SetTransferFee";
+          detail = `Modify Token-2022 transfer fee on ${shortAddr(ix.accounts[0])}`;
+          findings.push({ id: "DRN-001", sev: "HIGH", pts: 35, title: "Token-2022 Transfer Fee Rate Change (SetTransferFee)", detail });
         }
       }
     } else if (ix.programId === STAKE_ID && ix.data.length >= 4) {
@@ -1222,9 +1248,28 @@ function computeUnifiedRisk(input) {
     else addFactor("slippage-tight", "info", 0, `Tight $10K Execution (${rt10k.toFixed(1)} bps round-trip)`, "Low round-trip execution cost on $10,000 trade size.");
   }
 
-  // 7. Jupiter Verification signal
+  // 7. Jupiter Verification signal (v1.4.7 P1-1: monotonic fail-closed on HTTP 429 / unavailable!)
+  const KNOWN_CANONICAL_VERIFIED = new Set([
+    ...REGULATED_STABLE_MINTS,
+    ...REGULATED_RWA_MINTS,
+    ...KNOWN_LST_MINTS,
+    "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+    "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"
+  ]);
+  const jupUnavailable = Boolean(jupiterMeta && jupiterMeta.unavailable === true);
   if (jupiterMeta && !jupiterMeta.isVerified && !mintInfo.isNativeWrappedSol) {
-    addFactor("unverified-token", "medium", 8, "Not on Jupiter Verified List", "Token is not flagged as verified on Jupiter Tokens v2.");
+    if (!(jupUnavailable && KNOWN_CANONICAL_VERIFIED.has(mintInfo.mint))) {
+      addFactor(
+        "unverified-token",
+        "medium",
+        8,
+        jupUnavailable ? "Jupiter Verification Unavailable (Fail-Closed)" : "Not on Jupiter Verified List",
+        jupUnavailable
+          ? "Jupiter Tokens v2 returned unavailable/HTTP 429 — conservative +8 unverified-token risk retained (missing telemetry never lowers risk)."
+          : "Token is not flagged as verified on Jupiter Tokens v2."
+      );
+    }
   }
 
   const hasMalformedExtension = extensions.some((e) => Boolean(e && e.decodeError));
@@ -1235,7 +1280,8 @@ function computeUnifiedRisk(input) {
   if (!hasHolders) missingTelemetry.push("holders");
   if (!hasPools) missingTelemetry.push("pools");
   if (!hasSlippage) missingTelemetry.push("slippage");
-  const telemetryCoverage = { hasHolders, hasPools, hasSlippage, coveredCount: 3 - missingTelemetry.length, totalCount: 3, missing: missingTelemetry };
+  if (jupUnavailable) missingTelemetry.push("jupiter-meta");
+  const telemetryCoverage = { hasHolders, hasPools, hasSlippage, hasJupiterMeta: !jupUnavailable, coveredCount: 3 - [hasHolders, hasPools, hasSlippage].filter((x) => !x).length, totalCount: 3, missing: missingTelemetry };
   const clampedScore = Math.max(0, Math.min(100, Math.round(hasMalformedExtension ? Math.max(score, 55) : score)));
   let tier = "LOW";
   let color = "#14f195";
@@ -1509,6 +1555,8 @@ function evaluateAgentPolicyCore(txReport, policy, sessionState) {
   const session = sessionState === undefined || sessionState === null ? {} : (typeof sessionState === "object" && !Array.isArray(sessionState) ? sessionState : null);
   let spentLam = 0n;
   let balanceLam = null;
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const rolledOver = Boolean(session && typeof session.utcDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(session.utcDay) && session.utcDay !== todayUtc);
   if (session === null) {
     deny("MALFORMED_SESSION", "session", "Session state must be a plain object (fail-closed).", "object", typeof sessionState);
   } else {
@@ -1518,7 +1566,7 @@ function evaluateAgentPolicyCore(txReport, policy, sessionState) {
       if (typeof spentRaw === "boolean" || !Number.isFinite(n) || n < 0) {
         deny("MALFORMED_SESSION", "dailySolCap", `Invalid spentTodaySol "${spentRaw}" (must be a finite number >= 0 — never coerced to 0).`, ">= 0", String(spentRaw));
       } else {
-        spentLam = solToLamportsBig(n);
+        spentLam = rolledOver ? 0n : solToLamportsBig(n);
       }
     }
     const balRaw = session.walletSolBalance;
@@ -1672,9 +1720,11 @@ function applyGateToSession(sessionState, gate) {
     const chk = Number(st.spentTodaySol);
     if (typeof st.spentTodaySol === "boolean" || !Number.isFinite(chk) || chk < 0) throw new Error("sessionState.spentTodaySol must be a finite non-negative number");
   }
-  const spent = Number(st.spentTodaySol ?? 0);
-  if (!gate || gate.allowSign !== true) return { ...st, spentTodaySol: spent };
-  const next = { ...st, spentTodaySol: Math.round((spent + gate.txSolOut) * 1e9) / 1e9 };
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const rolledOver = typeof st.utcDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(st.utcDay) && st.utcDay !== todayUtc;
+  const spent = rolledOver ? 0 : Number(st.spentTodaySol ?? 0);
+  if (!gate || gate.allowSign !== true) return { ...st, utcDay: todayUtc, spentTodaySol: spent };
+  const next = { ...st, utcDay: todayUtc, spentTodaySol: Math.round((spent + gate.txSolOut) * 1e9) / 1e9 };
   if (st.walletSolBalance !== undefined && st.walletSolBalance !== null && gate.projectedWalletBalanceSol !== null) next.walletSolBalance = gate.projectedWalletBalanceSol;
   return next;
 }
@@ -1794,6 +1844,17 @@ function extractDecodedOutflow(dec) {
         authority: ix.accounts[checked ? 3 : 2] || null,
         amountRaw: amount.toString(),
         decimals: checked && data.length >= 10 ? data[9] : null
+      });
+    } else if (ix.programId === TOKEN_2022_ID && data.length >= 19 && data[0] === 26 && data[1] === 1) {
+      const amount = readU64(data, 2);
+      tokenTransfers.push({
+        kind: "TransferCheckedWithFee",
+        source: ix.accounts[0] || null,
+        mint: ix.accounts[1] || null,
+        destination: ix.accounts[2] || null,
+        authority: ix.accounts[3] || null,
+        amountRaw: amount.toString(),
+        decimals: data[10]
       });
     }
   }
@@ -2706,7 +2767,7 @@ function nextTourIndex(current, delta) {
 }
 
 // --- Browser audit-bundle layer bodies (sealed by docs/audit-bundle.js SolScopeBundle.sealAuditBundle) ---
-const APP_VERSION = "1.4.6";
+const APP_VERSION = "1.4.7";
 const DRN_RULE_IDS = ["DRN-001", "DRN-002", "DRN-003", "DRN-004", "DRN-005", "DRN-006", "DRN-007", "DRN-008"];
 function buildBrowserBundleLayers(state) {
   const st = state || {};
@@ -2976,7 +3037,7 @@ function renderAnalystBrief(rep) {
   for (const g of gaps.slice(0, 5)) gBox.appendChild(h("div", { class: "analyst-row r-gap" }, g));
 
   lastAnalystMarkdown = [
-    `# SolScope v1.4.6 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
+    `# SolScope v1.4.7 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
     `Mint: ${rep.mint} | Generated: ${nowIso}`,
     "", "## 1. Observed On-Chain Facts", ...facts.map((f) => `- **${f.q}** ${f.s} [${f.c}]`),
     "", "## 2. Risk Inference (Separated)", ...infs.map((x) => `- ${x}`),
@@ -3451,7 +3512,10 @@ async function runLiveMainnetInspect(mint) {
       .catch(() => ({ status: "unavailable", reason: "timeout/network", rows: [] }))
       .then((q) => { enrichState.jupiterQuotes = q; applyEnrich(); });
     const pVer = fetchJupiterVerified(clean).catch(() => null)
-      .then((jm) => { if (jm) { enrichState.jupiterMeta = jm; applyEnrich(); } });
+      .then((jm) => {
+        enrichState.jupiterMeta = jm || { isVerified: false, unavailable: true, topHoldersPercentage: null };
+        applyEnrich();
+      });
     const pHook = hookProgram
       ? inspectHookProgramBrowser(hookProgram, enrichCtrl.signal).catch(() => null).then((hi) => { if (hi) { enrichState.transferHookProgram = hi; applyEnrich(); } })
       : Promise.resolve();
@@ -3583,16 +3647,23 @@ function syncTxAllowSignKpi(gate, invalidPolicy) {
   if (!el || !lastTxReport) return;
   if (invalidPolicy) { el.textContent = "NO (INVALID POLICY)"; return; }
   if (gate && gate.allowSign === false) { el.textContent = `NO (${gate.decisionLabel})`; return; }
-  const ok = lastTxReport.allowSign === true && (!gate || gate.allowSign === true);
+  if (!gate) {
+    el.textContent = lastTxPolicyInvalid ? "NO (INVALID POLICY)" : (String(lastTxReport.source || "").startsWith("Mainnet") ? "N/A (EXECUTED)" : "NO (GATE N/A)");
+    return;
+  }
+  const ok = lastTxReport.allowSign === true && gate.allowSign === true;
   el.textContent = ok ? "YES*" : "NO (BLOCKED)";
 }
+let lastTxPolicyInvalid = false;
 function evaluateAndRenderGate() {
+  lastTxPolicyInvalid = false;
   const badge = $("apDecisionBadge"), detail = $("apDecisionDetail"), dig = $("apDigest"), line = $("txGateLine");
   renderKillSwitch();
   let policy;
   try {
     policy = normalizeAgentPolicy(readPolicyFromUi());
   } catch (err) {
+    lastTxPolicyInvalid = true;
     lastTxGate = null;
     lastBundle = null;
     renderSpendMeter($("apDailyCap").value);
@@ -3656,9 +3727,9 @@ function inspectParsedIxList(ixList, feePayer, findings, rows, isInner = false) 
     if (parsed?.type === "setAuthority" && parsed.info?.newAuthority) {
       detail = `${isInner ? "[CPI] " : ""}SetAuthority(${parsed.info.authorityType}) -> ${shortAddr(parsed.info.newAuthority)}`;
       findings.push({ id: "DRN-001", sev: "CRITICAL", pts: 60, title: `Token SetAuthority (${parsed.info.authorityType})`, detail });
-    } else if ((parsed?.type === "assign" || parsed?.type === "assignWithSeed") && parsed.info?.owner) {
-      detail = `${isInner ? "[CPI] " : ""}System::Assign -> ${shortAddr(parsed.info.owner)}`;
-      findings.push({ id: "DRN-002", sev: "CRITICAL", pts: 55, title: "Wallet Ownership Hijack (System::Assign)", detail });
+    } else if ((parsed?.type === "assign" || parsed?.type === "assignWithSeed" || parsed?.type === "allocateWithSeed") && parsed.info?.owner) {
+      detail = `${isInner ? "[CPI] " : ""}System::${parsed.type} -> ${shortAddr(parsed.info.owner)}`;
+      findings.push({ id: "DRN-002", sev: "CRITICAL", pts: 55, title: `Wallet Ownership Hijack (System::${parsed.type})`, detail });
     } else if (parsed?.type === "createAccount" || parsed?.type === "createAccountWithSeed") {
       const sol = Number(parsed.info?.lamports || 0) / 1e9;
       detail = `${isInner ? "[CPI] " : ""}CreateAccount ${sol.toFixed(4)} SOL (owner=${shortAddr(parsed.info?.owner)})`;
@@ -3676,11 +3747,11 @@ function inspectParsedIxList(ixList, feePayer, findings, rows, isInner = false) 
     } else if (parsed?.type === "authorize" && pid === STAKE_ID) {
       detail = `${isInner ? "[CPI] " : ""}Stake::Authorize -> ${shortAddr(parsed.info?.newAuthority)}`;
       findings.push({ id: "DRN-005", sev: "CRITICAL", pts: 55, title: "Stake Authority Takeover", detail });
-    } else if ((parsed?.type === "transfer" || parsed?.type === "transferChecked") && (pid === SPL_TOKEN_ID || pid === TOKEN_2022_ID)) {
+    } else if ((parsed?.type === "transfer" || parsed?.type === "transferChecked" || parsed?.type === "transferCheckedWithFee") && (pid === SPL_TOKEN_ID || pid === TOKEN_2022_ID)) {
       const amtStr = String(parsed.info?.amount || parsed.info?.tokenAmount?.uiAmountString || parsed.info?.tokenAmount?.amount || "0");
       const dest = parsed.info?.destination || "unknown";
       detail = `${isInner ? "[CPI] " : ""}Token ${parsed.type} ${amtStr} -> ${shortAddr(dest)}`;
-      if (amtStr !== "0" && (!parsed.info?.authority || parsed.info.authority === feePayer)) {
+      if (amtStr !== "0" && dest !== parsed.info?.source) {
         findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 20, title: `SPL Token Outflow (${parsed.type})`, detail });
       }
     } else if (parsed?.type === "transfer" && pid === SYSTEM_ID) {
@@ -3704,13 +3775,22 @@ function renderTxReport(report, statusText) {
   const vb = $("txVerdictBadge");
   vb.textContent = `${report.verdict === "SAFE" ? "NO_DRAINER_HIT" : report.verdict} (${report.score}/100)`;
   vb.className = `badge ${report.verdict === "DRAINER_BLOCK" ? "b-danger" : report.verdict === "WARN" ? "b-warn" : "b-ok"}`;
-  const signOk = report.allowSign && (!gate || gate.allowSign);
+  const signOk = Boolean(report.allowSign === true && gate && gate.allowSign === true);
+  const kpiSignText = lastTxPolicyInvalid
+    ? "NO (INVALID POLICY)"
+    : !gate && String(report.source || "").startsWith("Mainnet")
+      ? "N/A (EXECUTED)"
+      : signOk
+        ? "YES*"
+        : gate && gate.decisionLabel
+          ? `NO (${gate.decisionLabel})`
+          : "NO (BLOCKED)";
   $("txKpis").replaceChildren(
     h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Tx Format"), h("div", { class: "mini-kpi-v" }, report.version)),
     h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Instructions"), h("div", { class: "mini-kpi-v" }, report.rows.length)),
     h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Accounts / ALTs"), h("div", { class: "mini-kpi-v" }, `${report.accountCount} / ${report.altCount}`)),
     h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Decoded SOL Out"), h("div", { class: "mini-kpi-v" }, report.decodedOutflow ? `${report.decodedOutflow.solOutSol}` : "N/A")),
-    h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Allow Sign"), h("div", { class: "mini-kpi-v", id: "txKpiAllowSign" }, signOk ? "YES*" : "NO (BLOCKED)"))
+    h("div", { class: "mini-kpi" }, h("div", { class: "mini-kpi-l" }, "Allow Sign"), h("div", { class: "mini-kpi-v", id: "txKpiAllowSign" }, kpiSignText))
   );
   $("txFlowSvg").replaceChildren(report.rows.length ? svgSpecToDom(buildTxFlowSpec(report)) : h("div", { class: "status-banner" }, "No decoded instructions to diagram."));
   const bd = report.simulation && report.simulation.balanceDelta && report.simulation.balanceDelta.evaluated ? report.simulation.balanceDelta : null;
@@ -4025,16 +4105,18 @@ function runPartnerReplay() {
     ...be.findings.map((f) => h("div", { class: "analyst-row r-inf" }, `[${f.severity}] ${f.title}`))
   );
   $("partnerRpcBox").replaceChildren(h("div", { class: "analyst-row r-gap" }, `${replay.rpc.provider} · ${replay.rpc.endpoint} · latency ${replay.rpc.latencyMs === null ? "not probed (offline replay)" : `${replay.rpc.latencyMs}ms`} · custom RPC URLs are always printed with keys / tokens / basic-auth redacted.`));
-  const layers = buildBrowserBundleLayers({ tokenReport: lastTokenReport, txReport: lastTxReport, gate: lastTxGate, partnerReplay: replay });
-  lastBundle = SB.sealAuditBundle({ ...layers, generatedAt: new Date().toISOString(), toolVersion: APP_VERSION });
+  // v1.4.7 P1-4: NEVER overwrite a live mainnet token bundle with synthetic offline partner fixtures!
+  const replaySubject = lastTokenReport && lastTokenReport.isFixture ? lastTokenReport : null;
+  const layers = buildBrowserBundleLayers({ tokenReport: replaySubject, txReport: lastTxReport, gate: lastTxGate, partnerReplay: replay });
+  const replayBundle = SB.sealAuditBundle({ ...layers, generatedAt: new Date().toISOString(), toolVersion: APP_VERSION });
+  if (!lastTokenReport || lastTokenReport.isFixture) lastBundle = replayBundle;
   $("partnerReplayOut").classList.remove("hidden");
-  renderBundle(lastBundle);
-  return lastBundle;
+  renderBundle(replayBundle);
+  return replayBundle;
 }
 function sealCurrentAuditBundle() {
   const SB = globalThis.SolScopeBundle;
   if (!SB) return null;
-  // v1.4.6 — NEVER contaminate a real inspected live mainnet token bundle with synthetic So1ScopePartnerFixture!
   if (lastTokenReport && !lastTokenReport.isFixture) {
     const layers = buildBrowserBundleLayers({ tokenReport: lastTokenReport, txReport: lastTxReport, gate: lastTxGate, partnerReplay: null });
     lastBundle = SB.sealAuditBundle({ ...layers, generatedAt: new Date().toISOString(), toolVersion: APP_VERSION });
@@ -4044,7 +4126,9 @@ function sealCurrentAuditBundle() {
   return runPartnerReplay();
 }
 function downloadBundle() {
-  if (!lastBundle) sealCurrentAuditBundle();
+  // Always freshly seal a live token bundle so prior Partner Replay clicks can NEVER contaminate it!
+  if (lastTokenReport && !lastTokenReport.isFixture) sealCurrentAuditBundle();
+  else if (!lastBundle) sealCurrentAuditBundle();
   if (!lastBundle) return null;
   const blob = new Blob([JSON.stringify(lastBundle, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -4686,16 +4770,18 @@ async function fetchLiveSolscanOverlayBrowser(mint, signal) {
     const metaResp = await fetch(`https://pro-api.solscan.io/v2.0/token/meta?address=${enc}`, { headers: hdrs, signal }).catch(() => null);
     if (!metaResp || metaResp.status === 401 || metaResp.status === 403 || metaResp.status === 429) {
       const code = metaResp ? metaResp.status : "NETWORK";
+      if (metaResp && (metaResp.status === 401 || metaResp.status === 403)) byokSolscanKey = null;
       const b = $("solscanLiveStatusBadge");
       if (b) { b.textContent = `BYOK REJECTED (${code})`; b.className = "badge b-danger"; }
-      setByokUiStatus(`BYOK key rejected by Solscan (HTTP ${code}) — keeping verified L2 capture / public RPC.`, "err");
+      setByokUiStatus(`BYOK key rejected by Solscan (HTTP ${code}) — cleared from memory; keeping verified L2 capture / public RPC.`, "err");
       return null;
     }
     const metaRes = metaResp.ok ? await metaResp.json().catch(() => null) : null;
     if (metaRes && metaRes.success === false) {
+      byokSolscanKey = null;
       const b = $("solscanLiveStatusBadge");
       if (b) { b.textContent = "BYOK KEY REJECTED"; b.className = "badge b-danger"; }
-      setByokUiStatus("BYOK key rejected by Solscan API — keeping verified L2 capture.", "err");
+      setByokUiStatus("BYOK key rejected by Solscan API — cleared from memory; keeping verified L2 capture.", "err");
       return null;
     }
     const [holdRes, ohlcvRes] = await Promise.all([
@@ -4767,18 +4853,27 @@ async function fetchLiveSolscanOverlayBrowser(mint, signal) {
       }
       const cMeta = creator ? acctMeta.get(creator) : null;
       const cFunderRaw = cMeta?.fundedBy || null;
-      const cFunderPub = cFunderRaw && isCexTag(acctMeta.get(cFunderRaw));
+      const cFunderMeta = cFunderRaw ? acctMeta.get(cFunderRaw) : null;
+      const cFunderPub = cFunderRaw && isCexTag(cFunderMeta);
       const cPrivateFunder = cFunderRaw && !cFunderPub ? cFunderRaw : null;
+      const cIgnoredFunder = cFunderPub ? cFunderRaw : null;
+      const cIgnoredFunderLabel = cFunderPub ? (cFunderMeta?.label || "Known CEX/Bridge Hot Wallet") : null;
       const directFunded = creator && !isCexTag(cMeta) ? nodes.filter((n) => n.wallet !== creator && n.fundedBy === creator && n.ownerOnCurve) : [];
       const sharedFunded = creator && cPrivateFunder ? nodes.filter((n) => n.wallet !== creator && (n.fundedBy === cPrivateFunder || n.wallet === cPrivateFunder) && n.ownerOnCurve) : [];
       const linkedSet = new Map();
       for (const x of [...directFunded, ...sharedFunded]) linkedSet.set(x.wallet, x.pct);
+      const isSerial = (cMeta?.tags || []).some((t) => /serial[_ -]?token[_ -]?creator/i.test(String(t)));
       const creatorLink = creator ? {
         creator, creatorShort: shortAddr(creator), createTx: metaRes?.data?.create_tx || null,
-        isSerialCreator: (cMeta?.tags || []).some((t) => /serial[_ -]?token[_ -]?creator/i.test(String(t))),
-        directFundedHolders: directFunded, sharedFunderHolders: sharedFunded, creatorFundedPdas: [],
+        isSerialCreator: isSerial,
+        creatorIgnoredPublicFunder: cIgnoredFunder,
+        creatorIgnoredPublicFunderLabel: cIgnoredFunderLabel,
+        directFundedHolders: directFunded, sharedFunderHolders: sharedFunded,
+        creatorFundedPdas: [], verifiedPdas: [], unverifiedPdas: [], unverifiedPdaPct: 0, unverifiedPdaWarning: false,
         linkedHolderCount: linkedSet.size, linkedPct: Math.round([...linkedSet.values()].reduce((a, b) => a + b, 0) * 100) / 100,
-        detected: linkedSet.size > 0, proofTxs: [metaRes?.data?.create_tx, ...directFunded.map((x) => x.fundedByTx), ...sharedFunded.map((x) => x.fundedByTx)].filter(isSafeSolscanTx)
+        detected: linkedSet.size > 0,
+        severity: linkedSet.size > 0 ? "CRITICAL" : isSerial ? "WARN" : "NONE",
+        proofTxs: [metaRes?.data?.create_tx, ...directFunded.map((x) => x.fundedByTx), ...sharedFunded.map((x) => x.fundedByTx)].filter(isSafeSolscanTx)
       } : null;
       const collapsed = clusters.reduce((a, c) => a + (c.walletCount - 1), 0);
       const verdict = creatorLink?.detected || clusters.some((c) => c.walletCount >= 3) ? "CABAL_ALERT" : clusters.length > 0 ? "COORDINATED_OBSERVATION" : nodes.filter((n) => n.fundedBy).length >= 2 ? "INDEPENDENT_PASS" : "UNAVAILABLE";
@@ -4868,26 +4963,22 @@ function renderL2RadarTable(radar, badgeText) {
   }
 }
 
-let _l2PackVerifyCache = null;
-function verifyL2ProofPackRuntime(forceRecheck = false) {
-  if (_l2PackVerifyCache && !forceRecheck) return _l2PackVerifyCache;
+function verifyL2ProofPackRuntime() {
+  // v1.4.7 P1-5: NEVER return a stale cached verification result — always recompute SHA-256 over the live object!
   const pack = typeof globalThis !== "undefined" ? globalThis.SolScopeLiveL2Proofs : null;
   if (!pack || typeof pack !== "object" || !pack.packSha256) {
-    _l2PackVerifyCache = { ok: false, pack: null, packSha256: null, reason: "missing_pack" };
-    return _l2PackVerifyCache;
+    return { ok: false, pack: null, packSha256: null, reason: "missing_pack" };
   }
   const SB = typeof globalThis !== "undefined" ? globalThis.SolScopeBundle : null;
   const canonFn = SB?.canonicalJson;
   const shaFn = SB?.sha256Hex || sha256HexSync;
   if (typeof canonFn !== "function" || typeof shaFn !== "function") {
-    _l2PackVerifyCache = { ok: false, pack: null, packSha256: pack.packSha256, reason: "canonicalizer_missing" };
-    return _l2PackVerifyCache;
+    return { ok: false, pack: null, packSha256: pack.packSha256, reason: "canonicalizer_missing" };
   }
   const { packSha256, ...core } = pack;
   const recomputed = shaFn(canonFn(core));
   const ok = recomputed === packSha256;
-  _l2PackVerifyCache = { ok, pack: ok ? pack : null, packSha256, recomputed, reason: ok ? "verified" : "sha256_mismatch" };
-  return _l2PackVerifyCache;
+  return { ok, pack: ok ? pack : null, packSha256, recomputed, reason: ok ? "verified" : "sha256_mismatch" };
 }
 
 function restoreVerifiedL2Radar() {
@@ -4929,6 +5020,8 @@ if (typeof document !== "undefined") {
     setTimeout(() => { try { $("byokSolscanInput")?.focus(); } catch {} }, 120);
   });
 
+  let byokEpoch = 0;
+  let byokProbeAbort = null;
   $("byokApplyBtn")?.addEventListener("click", async () => {
     const inp = $("byokSolscanInput");
     const btn = $("byokApplyBtn");
@@ -4937,13 +5030,17 @@ if (typeof document !== "undefined") {
       setByokUiStatus("Key too short — paste a valid Solscan Pro API v2 JWT/token (>= 16 chars).", "err");
       return;
     }
+    const epoch = ++byokEpoch;
+    if (byokProbeAbort) { try { byokProbeAbort.abort(); } catch {} }
+    byokProbeAbort = new AbortController();
     const b = $("solscanLiveStatusBadge");
     if (b) { b.textContent = "VERIFYING BYOK KEY…"; b.className = "badge b-warn"; }
     if (btn) { btn.disabled = true; btn.textContent = "Verifying…"; }
     setByokUiStatus("Probing Solscan Pro API v2 (/v2.0/token/trending?limit=1) before activating BYOK…", "");
     try {
-      const r = await fetch("https://pro-api.solscan.io/v2.0/token/trending?limit=1", { headers: { token: val } });
+      const r = await fetch("https://pro-api.solscan.io/v2.0/token/trending?limit=1", { headers: { token: val }, signal: byokProbeAbort.signal });
       const d = await r.json().catch(() => null);
+      if (epoch !== byokEpoch) return;
       if (!r.ok || d?.success === false) {
         byokSolscanKey = null;
         if (b) { b.textContent = `BYOK REJECTED (${r.status})`; b.className = "badge b-danger"; }
@@ -4956,15 +5053,20 @@ if (typeof document !== "undefined") {
       setByokUiStatus("Solscan Pro v2 HTTP 200 verified! Key kept in JS memory only (never stored in localStorage/sessionStorage).", "ok");
       if (lastTokenReport?.mint && !lastTokenReport.isFixture) runLiveMainnetInspect(lastTokenReport.mint);
     } catch (e) {
+      if (epoch !== byokEpoch) return;
       byokSolscanKey = null;
       if (b) { b.textContent = "BYOK PROBE ERROR"; b.className = "badge b-danger"; }
       setByokUiStatus(`BYOK verification failed (${e.message || "network error"}) — key not activated.`, "err");
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "Enable Live BYOK"; }
+      if (epoch === byokEpoch && btn) { btn.disabled = false; btn.textContent = "Enable Live BYOK"; }
     }
   });
 
   $("byokClearBtn")?.addEventListener("click", () => {
+    byokEpoch++;
+    if (byokProbeAbort) { try { byokProbeAbort.abort(); } catch {} byokProbeAbort = null; }
+    const btn = $("byokApplyBtn");
+    if (btn) { btn.disabled = false; btn.textContent = "Enable Live BYOK"; }
     byokSolscanKey = null;
     const inp = $("byokSolscanInput");
     if (inp) inp.value = "";

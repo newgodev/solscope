@@ -98,8 +98,46 @@ export function getRpcEndpoints(customRpcUrl, { allowPublicFallback = false } = 
  * @param {Array<any>} params
  * @param {{ rpcUrl?: string, timeoutMs?: number, maxRetriesPerEndpoint?: number, skipBlockedMethods?: boolean }} [opts]
  */
+function isBlockedPrivateHost(hostname) {
+  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true;
+  if (h === "::1" || h === "::" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("::ffff:")) return true;
+  if (/^(0x[0-9a-f]+|0[0-7]+|\d+)$/.test(h)) return true;
+  const parts = h.split(".");
+  if (parts.length === 4 && parts.every((p) => /^(0x[0-9a-f]+|0[0-7]*|\d+)$/.test(p))) {
+    const nums = parts.map((p) => (p.startsWith("0x") ? parseInt(p, 16) : p.length > 1 && p.startsWith("0") ? parseInt(p, 8) : parseInt(p, 10)));
+    const [a, b] = nums;
+    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) return true;
+  }
+  return false;
+}
+
+export function validateRpcEndpointUrl(rawUrl, { allowLocalRpc = false } = {}) {
+  const s = String(rawUrl || "").trim();
+  if (!s || /[\r\n\0]/.test(s)) throw new Error("Invalid RPC URL (empty or control characters)");
+  let u;
+  try { u = new URL(s); } catch { throw new Error("Invalid RPC URL syntax"); }
+  if (u.protocol !== "https:" && !(allowLocalRpc && u.protocol === "http:")) {
+    throw new Error(`Unsupported RPC URL protocol "${u.protocol}" (https required)`);
+  }
+  if (!allowLocalRpc && isBlockedPrivateHost(u.hostname)) {
+    throw new Error(`Blocked private/loopback RPC host "${u.hostname}"`);
+  }
+  return u.toString();
+}
+
 export async function rpcCall(method, params, opts = {}) {
-  const endpoints = getRpcEndpoints(opts.rpcUrl, { allowPublicFallback: Boolean(opts.allowPublicFallback) });
+  const rawEndpoints = getRpcEndpoints(opts.rpcUrl, { allowPublicFallback: Boolean(opts.allowPublicFallback) });
+  const endpoints = [];
+  for (const ep of rawEndpoints) {
+    try {
+      endpoints.push(validateRpcEndpointUrl(ep, { allowLocalRpc: Boolean(opts.allowLocalRpc) }));
+    } catch (err) {
+      if (rawEndpoints.length === 1) {
+        return { ok: false, error: err.message, endpoint: redactRpcUrl(ep), latencyMs: 0, attempts: [{ endpoint: redactRpcUrl(ep), ok: false, error: err.message }] };
+      }
+    }
+  }
   const timeoutMs = opts.timeoutMs ?? 8000;
   const maxRetries = opts.maxRetriesPerEndpoint ?? 1;
   const attempts = [];
@@ -127,8 +165,12 @@ export async function rpcCall(method, params, opts = {}) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          redirect: "manual",
           signal: AbortSignal.timeout(timeoutMs)
         });
+        if (res.status >= 300 && res.status < 400) {
+          throw new Error(`RPC HTTP redirect (${res.status}) blocked for egress safety`);
+        }
 
         const latencyMs = Date.now() - t0;
         const retryAfterHeader = res.headers.get("retry-after");
@@ -353,7 +395,7 @@ export async function fetchSignaturesForAddressRpc(address, { limit = 25, rpcUrl
  * SystemProgram first-SOL funder transfers without paid indexer keys.
  */
 export async function fetchParsedTransactionRpc(signature, { rpcUrl, timeoutMs = 4500 } = {}) {
-  const res = await rpcCall(
+  let res = await rpcCall(
     "getTransaction",
     [signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }],
     {
@@ -362,6 +404,17 @@ export async function fetchParsedTransactionRpc(signature, { rpcUrl, timeoutMs =
       maxRetriesPerEndpoint: 0
     }
   );
+  if (!res.ok && /Transaction version/i.test(String(res.error || ""))) {
+    res = await rpcCall(
+      "getTransaction",
+      [signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }],
+      {
+        rpcUrl,
+        timeoutMs,
+        maxRetriesPerEndpoint: 0
+      }
+    );
+  }
   if (!res.ok) {
     return { ok: false, transaction: null, endpoint: null, latencyMs: 0, error: res.error };
   }

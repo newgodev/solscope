@@ -256,6 +256,22 @@ export function compactReportForMcp(report, tradeUsd = 1000) {
 }
 
 export async function handleMcpRequest(msg, deps = {}) {
+  // v1.4.7 P1-6: Full JSON-RPC 2.0 batch support (suppressing response when all entries are notifications)
+  if (Array.isArray(msg)) {
+    if (msg.length === 0) {
+      return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 empty batch" } };
+    }
+    if (msg.length > 50) {
+      return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "JSON-RPC 2.0 batch exceeds maximum of 50 requests" } };
+    }
+    const results = [];
+    for (const item of msg) {
+      const r = await handleMcpRequest(item, deps);
+      if (r !== null) results.push(r);
+    }
+    return results.length > 0 ? results : null;
+  }
+
   const inspectFn = deps.inspectToken || inspectToken;
   const programFn = deps.inspectProgram || inspectProgram;
   const scanFn = deps.scanTokens || scanTokens;
@@ -585,7 +601,7 @@ export async function handleMcpRequest(msg, deps = {}) {
         return {
           jsonrpc: "2.0",
           id: msg.id,
-          error: { code: -32601, message: `Method not found: ${msg.method}` }
+          error: { code: -32601, message: `Method not found: ${String(msg.method).slice(0, 128)}` }
         };
     }
   } catch (err) {
@@ -600,10 +616,13 @@ export async function handleMcpRequest(msg, deps = {}) {
   }
 }
 
+const MCP_MAX_FRAME_BYTES = 1024 * 1024; // 1 MiB strict cap
+const MCP_MAX_HEADER_BYTES = 8192;
+
 export function startMcpStdioServer(deps = {}) {
   const input = deps.input || process.stdin;
   const output = deps.output || process.stdout;
-  let buffer = "";
+  let buf = Buffer.alloc(0);
 
   const writeResponse = (resp, useHeaders) => {
     if (!resp) return;
@@ -615,57 +634,97 @@ export function startMcpStdioServer(deps = {}) {
     }
   };
 
+  const looksLikeHeaderFrame = (b) => {
+    let i = 0;
+    while (i < b.length && (b[i] === 0x0d || b[i] === 0x0a)) i++;
+    if (i >= b.length) return false;
+    if (b[i] === 0x7b || b[i] === 0x5b) return false;
+    const nl = b.indexOf(0x0a, i);
+    const probe = b.subarray(i, nl === -1 ? Math.min(b.length, i + 128) : nl).toString("utf8");
+    return /^[A-Za-z][A-Za-z0-9-]*\s*:/.test(probe);
+  };
+
   const processBuffer = async () => {
-    while (buffer.length > 0) {
-      if (buffer.startsWith("Content-Length:")) {
-        const headerEnd = buffer.indexOf("\r\n\r\n");
-        if (headerEnd === -1) return;
-        const header = buffer.slice(0, headerEnd);
-        const match = /Content-Length:\s*(\d+)/i.exec(header);
-        if (!match) {
-          buffer = buffer.slice(headerEnd + 4);
+    while (buf.length > 0) {
+      let trimStart = 0;
+      while (trimStart < buf.length && (buf[trimStart] === 0x0d || buf[trimStart] === 0x0a)) trimStart++;
+      if (trimStart > 0) buf = buf.subarray(trimStart);
+      if (buf.length === 0) return;
+
+      if (looksLikeHeaderFrame(buf)) {
+        const sep = buf.indexOf("\r\n\r\n");
+        if (sep === -1) {
+          if (buf.length > MCP_MAX_HEADER_BYTES) {
+            buf = Buffer.alloc(0);
+            writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "MCP header block exceeds 8 KiB limit" } }, true);
+          }
+          return;
+        }
+        const headerStr = buf.subarray(0, sep).toString("utf8");
+        const headerLines = headerStr.split(/\r?\n/);
+        const clValues = [];
+        let malformedHeader = false;
+        for (const hl of headerLines) {
+          const colon = hl.indexOf(":");
+          if (colon <= 0) { malformedHeader = true; break; }
+          const k = hl.slice(0, colon).trim().toLowerCase();
+          const v = hl.slice(colon + 1).trim();
+          if (k === "content-length") clValues.push(v);
+        }
+        const bodyStart = sep + 4;
+        if (malformedHeader || clValues.length !== 1 || !/^\d+$/.test(clValues[0])) {
+          buf = buf.subarray(bodyStart);
+          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid or missing Content-Length header" } }, true);
           continue;
         }
-        const len = Number(match[1]);
-        const bodyStart = headerEnd + 4;
-        if (Buffer.byteLength(buffer.slice(bodyStart), "utf8") < len) return;
-        const rawBuf = Buffer.from(buffer.slice(bodyStart), "utf8");
-        const msgStr = rawBuf.subarray(0, len).toString("utf8");
-        buffer = rawBuf.subarray(len).toString("utf8");
+        const len = Number(clValues[0]);
+        if (!Number.isSafeInteger(len) || len <= 0 || len > MCP_MAX_FRAME_BYTES) {
+          buf = buf.subarray(bodyStart);
+          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Content-Length ${clValues[0]} out of allowed range (1..${MCP_MAX_FRAME_BYTES})` } }, true);
+          continue;
+        }
+        if (buf.length - bodyStart < len) return;
+        const msgStr = buf.subarray(bodyStart, bodyStart + len).toString("utf8");
+        buf = buf.subarray(bodyStart + len);
         try {
           const parsed = JSON.parse(msgStr);
           const resp = await handleMcpRequest(parsed, deps);
           writeResponse(resp, true);
         } catch (err) {
-          writeResponse(
-            { jsonrpc: "2.0", id: null, error: { code: -32700, message: `Parse error: ${err.message}` } },
-            true
-          );
+          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: `Parse error: ${err.message}` } }, true);
         }
       } else {
-        const nl = buffer.indexOf("\n");
-        if (nl === -1) return;
-        const line = buffer.slice(0, nl).trim();
-        buffer = buffer.slice(nl + 1);
+        const nl = buf.indexOf(0x0a);
+        if (nl === -1) {
+          if (buf.length > MCP_MAX_FRAME_BYTES) {
+            buf = Buffer.alloc(0);
+            writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Line frame exceeds ${MCP_MAX_FRAME_BYTES} byte limit` } }, false);
+          }
+          return;
+        }
+        if (nl > MCP_MAX_FRAME_BYTES) {
+          buf = buf.subarray(nl + 1);
+          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Line frame exceeds ${MCP_MAX_FRAME_BYTES} byte limit` } }, false);
+          continue;
+        }
+        const line = buf.subarray(0, nl).toString("utf8").trim();
+        buf = buf.subarray(nl + 1);
         if (!line) continue;
         try {
           const parsed = JSON.parse(line);
           const resp = await handleMcpRequest(parsed, deps);
           writeResponse(resp, false);
         } catch (err) {
-          writeResponse(
-            { jsonrpc: "2.0", id: null, error: { code: -32700, message: `Parse error: ${err.message}` } },
-            false
-          );
+          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: `Parse error: ${err.message}` } }, false);
         }
       }
     }
   };
 
   let chain = Promise.resolve();
-  input.setEncoding("utf8");
   input.on("data", (chunk) => {
-    buffer += chunk;
+    const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+    buf = Buffer.concat([buf, b]);
     chain = chain.then(processBuffer);
   });
   return { flush: () => chain };

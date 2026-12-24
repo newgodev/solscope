@@ -83,7 +83,7 @@ test("BUG-5 & /live route: HTTP /api/lazorkit-guard accepts mock=1 SOLC (200) an
     const liveRes = await fetch(`http://127.0.0.1:${port}/live/`);
     assert.equal(liveRes.status, 200);
     const liveHtml = await liveRes.text();
-    assert.match(liveHtml, /v1\.4\.6/);
+    assert.match(liveHtml, /v1\.4\.7/);
   } finally {
     await new Promise((r) => server.close(r));
   }

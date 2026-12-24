@@ -530,15 +530,30 @@ export function computeExecutionRisk({
     }
   }
 
-  // 7. Jupiter Verification signal
+  // 7. Jupiter Verification signal (v1.4.7 P1-1: monotonic fail-closed on HTTP 429 / unavailable!)
+  const KNOWN_CANONICAL_VERIFIED = new Set([
+    ...REGULATED_STABLECOIN_MINTS,
+    ...REGULATED_RWA_MINTS,
+    ...KNOWN_LST_MINTS,
+    "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", // RAY
+    "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", // BONK
+    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"  // JUP
+  ]);
+  const jupUnavailable = Boolean(jupiterMeta && jupiterMeta.unavailable === true);
   if (jupiterMeta && !jupiterMeta.isVerified && !mintInfo.isNativeWrappedSol) {
-    addFactor(
-      "unverified-token",
-      "medium",
-      8,
-      "Not on Jupiter Verified List",
-      "Token is not flagged as verified on Jupiter Tokens v2 — verify mint address carefully against impersonators."
-    );
+    if (jupUnavailable && KNOWN_CANONICAL_VERIFIED.has(mintInfo.mint)) {
+      // Canonical known mint: do not penalize rate-limit on already-canonical mint
+    } else {
+      addFactor(
+        "unverified-token",
+        "medium",
+        8,
+        jupUnavailable ? "Jupiter Verification Unavailable (Fail-Closed)" : "Not on Jupiter Verified List",
+        jupUnavailable
+          ? "Jupiter Tokens v2 returned unavailable/HTTP 429 — conservative +8 unverified-token risk retained (missing telemetry never lowers risk)."
+          : "Token is not flagged as verified on Jupiter Tokens v2 — verify mint address carefully against impersonators."
+      );
+    }
   }
 
   const hasMalformedExtension = extensions.some((e) => Boolean(e && e.decodeError));
@@ -549,7 +564,8 @@ export function computeExecutionRisk({
   if (!hasHolders) missingTelemetry.push("holders");
   if (!hasPools) missingTelemetry.push("pools");
   if (!hasSlippage) missingTelemetry.push("slippage");
-  const telemetryCoverage = { hasHolders, hasPools, hasSlippage, coveredCount: 3 - missingTelemetry.length, totalCount: 3, missing: missingTelemetry };
+  if (jupUnavailable) missingTelemetry.push("jupiter-meta");
+  const telemetryCoverage = { hasHolders, hasPools, hasSlippage, hasJupiterMeta: !jupUnavailable, coveredCount: 3 - [hasHolders, hasPools, hasSlippage].filter((x) => !x).length, totalCount: 3, missing: missingTelemetry };
 
   const clampedScore = Math.max(0, Math.min(100, Math.round(hasMalformedExtension ? Math.max(score, 55) : score)));
   let tier = "LOW";

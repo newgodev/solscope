@@ -1,10 +1,10 @@
-// SolScope v1.4.6 — SHA-256 Verified Live Solscan Pro API v2 Level 2 Mainnet Proof Pack
+// SolScope v1.4.7 — SHA-256 Verified Live Solscan Pro API v2 Level 2 Mainnet Proof Pack
 // GENERATED from fixtures/live-solscan-captures/solscan-l2-proofs.json — ZERO API KEYS OR SECRETS.
 (function (root) {
   "use strict";
   root.SolScopeLiveL2Proofs = {
   "schema": "solscope.live-solscan-l2-proofs.v1",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "source": "SOLSCAN_PRO_L2_VERIFIED_CAPTURE",
   "capturedAtUtc": "2026-12-24T07:09:19.806Z",
   "planTier": "Solscan Pro API v2 Level 2 (150M CU / 1,000 rpm)",
@@ -503,9 +503,11 @@
             "ignoredFunder": null,
             "ignoredFunderLabel": null,
             "ownerOnCurve": false,
-            "ownerType": "unverified-pda",
+            "ownerType": "verified-protocol-pda",
             "pdaKind": "self-owned-token-escrow",
-            "label": null
+            "label": null,
+            "pdaControllerProgram": "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m",
+            "pdaControllerLabel": "Streamflow"
           },
           {
             "wallet": "97cXgRj9KSnvaQ49Vnd2TA9u4jzxH6cwr6jVbfqEbDdn",
@@ -1028,7 +1030,7 @@
           }
         ]
       },
-      "snapshotSha256": "d0260206b742efdd1b08e7c9530568e519b1dec9443ad2486c66f003fd9e6377"
+      "snapshotSha256": "4c1cc8a72bee629cbbeabf9aed241af64357f1f2d5c77170fbf8459b998f3f12"
     },
     "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump": {
       "key": "JUNE",
@@ -4086,6 +4088,6 @@
     ],
     "radarSha256": "c9553bab3de83b09dbd74556496266449d2ee82d1dd4cf026d3a0a596cadb67b"
   },
-  "packSha256": "8afe8a2d08493968b22fbfa885ae1ee34d88100395b0e960c6fc4092f6817e18"
+  "packSha256": "b0770a3f7ee633fbf2cc0d58ecb4f05b5e22172590aca033ee9ecb031cfebf31"
 };
 })(typeof globalThis !== "undefined" ? globalThis : this);

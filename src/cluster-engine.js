@@ -503,7 +503,8 @@ export function buildWalletClusterGraph({
     // Tier A (verified-protocol-pda): owning/init program is verified in VERIFIED_PROTOCOL_REGISTRY (e.g. Streamflow, Squads, Jupiter Lock).
     // Tier B (unverified-off-curve-pda): custom/unknown program PDA — excluded from EOA merges, BUT flagged with an amber warning and NEVER green-washed!
     const isVerifiedProtocolPda = (n) => {
-      if (n.ownerType === "verified-protocol-pda" || n.ownerType === "multisig-pda") return true;
+      // v1.4.7 P0-4: NEVER trust a bare ownerType string alone ??require a verified registry program ID or known signer PDA!
+      if (n.wallet && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, n.wallet)) return true;
       const pid = n.pdaControllerProgram;
       if (pid && (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pid) || Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms, pid))) {
         return true;
@@ -567,14 +568,28 @@ export function buildWalletClusterGraph({
               fundedByTx: n.wallet === creatorPrivateFunder ? creatorProfile.fundedByTx || null : n.fundedByTx || null
             }));
 
-    // Union ALL creator-linked EOA holders (including direct-funded + shared-funder + creatorNode when present)
-    const linkedEoaWallets = [
-      ...new Set([
-        ...(creatorNode && creatorNode.ownerOnCurve ? [creatorNode.wallet] : []),
-        ...directFundedHolders.map((x) => x.wallet),
-        ...sharedFunderHolders.map((x) => x.wallet)
-      ])
-    ];
+    // v1.4.7 P1-7: Transitive closure over directed creator -> A -> B -> ... EOA funding chains!
+    const transitiveFundedHolders = [];
+    const seenLinkedWallets = new Set([
+      ...(creatorNode && creatorNode.ownerOnCurve ? [creatorNode.wallet] : []),
+      ...directFundedHolders.map((x) => x.wallet),
+      ...sharedFunderHolders.map((x) => x.wallet)
+    ]);
+    if (!creatorIsPublicInfra && seenLinkedWallets.size > 0) {
+      const frontier = [...seenLinkedWallets];
+      while (frontier.length > 0) {
+        const parentW = frontier.shift();
+        for (const n of nodes) {
+          if (!n.ownerOnCurve || n.wallet === cAddr || seenLinkedWallets.has(n.wallet)) continue;
+          if (n.fundedBy === parentW) {
+            seenLinkedWallets.add(n.wallet);
+            frontier.push(n.wallet);
+            transitiveFundedHolders.push({ wallet: n.wallet, short: n.short, pct: n.pct, fundedBy: parentW, fundedByTx: n.fundedByTx || null, role: "transitive-descendant" });
+          }
+        }
+      }
+    }
+    const linkedEoaWallets = [...seenLinkedWallets];
     if (linkedEoaWallets.length >= 2) {
       const edgeType = directFundedHolders.length > 0 ? "creator-funded-holder" : "creator-shared-funder";
       for (let i = 0; i < linkedEoaWallets.length - 1; i++) {
@@ -586,9 +601,9 @@ export function buildWalletClusterGraph({
       }
     }
 
-    const detected = directFundedHolders.length > 0 || sharedFunderHolders.length > 0;
+    const detected = directFundedHolders.length > 0 || sharedFunderHolders.length > 0 || transitiveFundedHolders.length > 0;
     const uniqueLinkedMap = new Map();
-    for (const x of [...directFundedHolders, ...sharedFunderHolders]) uniqueLinkedMap.set(x.wallet, x.pct);
+    for (const x of [...directFundedHolders, ...sharedFunderHolders, ...transitiveFundedHolders]) uniqueLinkedMap.set(x.wallet, x.pct);
     const linkedPct = detected
       ? round2([...uniqueLinkedMap.values()].reduce((acc, v) => acc + v, creatorInTopHolders ? creatorHoldingPct : 0))
       : 0;
@@ -599,6 +614,7 @@ export function buildWalletClusterGraph({
           creatorProfile.fundedByTx,
           ...directFundedHolders.map((x) => x.fundedByTx),
           ...sharedFunderHolders.map((x) => x.fundedByTx),
+          ...transitiveFundedHolders.map((x) => x.fundedByTx),
           ...creatorFundedPdas.map((x) => x.fundedByTx)
         ].filter(Boolean)
       )
@@ -628,6 +644,7 @@ export function buildWalletClusterGraph({
       unverifiedPdaWarning,
       directFundedHolders,
       sharedFunderHolders,
+      transitiveFundedHolders,
       linkedHolderCount: uniqueLinkedMap.size,
       linkedPct,
       detected,
