@@ -4,7 +4,7 @@
 
 [![Live Browser Scanner](https://img.shields.io/badge/Live_App-GitHub_Pages-14F195?style=for-the-badge)](https://newgodev.github.io/solscope/)
 [![30s Judge Tour](https://img.shields.io/badge/30s_Judge_Tour-Interactive-F59E0B?style=for-the-badge)](https://newgodev.github.io/solscope/?tour=judge)
-[![150s Launch Film](https://img.shields.io/badge/Launch_Film-150s_1080p-00D1FF?style=for-the-badge)](https://newgodev.github.io/solscope/demo.mp4)
+[![74s Launch Film](https://img.shields.io/badge/Launch_Film-74s_1080p-00D1FF?style=for-the-badge)](https://newgodev.github.io/solscope/demo.mp4)
 [![Pitch Deck](https://img.shields.io/badge/Pitch_Deck-6_Slides_PDF-9945FF?style=for-the-badge)](https://newgodev.github.io/solscope/deck.pdf)
 [![Mainnet Casebook](https://img.shields.io/badge/Casebook-Mainnet_Evidence-F59E0B?style=for-the-badge)](docs/MAINNET_CASEBOOK.md)
 [![Tests](https://img.shields.io/badge/Tests-365%2F365_PASS-14F195?style=for-the-badge)](#verification--security-hardening)
