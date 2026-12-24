@@ -1,4 +1,4 @@
-// SolScope v1.4.3 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall
+// SolScope v1.4.4 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall
 // 0 npm deps · 0 unsafe DOM sinks · Direct browser CORS Solana JSON-RPC + DexScreener + RugCheck + Jupiter Lite
 // Classic-script compatible on purpose: the pure helpers above renderTradeTicket() are executed inside
 // Node vm.runInNewContext by the test suites, so this file never uses module syntax or top-level Web APIs.
@@ -2686,7 +2686,7 @@ function nextTourIndex(current, delta) {
 }
 
 // --- Browser audit-bundle layer bodies (sealed by docs/audit-bundle.js SolScopeBundle.sealAuditBundle) ---
-const APP_VERSION = "1.4.3";
+const APP_VERSION = "1.4.4";
 const DRN_RULE_IDS = ["DRN-001", "DRN-002", "DRN-003", "DRN-004", "DRN-005", "DRN-006", "DRN-007", "DRN-008"];
 function buildBrowserBundleLayers(state) {
   const st = state || {};
@@ -2903,7 +2903,7 @@ function renderAnalystBrief(rep) {
   for (const g of gaps.slice(0, 5)) gBox.appendChild(h("div", { class: "analyst-row r-gap" }, g));
 
   lastAnalystMarkdown = [
-    `# SolScope v1.4.3 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
+    `# SolScope v1.4.4 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
     `Mint: ${rep.mint} | Generated: ${nowIso}`,
     "", "## 1. Observed On-Chain Facts", ...facts.map((f) => `- **${f.q}** ${f.s} [${f.c}]`),
     "", "## 2. Risk Inference (Separated)", ...infs.map((x) => `- ${x}`),

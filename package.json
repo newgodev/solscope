@@ -1,6 +1,6 @@
 {
   "name": "solscope",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "Full-Stack Zero-API-Key, Zero-Dependency Solana Pre-Execution Firewall: Token-2022 TLV Decode, Live Wallet-Cluster SVG Graph, Pre-Sign Tx Drainer Guard, 16-Rule 5-State Signals, Enforceable Agent Policy Gate, Hash-Linked Audit Bundle, Solscan Pro v2 + Birdeye Hybrid & 9-Tool MCP",
   "type": "module",
   "license": "MIT",

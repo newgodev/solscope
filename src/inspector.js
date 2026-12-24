@@ -196,6 +196,8 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
       h.accountLabel = ssMeta.accountLabel || h.knownLabel || null;
       h.accountTags = ssMeta.accountTags || [];
       h.fundedBy = ssMeta.fundedBy || null;
+      h.fundedByTx = ssMeta.fundedByTx || null;
+      h.fundedByMeta = h.fundedBy && solscanAcctMeta?.get(h.fundedBy) ? solscanAcctMeta.get(h.fundedBy) : null;
       if (!h.knownLabel && ssMeta.accountLabel) h.knownLabel = ssMeta.accountLabel;
     } else {
       h.accountLabel = h.knownLabel || null;

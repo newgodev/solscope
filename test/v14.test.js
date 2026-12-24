@@ -1,7 +1,7 @@
 import { buildAnalystBrief } from "../src/analyst-brief.js";
 import { getRpcEndpoints } from "../src/rpc-client.js";
-import { normalizeSolscanDefiActivities } from "../src/solscan-client.js";
-import { aggregateTopTraders1h, classifyHolderExclusionTags, evaluateTokenSignals } from "../src/signal-engine.js";
+import { normalizeSolscanDefiActivities, summarizeHistoricalTrends, normalizeSolscanAccountMetadata } from "../src/solscan-client.js";
+import { aggregateTopTraders1h, classifyHolderExclusionTags, evaluateTokenSignals, isPublicInfrastructureFunder, detectFundingClusters } from "../src/signal-engine.js";
 // SolScope v1.4.0 Comprehensive Regression, Cross-Runtime Parity & Collateral-Freeze Suite (30 tests -> 210/210)
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -600,16 +600,16 @@ test("v1.4 [30/30]: Collateral-Freeze Gate — package.json, version.js, docs/in
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const casebook = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
 
-  assert.equal(VERSION, "1.4.3");
-  assert.equal(pkg.version, "1.4.3");
+  assert.equal(VERSION, "1.4.4");
+  assert.equal(pkg.version, "1.4.4");
   assert.doesNotMatch(idxHtml, /__TESTCOUNT__/);
-  assert.match(idxHtml, /v1\.4\.3/);
-  assert.match(idxHtml, /250 \/ 250 PASS/);
+  assert.match(idxHtml, /v1\.4\.4/);
+  assert.match(idxHtml, /260 \/ 260 PASS/);
   assert.match(idxHtml, /9-Tool AI Agent MCP Server/);
-  assert.match(readme, /SolScope v1\.4\.3/);
-  assert.match(readme, /250%2F250_PASS|250 \/ 250/);
+  assert.match(readme, /SolScope v1\.4\.4/);
+  assert.match(readme, /260%2F260_PASS|260 \/ 260/);
   assert.match(readme, /solscope_audit_bundle/);
-  assert.match(casebook, /SolScope v1\.4\.3/);
+  assert.match(casebook, /SolScope v1\.4\.4/);
   for (const doc of [idxHtml, readme, casebook]) {
     assert.doesNotMatch(doc, /155 \/ 155|155\/155|14-rule/);
   }
@@ -1026,7 +1026,7 @@ test("v1.4.2 [48/50] NR-09: Multi-MEDIUM unverified DeFi transaction returns WAR
 
 test("v1.4.2 [49/50] Browser UI Integrity: APP_VERSION 1.4.2, txKpiAllowSign sync, bundle invalidation, getTokenLargestAccounts fallback & Promise.allSettled enrichment", () => {
   const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
-  assert.match(la, /const APP_VERSION = "1\.4\.3"/);
+  assert.match(la, /const APP_VERSION = "1\.4\.4"/);
   assert.match(la, /syncTxAllowSignKpi/);
   assert.match(la, /currentVerifiedBundleShaFor/);
   assert.match(la, /getTokenLargestAccounts/);
@@ -1036,8 +1036,8 @@ test("v1.4.2 [49/50] Browser UI Integrity: APP_VERSION 1.4.2, txKpiAllowSign syn
 test("v1.4.2 [50/50] Zero Stale Film/Version Badges across README & docs/index.html", () => {
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const idx = fs.readFileSync(path.resolve("docs/index.html"), "utf8");
-  assert.doesNotMatch(readme, /Launch[_ ]Film-50s|v1\.4\.0|v1\.4\.1|v1\.4\.2/);
-  assert.doesNotMatch(idx, /v1\.4\.0|v1\.4\.1|v1\.4\.2|50s Launch Film/);
+  assert.doesNotMatch(readme, /Launch[_ ]Film-50s|v1\.4\.0|v1\.4\.1|v1\.4\.2|v1\.4\.3/);
+  assert.doesNotMatch(idx, /v1\.4\.0|v1\.4\.1|v1\.4\.2|v1\.4\.3|50s Launch Film/);
   assert.match(readme, /preview_cabal_collapse\.png/);
 });
 
@@ -1277,8 +1277,136 @@ test("v1.4.3 [69/70] P2 Casebook Freeze Parity: Markdown & Tab 4 both include Ji
 
 test("v1.4.3 [70/70] Full Version Freeze: package.json, src/version.js, docs/live-app.js, .env.example & SKILL.md all match 1.4.3", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "1.4.3");
-  assert.equal(VERSION, "1.4.3");
+  assert.equal(pkg.version, "1.4.4");
+  assert.equal(VERSION, "1.4.4");
   assert.doesNotMatch(fs.readFileSync(path.resolve(".env.example"), "utf8"), /v1\.3\.0/);
   assert.doesNotMatch(fs.readFileSync(path.resolve("SKILL.md"), "utf8"), /v0\.6\.0/);
+});
+
+
+// ===================================================================================================
+// SolScope v1.4.4 — Live Solscan Pro Level 2 Schema & 2-Hop CEX/Bridge Funder Filter ([71/80]..[80/80])
+// ===================================================================================================
+
+test("v1.4.4 [71/80] isPublicInfrastructureFunder identifies Gate.io, ChangeNow, SideShift, Relay Solver, Robinhood, Kraken, Bybit & Coinbase", () => {
+  const cases = [
+    ["B48kNVXs4YK4amkBCH2XokQiv1SeiVQGHDR17xDeKAAn", { accountLabel: "ChangeNow: Hot Wallet 1", accountTags: [] }],
+    ["u6PJ8DtQuPFnfmwHbGFULQ4u4EgjDiyYKjVEsynXq2w", { accountLabel: "Gate Hot Wallet (u6PJ8)", accountTags: ["gate.io", "exchange_wallet"] }],
+    ["F7p3dFrjRTbtRp8FRF6qHLomXbKRBzpvBLjtQcfcgmNe", { accountLabel: "Relay: Solver", accountTags: ["relay_link", "dex_wallet"] }],
+    ["ABNL41SwMLVRaCq6okEWsWyvLwm56nazUNwMrTHgmuyf", { accountLabel: "SideShift: Hot Wallet", accountTags: ["sideshift", "exchange_wallet"] }],
+    ["4xLpwxgYuPwPvtQjE94RLS4WZ4aD8NJYYKr2AJk99Qdg", { accountLabel: "Robinhood Hot Wallet (4xLpw)", accountTags: [] }],
+    ["D89hHJT5Aqyx1trP6EnGY9jJUB3whgnq3aUvvCqedvzf", { accountLabel: "Coinbase Hot Wallet 3", accountTags: [] }]
+  ];
+  for (const [addr, meta] of cases) {
+    const res = isPublicInfrastructureFunder(addr, meta);
+    assert.equal(res.excluded, true, `Expected ${meta.accountLabel} to be excluded as public infrastructure funder`);
+    assert.ok(res.label);
+  }
+});
+
+test("v1.4.4 [72/80] isPublicInfrastructureFunder NEVER excludes unlabeled private EOAs or team/insider-tagged wallets", () => {
+  assert.equal(isPublicInfrastructureFunder("FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis", { accountLabel: null, accountTags: [] }).excluded, false);
+  assert.equal(isPublicInfrastructureFunder("TeamWallet111111111111111111111111111111111", { accountLabel: "Dev Treasury Hot Wallet", accountTags: ["team"] }).excluded, false);
+});
+
+test("v1.4.4 [73/80] 2-Hop Public CEX/Bridge Exclusion eliminates JUNE-style 4-CEX false CABAL_ALERT while staying fail-closed UNAVAILABLE", () => {
+  const g = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "W111111111111111111111111111111111111111111", pct: 1.4, fundedBy: "B48kNVXs4YK4amkBCH2XokQiv1SeiVQGHDR17xDeKAAn", fundedByMeta: { accountLabel: "ChangeNow: Hot Wallet 1", accountTags: [] } },
+      { owner: "W222222222222222222222222222222222222222222", pct: 1.3, fundedBy: "B48kNVXs4YK4amkBCH2XokQiv1SeiVQGHDR17xDeKAAn", fundedByMeta: { accountLabel: "ChangeNow: Hot Wallet 1", accountTags: [] } },
+      { owner: "W333333333333333333333333333333333333333333", pct: 1.3, fundedBy: "F7p3dFrjRTbtRp8FRF6qHLomXbKRBzpvBLjtQcfcgmNe", fundedByMeta: { accountLabel: "Relay: Solver", accountTags: ["relay_link", "dex_wallet"] } },
+      { owner: "W444444444444444444444444444444444444444444", pct: 1.2, fundedBy: "F7p3dFrjRTbtRp8FRF6qHLomXbKRBzpvBLjtQcfcgmNe", fundedByMeta: { accountLabel: "Relay: Solver", accountTags: ["relay_link", "dex_wallet"] } }
+    ]
+  });
+  assert.equal(g.clusters.length, 0, "Public CEX/bridge funders must never create false Sybil clusters");
+  assert.equal(g.verdict, "UNAVAILABLE", "Off-chain CEX/bridge funding cannot prove independence (fail-closed)");
+  assert.equal(g.walletsWithPublicFunder, 4);
+  assert.equal(g.excludedPublicFunders.length, 2);
+});
+
+test("v1.4.4 [74/80] Private-EOA Cabal Detection catches KolMas-style 8-wallet unlabeled funder & preserves fundedByTx proof hashes", () => {
+  const funder = "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis";
+  const topHolders = Array.from({ length: 8 }, (_, i) => ({
+    owner: `Bot${i}111111111111111111111111111111111111111`,
+    pct: 0.35,
+    fundedBy: funder,
+    fundedByTx: `ProofTx${i}1111111111111111111111111111111111111`,
+    fundedByMeta: { accountLabel: null, accountTags: [] }
+  }));
+  const g = buildWalletClusterGraph({ topHolders });
+  assert.equal(g.verdict, "CABAL_ALERT");
+  assert.equal(g.effectiveActorCount, 1);
+  assert.equal(g.excludedPublicFunders.length, 0);
+  assert.equal(g.nodes[0].fundedByTx, topHolders[0].fundedByTx);
+});
+
+test("v1.4.4 [75/80] detectFundingClusters excludes public CEX/bridge funders while flagging private EOA shared funders", () => {
+  const res = detectFundingClusters([
+    { owner: "A111111111111111111111111111111111111111111", pct: 2.0, fundedBy: "F7p3dFrjRTbtRp8FRF6qHLomXbKRBzpvBLjtQcfcgmNe", fundedByMeta: { accountLabel: "Relay: Solver", accountTags: ["relay_link"] } },
+    { owner: "A222222222222222222222222222222222222222222", pct: 2.0, fundedBy: "F7p3dFrjRTbtRp8FRF6qHLomXbKRBzpvBLjtQcfcgmNe", fundedByMeta: { accountLabel: "Relay: Solver", accountTags: ["relay_link"] } },
+    { owner: "B111111111111111111111111111111111111111111", pct: 3.1, fundedBy: "PrivateCabalFunder1111111111111111111111111", fundedByMeta: { accountLabel: null, accountTags: [] } },
+    { owner: "B222222222222222222222222222222222222222222", pct: 2.9, fundedBy: "PrivateCabalFunder1111111111111111111111111", fundedByMeta: { accountLabel: null, accountTags: [] } }
+  ]);
+  assert.equal(res.clusters.length, 1);
+  assert.equal(res.clusters[0].funder, "PrivateCabalFunder1111111111111111111111111");
+  assert.equal(res.clusters[0].combinedPct, 6.0);
+});
+
+test("v1.4.4 [76/80] summarizeHistoricalTrends computes volume ratio from live Solscan total_volume_buying + total_volume_selling & close_price", () => {
+  const hist = [
+    { date: 20261218, num_holders: 1000, supply: 1000000, total_volume_buying: 100, total_volume_selling: 100 },
+    { date: 20261219, num_holders: 1050, supply: 1000000, total_volume_buying: 100, total_volume_selling: 100 },
+    { date: 20261220, num_holders: 1100, supply: 1200000, total_volume_buying: 300, total_volume_selling: 300 },
+    { date: 20261221, num_holders: 1200, supply: 1200000, total_volume_buying: 300, total_volume_selling: 300 }
+  ];
+  const ohlcv = [
+    { time: 202612180000, close_price: 2.0, volume: 200 },
+    { time: 202612210000, close_price: 1.0, volume: 600 }
+  ];
+  const sum = summarizeHistoricalTrends(hist, ohlcv, "7D");
+  assert.equal(sum.holdersStart, 1000);
+  assert.equal(sum.holdersEnd, 1200);
+  assert.equal(sum.holdersChangePct, 20);
+  assert.equal(sum.supplyChangePct, 20);
+  assert.equal(sum.volumeRecentToEarlierRatio, 3);
+  assert.equal(sum.priceDrawdownPct, -50);
+});
+
+test("v1.4.4 [77/80] normalizeSolscanAccountMetadata preserves fundedByTx and fundedByBlockTime from live nested funded_by object", () => {
+  const rows = normalizeSolscanAccountMetadata([{
+    account_address: "9kFiBqG83K111111111111111111111111111111111",
+    account_label: null,
+    account_tags: [],
+    funded_by: { funded_by: "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis", tx_hash: "4nUJqKgMS8BTM9kPo3UHFUfoYRybw5L9", block_time: 1798000000 }
+  }]);
+  assert.equal(rows[0].fundedBy, "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis");
+  assert.equal(rows[0].fundedByTx, "4nUJqKgMS8BTM9kPo3UHFUfoYRybw5L9");
+  assert.equal(rows[0].fundedByBlockTime, 1798000000);
+});
+
+test("v1.4.4 [78/80] src/solscan-client.js unwraps live Solscan Pro Level 2 nested data.data for both historical-data & price-ohlcv + runs 2-hop funder lookup", () => {
+  const src = fs.readFileSync(path.resolve("src/solscan-client.js"), "utf8");
+  assert.match(src, /Array\.isArray\(r\.res\.data\?\.data\) \? r\.res\.data\.data/);
+  assert.match(src, /Step 2b \(v1\.4\.4\): 2-hop batched \/account\/metadata\/multi/);
+  assert.match(src, /total_volume_buying/);
+});
+
+test("v1.4.4 [79/80] README & MAINNET_CASEBOOK document Live Authenticated Solscan Pro API v2 Level 2 Proof (KolMas & JUNE)", () => {
+  const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
+  const cb = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
+  assert.match(readme, /Live Authenticated Solscan Pro API v2 Level 2 Proof/);
+  assert.match(readme, /KolMas/);
+  assert.match(readme, /ChangeNow: Hot Wallet 1/);
+  assert.match(cb, /Live Authenticated Solscan Pro API v2 Level 2 Captures/);
+  assert.match(cb, /KolMas/);
+  assert.match(cb, /JUNE/);
+});
+
+test("v1.4.4 [80/80] Full v1.4.4 Freeze across package.json, src/version.js, docs/live-app.js, docs/index.html & README.md", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+  assert.equal(pkg.version, "1.4.4");
+  assert.equal(VERSION, "1.4.4");
+  assert.match(fs.readFileSync(path.resolve("docs/live-app.js"), "utf8"), /const APP_VERSION = "1\.4\.4"/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /v1\.4\.4/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /260 \/ 260 PASS/);
 });

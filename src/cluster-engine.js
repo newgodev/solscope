@@ -7,7 +7,7 @@
 //   3. Offline CSV Signal-Alert Audit Mode: Deterministic co-buying Jaccard graph & actor collapse over signals.csv + trades.csv.
 
 import { fetchParsedTransactionRpc, fetchSignaturesForAddressRpc } from "./rpc-client.js";
-import { classifyHolderExclusionTags } from "./signal-engine.js";
+import { classifyHolderExclusionTags, isPublicInfrastructureFunder } from "./signal-engine.js";
 import { VERSION } from "./version.js";
 
 export const CLUSTER_THRESHOLDS = Object.freeze({
@@ -328,8 +328,11 @@ export function buildWalletClusterGraph({
 
     const extra = enrichedMap.get(wallet) || {};
     const rawFunder = h.fundedBy || extra.fundedBy || null;
-    const fundedBy = rawFunder && !IGNORED_FUNDER_ADDRESSES.has(rawFunder) ? rawFunder : null;
-    const ignoredFunder = rawFunder && IGNORED_FUNDER_ADDRESSES.has(rawFunder) ? rawFunder : null;
+    const pubFunder = rawFunder ? isPublicInfrastructureFunder(rawFunder, h.fundedByMeta) : { excluded: false, label: null };
+    const isIgnored = Boolean(rawFunder && (IGNORED_FUNDER_ADDRESSES.has(rawFunder) || pubFunder.excluded));
+    const fundedBy = rawFunder && !isIgnored ? rawFunder : null;
+    const ignoredFunder = isIgnored ? rawFunder : null;
+    const ignoredFunderLabel = isIgnored ? (pubFunder.label || "Known CEX/Bridge Hot Wallet") : null;
     const toPosNum = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
     const firstSeenSlot = toPosNum(h.firstSeenSlot) ?? toPosNum(extra.firstSeenSlot);
     const firstSeenTime = toPosNum(h.firstSeenTime) ?? toPosNum(extra.firstSeenTime) ?? swapEarliestByWallet.get(wallet) ?? null;
@@ -339,7 +342,9 @@ export function buildWalletClusterGraph({
       short: shortAddr(wallet),
       pct: round2(Number(h.pct || 0)),
       fundedBy,
+      fundedByTx: h.fundedByTx || null,
       ignoredFunder,
+      ignoredFunderLabel,
       firstSeenSlot,
       firstSeenTime,
       isInsider: Boolean(h.isInsider),
@@ -349,6 +354,15 @@ export function buildWalletClusterGraph({
   }
 
   const walletsWithFunder = nodes.filter((n) => n.fundedBy !== null).length;
+  const walletsWithPublicFunder = nodes.filter((n) => n.ignoredFunder !== null).length;
+  const excludedPublicFundersMap = new Map();
+  for (const n of nodes) {
+    if (!n.ignoredFunder) continue;
+    const cur = excludedPublicFundersMap.get(n.ignoredFunder) || { funder: n.ignoredFunder, label: n.ignoredFunderLabel || "Public CEX/Bridge", walletCount: 0 };
+    cur.walletCount += 1;
+    excludedPublicFundersMap.set(n.ignoredFunder, cur);
+  }
+  const excludedPublicFunders = [...excludedPublicFundersMap.values()].sort((a, b) => b.walletCount - a.walletCount);
   const walletsWithTiming = nodes.filter((n) => n.firstSeenSlot !== null || n.firstSeenTime !== null).length;
   const minTimeCov = Math.max(2, Math.ceil(nodes.length * 0.6));
   const hasAnyTelemetry = walletsWithFunder >= 2 || walletsWithTiming >= minTimeCov;
@@ -485,7 +499,9 @@ export function buildWalletClusterGraph({
   );
 
   let verdict = "UNAVAILABLE";
-  let headline = "Wallet-cluster forensics unavailable (no funder or timing telemetry)";
+  let headline = excludedPublicFunders.length > 0
+    ? `Wallet-cluster forensics inconclusive (${walletsWithPublicFunder}/${nodes.length} funded via public CEX/bridge hot wallets: ${excludedPublicFunders.slice(0, 4).map((x) => x.label).join(", ")} — 0 false Sybil merges)`
+    : "Wallet-cluster forensics unavailable (no funder or timing telemetry)";
   if (hasAnyTelemetry && analyzedWalletCount >= 2) {
     if (
       largestCluster &&
@@ -525,6 +541,8 @@ export function buildWalletClusterGraph({
     actorBoundStatement: actorBoundStatement(effectiveActorCount, analyzedUnresolved, fullCoverage),
     funderCoverage: { covered: walletsWithFunder, total: analyzedWalletCount, pct: pctOf(walletsWithFunder) },
     timingCoverage: { covered: walletsWithTiming, total: analyzedWalletCount, pct: pctOf(walletsWithTiming) },
+    walletsWithPublicFunder,
+    excludedPublicFunders,
     unresolvedWallets,
     collapsedWallets,
     collapseRatio,

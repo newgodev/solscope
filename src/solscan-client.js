@@ -286,7 +286,13 @@ export function summarizeHistoricalTrends(histRows, ohlcvRows, windowLabel) {
     if (s0 && s0 > 0 && s1 !== null) {
       supplyChangePct = ((s1 - s0) / s0) * 100;
     }
-    const vols = sorted.map((r) => toNum(r.total_trade_volume ?? r.volume)).filter((v) => v !== null);
+    const vols = sorted.map((r) => {
+      const direct = toNum(r.total_trade_volume ?? r.volume);
+      if (direct !== null) return direct;
+      const b = toNum(r.total_volume_buying);
+      const s = toNum(r.total_volume_selling);
+      return b !== null || s !== null ? (b || 0) + (s || 0) : null;
+    }).filter((v) => v !== null);
     if (vols.length >= 4) {
       const split = Math.max(1, Math.floor(vols.length / 2));
       const earlier = vols.slice(0, split);
@@ -404,7 +410,7 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
   const ageSec = statistic?.firstListingTime ? Math.max(0, Math.floor(Date.now() / 1000) - statistic.firstListingTime) : null;
   const chosenWindow =
     historyWindow ||
-    (ageSec !== null && ageSec >= 30 * 86400 ? "30D" : ageSec !== null && ageSec >= 7 * 86400 ? "7D" : ageSec !== null && ageSec >= 86400 ? "1D" : null);
+    (ageSec !== null && ageSec >= 30 * 86400 ? "30D" : ageSec !== null && ageSec >= 7 * 86400 ? "7D" : "1D");
 
   // Documented `/token/price-ohlcv` resolution param (`res`) first; legacy `type` only as a fallback.
   const fetchOhlcv = async (resolution) => {
@@ -441,13 +447,36 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
         accountMeta.set(m.address, {
           accountLabel: m.accountLabel,
           accountTags: m.accountTags,
-          fundedBy: m.fundedBy
+          accountType: m.accountType,
+          fundedBy: m.fundedBy,
+          fundedByTx: m.fundedByTx,
+          fundedByBlockTime: m.fundedByBlockTime
         });
       }
     } else if (r.kind === "hist" && r.res.ok) {
-      histRows = Array.isArray(r.res.data) ? r.res.data : r.res.data?.items || null;
+      histRows = Array.isArray(r.res.data) ? r.res.data : Array.isArray(r.res.data?.data) ? r.res.data.data : r.res.data?.items || null;
     } else if (r.kind === "ohlcv" && r.res.ok) {
-      ohlcvRows = Array.isArray(r.res.data) ? r.res.data : r.res.data?.items || null;
+      ohlcvRows = Array.isArray(r.res.data) ? r.res.data : Array.isArray(r.res.data?.data) ? r.res.data.data : r.res.data?.items || null;
+    }
+  }
+
+  // Step 2b (v1.4.4): 2-hop batched /account/metadata/multi lookup on unique genesis funders to distinguish
+  // public CEX/bridge/solver hot wallets (Gate.io, ChangeNow, SideShift, Relay) from private EOA cabals.
+  const funderAddrs = [...new Set([...accountMeta.values()].map((m) => m.fundedBy).filter((a) => a && !accountMeta.has(a)))].slice(0, 20);
+  if (funderAddrs.length > 0) {
+    const fq = funderAddrs.map((a) => `address[]=${encodeURIComponent(a)}`).join("&");
+    const fRes = track("solscan:/v2.0/account/metadata/multi", await solscanGet(`/account/metadata/multi?${fq}`, { apiKey }));
+    if (fRes.ok && Array.isArray(fRes.data)) {
+      for (const fm of normalizeSolscanAccountMetadata(fRes.data)) {
+        accountMeta.set(fm.address, {
+          accountLabel: fm.accountLabel,
+          accountTags: fm.accountTags,
+          accountType: fm.accountType,
+          fundedBy: fm.fundedBy,
+          fundedByTx: fm.fundedByTx,
+          fundedByBlockTime: fm.fundedByBlockTime
+        });
+      }
     }
   }
 

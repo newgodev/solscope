@@ -190,7 +190,7 @@ test("TLV: a TLV whose declared length overruns the account stops the walk witho
   const decoded = decodeT22(tlv(22, Buffer.concat([pk(KEY_A), pk(KEY_B)])), overrun);
   assert.equal(decoded.extensions.length, 2);
   assert.equal(decoded.extensions[0].name, "GroupMemberPointer");
-  assert.ok(Boolean(decoded.extensions[1].decodeError), "v1.4.3 fail-closed: overrun TLV recorded with decodeError");
+  assert.ok(Boolean(decoded.extensions[1].decodeError), "v1.4.4 fail-closed: overrun TLV recorded with decodeError");
 });
 
 test("decoded mint is JSON-safe (no BigInt), keeps every v0.1.0 summary key and adds mint.address", () => {
@@ -632,7 +632,7 @@ test("SARIF 2.1.0: schema, driver metadata, one deduplicated rule per ruleId, ex
   assert.equal(sarif.version, "2.1.0");
   assert.equal(sarif.runs.length, 1);
   const { driver } = sarif.runs[0].tool;
-  assert.deepEqual([driver.name, driver.version, driver.informationUri], ["SolScope", "1.4.3", "https://github.com/newgodev/solscope"]);
+  assert.deepEqual([driver.name, driver.version, driver.informationUri], ["SolScope", "1.4.4", "https://github.com/newgodev/solscope"]);
 
   const { results } = sarif.runs[0];
   // Only active factors (points > 0) plus policy violations — never the 0-point info factor.
@@ -1040,7 +1040,7 @@ describe("server", () => {
     assert.equal(health.status, 200);
     assert.deepEqual(
       { ...health.json, timestamp: null },
-      { ok: true, service: "solscope", version: "1.4.3", network: "solana-mainnet-beta", zeroApiKey: true, timestamp: null }
+      { ok: true, service: "solscope", version: "1.4.4", network: "solana-mainnet-beta", zeroApiKey: true, timestamp: null }
     );
     const presets = await get("/api/presets");
     assert.deepEqual([presets.status, presets.json.presets.length, presets.json.presets[0].symbol], [200, 10, "SOL"]);
@@ -1206,7 +1206,7 @@ describe("server", () => {
 
 test("package: v0.2.0, zero dependencies, starter policy is valid, web UI never uses innerHTML", () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  assert.deepEqual([pkg.version, VERSION, pkg.type, pkg.engines.node], ["1.4.3", "1.4.3", "module", ">=20.0.0"]);
+  assert.deepEqual([pkg.version, VERSION, pkg.type, pkg.engines.node], ["1.4.4", "1.4.4", "module", ">=20.0.0"]);
   assert.equal(Object.keys(pkg.dependencies || {}).length + Object.keys(pkg.devDependencies || {}).length, 0);
   assert.equal(pkg.scripts.test, "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js test/v06.test.js test/v07.test.js test/v10.test.js test/v11.test.js test/v12.test.js test/v13.test.js test/v14.test.js");
 

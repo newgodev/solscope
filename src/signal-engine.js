@@ -58,6 +58,7 @@ const FAKE_BADGE_RE = /[\u2713\u2714\u2705\u2611]/g;
 
 const POOL_DEX_LABEL_RE = /\b(pool|amm|clmm|cpmm|dlmm|vault|liquidity|lp|raydium|orca|whirlpool|meteora|fluxbeam|pump\.?fun|pumpfun|lifinity|phoenix|openbook|serum|dex|market|bonding)\b/i;
 const CEX_LABEL_RE = /\b(binance|coinbase|kraken|okx|bybit|kucoin|gate\.?io|huobi|htx|bitget|mexc|crypto\.com|upbit|bithumb|bitfinex|robinhood|cex|exchange|hot wallet|cold wallet)\b/i;
+const PUBLIC_FUNDER_RE = /\b(binance|coinbase|kraken|okx|bybit|kucoin|gate\.?io|gate hot|huobi|htx|bitget|mexc|crypto\.com|upbit|bithumb|bitfinex|robinhood|changenow|sideshift|fixedfloat|simpleswap|relay:?\s*solver|relay_link|wormhole|debridge|mayan|bridge|solver|cex|exchange|hot wallet|cold wallet|treasury|custody)\b/i;
 const KNOWN_CEX_OWNERS = new Map([
   ["9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", "Binance Hot Wallet 2"],
   ["5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9", "Binance Hot Wallet"],
@@ -114,6 +115,28 @@ export function detectSuspiciousNameChars(name, symbol) {
  * Classify whether a holder row is a recognized DEX/Pool account or CEX custody account.
  * Unlabelled accounts always return false for both (fail-closed, never excluded).
  */
+/**
+ * v1.4.4 — Identify public CEX, instant-swap, bridge, or solver hot wallets acting as genesis funders.
+ * Two retail wallets both withdrawing SOL from Gate.io, ChangeNow, SideShift, or Relay Solver are NOT a Sybil cabal.
+ */
+export function isPublicInfrastructureFunder(funderAddress, funderMeta = null) {
+  if (!funderAddress) return { excluded: false, label: null, reason: null };
+  const knownName = KNOWN_CEX_OWNERS.get(funderAddress) || null;
+  const label = String(funderMeta?.accountLabel || funderMeta?.label || knownName || "").trim();
+  const tags = Array.isArray(funderMeta?.accountTags || funderMeta?.tags)
+    ? (funderMeta?.accountTags || funderMeta?.tags).map((t) => String(t).toLowerCase())
+    : [];
+  const isTeam = TEAM_BLOCK_RE.test(label) || tags.some((t) => TEAM_BLOCK_RE.test(t));
+  if (isTeam) return { excluded: false, label: label || null, reason: null };
+  const tagHit = tags.some((t) =>
+    t.includes("exchange") || t.includes("cex") || t.includes("dex_wallet") || t.includes("relay") || t.includes("sideshift") || t.includes("changenow") || t.includes("bridge") || t.includes("gate") || t.includes("binance") || t.includes("coinbase") || t.includes("okx") || t.includes("kraken") || t.includes("bybit")
+  );
+  if (knownName || tagHit || PUBLIC_FUNDER_RE.test(label)) {
+    return { excluded: true, label: label || knownName || "Public CEX/Bridge Funder", reason: "public_infrastructure_funder" };
+  }
+  return { excluded: false, label: label || null, reason: null };
+}
+
 export function classifyHolderExclusionTags(holder) {
   const knownCexName = KNOWN_CEX_OWNERS.get(holder?.owner) || KNOWN_CEX_OWNERS.get(holder?.address) || "";
   const label = String(holder?.accountLabel || holder?.knownLabel || knownCexName || "");
@@ -352,7 +375,8 @@ export function detectFundingClusters(topHolders) {
     if (isPoolOrDex || isCex) continue;
     if (h.insider) insiderHolders.push(h.address);
     const funder = h.fundedBy ? String(h.fundedBy).trim() : "";
-    if (funder) {
+    const pubFunder = funder ? isPublicInfrastructureFunder(funder, h.fundedByMeta) : { excluded: false };
+    if (funder && !pubFunder.excluded) {
       const arr = funderMap.get(funder) || [];
       arr.push({ address: h.address, owner: h.owner || null, pct: Number(h.pct || 0) });
       funderMap.set(funder, arr);
