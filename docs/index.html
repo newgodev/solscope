@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
   <title>SolScope v1.4.5 — Live Solana Pre-Execution Firewall, Solscan L2 Radar, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./live-styles.css" />
@@ -61,12 +62,12 @@
           <button class="chip" data-live-mint="2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" type="button">USDG (T22 · 0bps + PermDelegate)</button>
           <button class="chip" data-live-mint="Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh" type="button">NVDAx (T22 · Regulated RWA)</button>
           <button class="chip" data-live-mint="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" type="button">PYUSD (T22 · 8 Exts)</button>
-          <button class="chip" data-live-mint="68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa" type="button">WHOOPZEE (T22 · 300bps Fee)</button>
+          <button class="chip" data-live-mint="68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa" type="button">WHOOPZEE (300bps + Creator Cabal)</button>
           <button class="chip" data-live-mint="CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo" type="button">BERN (T22 · 269bps Fee)</button>
           <button class="chip" data-live-mint="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R" type="button">RAY (SPL · Top-Holder Dedup)</button>
           <button class="chip" data-live-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" type="button">BONK (SPL · Deep Liquidity)</button>
-          <button class="chip chip-l2" data-live-mint="CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp" type="button">GTR (L2 · Creator 87.56% Cabal)</button>
-          <button class="chip chip-l2" data-live-mint="3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump" type="button">KOLMAS (L2 · 9→1 EOA Cabal)</button>
+          <button class="chip chip-l2" data-live-mint="CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp" type="button">GTR (L2 · 87.56% Vesting PDA Guard)</button>
+          <button class="chip chip-l2" data-live-mint="3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump" type="button">KOLMAS (L2 · 7w EOA Cabal)</button>
           <button class="chip chip-l2" data-live-mint="4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump" type="button">JUNE (L2 · 4 CEX Filtered)</button>
         </div>
         <details class="byok-drawer" id="byokDrawer">
@@ -76,6 +77,7 @@
             <button id="byokApplyBtn" class="btn btn-sm btn-primary" type="button">Enable Live BYOK</button>
             <button id="byokClearBtn" class="btn btn-sm" type="button">Clear Key</button>
           </div>
+          <div id="byokStatus" class="byok-status hidden"></div>
         </details>
         <div class="chip-bar chip-bar-demo">
           <span class="chip-label">Offline Mock Fixture (Not Live Mainnet):</span>
@@ -175,7 +177,7 @@
             </div>
             <span class="badge b-info" id="resTrendBadge">SOLSCAN L2</span>
           </div>
-          <div class="svg-box" id="resTrendSvg"></div>
+          <div class="svg-box trend-scroll" id="resTrendSvg"></div>
         </div>
 
               <div class="card card-analyst" id="resAnalystCard">

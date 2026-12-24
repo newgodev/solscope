@@ -62,6 +62,8 @@ export const LIVE_STATIC_FILES = Object.freeze([
   "receipt-card.js",
   "audit-bundle.js",
   "partner-fixtures.js",
+  "live-solscan-proofs.js",
+  "trend-chart.js",
   "demo.mp4",
   "deck.pdf"
 ]);
@@ -233,15 +235,17 @@ export function createSolScopeServer(overrides = {}) {
   const runRadar = overrides.runTrendingRadar || runTrendingRadar;
 
   const routes = {
-    "/api/health": async (req, res) =>
-      sendJson(res, 200, {
+    "/api/health": async (req, res) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      return sendJson(res, 200, {
         ok: true,
         service: "solscope",
         version: VERSION,
         network: "solana-mainnet-beta",
         zeroApiKey: true,
         timestamp: new Date().toISOString()
-      }),
+      });
+    },
 
     "/api/capabilities": async (req, res) => {
       requireMethod(req, ["GET", "HEAD"]);
@@ -276,12 +280,16 @@ export function createSolScopeServer(overrides = {}) {
       }
       const minLiquidity = Number(url.searchParams.get("minLiquidity") ?? 5000);
       const maxLiquidityRaw = url.searchParams.get("maxLiquidity");
+      const maxLiquidity = maxLiquidityRaw !== null && maxLiquidityRaw !== "" ? Number(maxLiquidityRaw) : null;
       const minVolume24h = Number(url.searchParams.get("minVolume24h") ?? 10000);
       const maxVolume24hRaw = url.searchParams.get("maxVolume24h");
+      const maxVolume24h = maxVolume24hRaw !== null && maxVolume24hRaw !== "" ? Number(maxVolume24hRaw) : null;
       const limit = Number(url.searchParams.get("limit") ?? 20);
       const mock = url.searchParams.get("mock") === "1";
       if (!Number.isFinite(minLiquidity) || minLiquidity < 0) throw new HttpError(400, "minLiquidity must be >= 0");
+      if (maxLiquidity !== null && (!Number.isFinite(maxLiquidity) || maxLiquidity < 0)) throw new HttpError(400, "maxLiquidity must be >= 0");
       if (!Number.isFinite(minVolume24h) || minVolume24h < 0) throw new HttpError(400, "minVolume24h must be >= 0");
+      if (maxVolume24h !== null && (!Number.isFinite(maxVolume24h) || maxVolume24h < 0)) throw new HttpError(400, "maxVolume24h must be >= 0");
       if (!Number.isFinite(limit) || limit < 1 || limit > 30) throw new HttpError(400, "limit must be between 1 and 30");
       try {
         return sendJson(
@@ -303,11 +311,11 @@ export function createSolScopeServer(overrides = {}) {
     },
 
     "/api/radar": async (req, res, url) => {
-      requireMethod(req, ["GET", "HEAD"]);
+      requireMethod(req, ["GET"]);
       assertNoClientRpc(url.searchParams);
       const limit = Number(url.searchParams.get("limit") ?? 8);
-      if (!Number.isFinite(limit) || limit < 1 || limit > 15) {
-        throw new HttpError(400, "limit must be between 1 and 15");
+      if (!Number.isInteger(limit) || limit < 1 || limit > 15) {
+        throw new HttpError(400, "limit must be an integer between 1 and 15");
       }
       const mock = url.searchParams.get("mock") === "1";
       const enableLiveQuotes = url.searchParams.get("quotes") === "1";
@@ -325,11 +333,14 @@ export function createSolScopeServer(overrides = {}) {
       const mint = url.searchParams.get("mint") || "";
       if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
       if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
-      const tradeUsd = Number(url.searchParams.get("amountUsd") || 1000);
+      const rawAmt = url.searchParams.get("amountUsd");
+      const tradeUsd = rawAmt === null || rawAmt === "" ? 1000 : Number(rawAmt);
+      if (!Number.isFinite(tradeUsd) || tradeUsd <= 0) throw new HttpError(400, "Invalid amountUsd");
       try {
         const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
         return sendJson(res, 200, compactReportForMcp(report, tradeUsd));
       } catch (err) {
+        if (err instanceof GuardInputError) throw new HttpError(400, err.message);
         throw new HttpError(upstreamStatus(err), err.message);
       }
     },
@@ -384,7 +395,10 @@ export function createSolScopeServer(overrides = {}) {
       }
     },
 
-    "/api/presets": async (req, res) => sendJson(res, 200, { presets: PRESETS }),
+    "/api/presets": async (req, res) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      return sendJson(res, 200, { presets: PRESETS });
+    },
 
     "/api/policy-presets": async (req, res) => {
       requireMethod(req, ["GET", "HEAD"]);
@@ -392,6 +406,7 @@ export function createSolScopeServer(overrides = {}) {
     },
 
     "/api/inspect": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
       const mint = url.searchParams.get("mint") || "";
       if (!mint.trim()) {
         throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
@@ -686,7 +701,7 @@ export function createSolScopeServer(overrides = {}) {
     return /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(h);
   };
   const LIVE_SEC_HEADERS = {
-    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag; frame-ancestors 'none'; base-uri 'self'",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag https://pro-api.solscan.io; frame-ancestors 'none'; base-uri 'self'",
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer"
@@ -700,11 +715,28 @@ export function createSolScopeServer(overrides = {}) {
       const url = new URL(req.url || "/", "http://localhost");
       const pathname = url.pathname;
 
+      // Cross-origin / cross-site CSRF & paid-quota-burn guard on all /api/* routes (except public SVG badges)
+      if (pathname.startsWith("/api/") && !pathname.startsWith("/api/badge/")) {
+        const origin = req.headers?.origin;
+        const fetchSite = String(req.headers?.["sec-fetch-site"] || "").toLowerCase();
+        const isLoopbackOrigin = !origin || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i.test(String(origin).trim());
+        if (!isLoopbackOrigin || fetchSite === "cross-site") {
+          return sendJson(res, 403, { error: "Cross-origin requests to local /api/* routes are forbidden" });
+        }
+      }
+
       if (pathname.startsWith("/api/badge/") && pathname.endsWith(".svg")) {
         if (req.method !== "GET" && req.method !== "HEAD") {
           return sendJson(res, 405, { error: "Method Not Allowed" });
         }
-        const rawMint = decodeURIComponent(pathname.slice("/api/badge/".length, -".svg".length)).trim();
+        let rawMint = "";
+        try {
+          rawMint = decodeURIComponent(pathname.slice("/api/badge/".length, -".svg".length)).trim();
+        } catch {
+          const errSvg = renderRiskBadgeSvg({ symbol: "INVALID", score: 100, band: "ERROR", version: VERSION });
+          res.writeHead(400, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          return res.end(req.method === "HEAD" ? "" : errSvg);
+        }
         if (!isValidMintInput(rawMint)) {
           const errSvg = renderRiskBadgeSvg({ symbol: "INVALID", score: 100, band: "ERROR", version: VERSION });
           res.writeHead(400, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });

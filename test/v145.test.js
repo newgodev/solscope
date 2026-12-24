@@ -19,7 +19,14 @@ import { evaluateTokenSignals } from "../src/signal-engine.js";
 import { buildAnalystBrief } from "../src/analyst-brief.js";
 
 function loadClassicScript(relPath) {
-  const ctx = { console };
+  const noop = () => {};
+  const stubEl = { classList: { add: noop, remove: noop, toggle: noop }, addEventListener: noop, replaceChildren: noop, appendChild: noop, setAttribute: noop, style: {}, value: "", textContent: "" };
+  const ctx = {
+    console, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Uint8Array, DataView, ArrayBuffer,
+    atob, btoa, setTimeout, clearTimeout,
+    window: { location: { href: "https://newgodev.github.io/solscope/", search: "", hostname: "newgodev.github.io", pathname: "/solscope/" }, history: { replaceState: noop }, addEventListener: noop, localStorage: { getItem: () => null, setItem: noop, removeItem: noop } },
+    document: { getElementById: () => stubEl, querySelector: () => stubEl, querySelectorAll: () => [], addEventListener: noop, body: stubEl, createElement: () => stubEl, createTextNode: () => ({}) }
+  };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
   vm.runInContext(readFileSync(relPath, "utf8"), ctx, { filename: relPath });
@@ -518,4 +525,114 @@ test("v1.4.5.2 [24/24] runTrendingRadar clamps limit=0 to 1 and deduplicates rep
   });
   assert.equal(dedupCalls, 1);
   assert.equal(rad2.items.length, 1);
+});
+
+test("v1.4.5.3 [25/30] /live/ serves EVERY <script src> in docs/index.html (200) and CSP allows pro-api.solscan.io", async () => {
+  const html = readFileSync("docs/index.html", "utf8");
+  const scripts = [...html.matchAll(/<script[^>]+src="\.\/([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(scripts.includes("live-solscan-proofs.js"));
+  assert.ok(scripts.includes("trend-chart.js"));
+  const server = createSolScopeServer({});
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  try {
+    const idx = await fetch(`http://127.0.0.1:${port}/live/`);
+    assert.equal(idx.status, 200);
+    assert.ok(idx.headers.get("content-security-policy").includes("https://pro-api.solscan.io"));
+    for (const s of scripts) {
+      const res = await fetch(`http://127.0.0.1:${port}/live/${s}`);
+      assert.equal(res.status, 200, `Expected 200 for /live/${s}`);
+    }
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("v1.4.5.3 [26/30] Server rejects cross-origin /api/* (403), float/HEAD /api/radar (400/405), and malformed /api/badge (400)", async () => {
+  const server = createSolScopeServer({});
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  try {
+    const xOrig = await fetch(`http://127.0.0.1:${port}/api/radar?mock=1&limit=2`, { headers: { Origin: "https://evil.example" } });
+    assert.equal(xOrig.status, 403);
+    const xSite = await fetch(`http://127.0.0.1:${port}/api/capabilities`, { headers: { "Sec-Fetch-Site": "cross-site" } });
+    assert.equal(xSite.status, 403);
+    const headRad = await fetch(`http://127.0.0.1:${port}/api/radar?mock=1&limit=2`, { method: "HEAD" });
+    assert.equal(headRad.status, 405);
+    const floatRad = await fetch(`http://127.0.0.1:${port}/api/radar?mock=1&limit=1.5`);
+    assert.equal(floatRad.status, 400);
+    const badBadge = await fetch(`http://127.0.0.1:${port}/api/badge/%E0%A4%A.svg`);
+    assert.equal(badBadge.status, 400);
+    const badScan = await fetch(`http://127.0.0.1:${port}/api/scan?maxLiquidity=abc&mock=1`);
+    assert.equal(badScan.status, 400);
+    const badBrief = await fetch(`http://127.0.0.1:${port}/api/brief?mint=RAY&amountUsd=abc&mock=1`);
+    assert.equal(badBrief.status, 400);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("v1.4.5.3 [27/30] 30D Trend Chart omits 0-holder fake lines, applies 2% span floor, and wraps fallback text", () => {
+  const ctx = loadClassicScript("docs/trend-chart.js");
+  const svgDust = ctx.SolScopeTrendChart.buildTrendDivergenceSvg({
+    window: "30D",
+    holdersStart: null,
+    holdersEnd: null,
+    holdersChangePct: null,
+    supplyChangePct: -0.0000007,
+    priceDrawdownPct: -50,
+    historySeries: [{ date: "20261201", holders: 0, supply: 1e9 }, { date: "20261224", holders: 0, supply: 999999993 }],
+    priceSeries: [{ time: 1700000000, close: 2 }, { time: 1700086400, close: 1 }]
+  }, "GTR");
+  assert.ok(!svgDust.includes('stroke="#10b981"'), "0-holder placeholder must NOT plot a green line");
+  assert.ok(svgDust.includes("UTC</text>"), "Date ticks must render");
+  const svgEmpty = ctx.SolScopeTrendChart.buildTrendDivergenceSvg(null, "SOL");
+  assert.ok(svgEmpty.includes("<tspan "), "Fallback text must wrap using tspan");
+});
+
+test("v1.4.5.3 [28/30] Browser Receipt & Audit Bundle preserve Solscan L2 provenance & never print CABAL (0% collapse)", () => {
+  const ctx = loadClassicScript("docs/live-app.js");
+  const t = ctx.buildTradeTicketCore({
+    mint: "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa",
+    symbol: "WHOOPZEE",
+    riskScore: 75,
+    riskTier: "CRITICAL",
+    verdict: "BLOCK",
+    drain: {},
+    tax: { activeFeeBps: 300, hasFeeConfig: true },
+    cabal: { verdict: "CABAL_ALERT", collapsePct: 0, creatorLinkDetected: true, creatorLinkedPct: 4.67, analyzedWalletCount: 9, walletsWithFunder: 7 },
+    exit: { topPoolLiquidityUsd: 25000, model1kBps: 800, model10kBps: 4500 }
+  });
+  assert.equal(t.cabal.value, "YES — CREATOR CABAL (4.67% linked)");
+
+  const rec = ctx.buildTokenReceiptData({
+    mint: "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa",
+    symbol: "WHOOPZEE",
+    name: "WHOOPZEE",
+    slot: 485000000,
+    isFixture: false,
+    guardDecision: "BLOCK",
+    riskScore: 75,
+    riskTier: "CRITICAL",
+    solscanSourceLabel: "VERIFIED L2 CAPTURE · SHA-256 abcdef1234",
+    ticket: t
+  }, "2026-12-24T06:00:00Z", "a".repeat(64));
+  assert.equal(rec.modeLabel, "LIVE MAINNET + VERIFIED L2 PROOF");
+});
+
+test("v1.4.5.3 [29/30] Browser normalizeSolscanClusterForBrowser populates red wallets & edges for KOLMAS proof", () => {
+  const pack = JSON.parse(readFileSync("fixtures/live-solscan-captures/solscan-l2-proofs.json", "utf8"));
+  const ctx = loadClassicScript("docs/live-app.js");
+  const kol = ctx.normalizeSolscanClusterForBrowser(pack.tokens["3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump"].walletClusters, { sourceLabel: "VERIFIED L2 CAPTURE" });
+  assert.equal(kol.verdict, "CABAL_ALERT");
+  assert.ok(kol.clusters[0].wallets.length >= 3, "KOLMAS cluster must have populated wallets");
+  assert.ok(kol.edges.length >= 2, "KOLMAS graph must have populated edges");
+});
+
+test("v1.4.5.3 [30/30] Security: docs/index.html sets no-referrer meta and live-app.js validates Solscan tx Base58", () => {
+  assert.ok(readFileSync("docs/index.html", "utf8").includes('name="referrer" content="no-referrer"'));
+  const la = readFileSync("docs/live-app.js", "utf8");
+  assert.ok(la.includes("function isSafeSolscanTx("));
+  assert.ok(la.includes('rel: "noopener noreferrer"'));
+  assert.ok(!la.includes("SolScope v1.4.2 Audit:"));
 });
