@@ -64,7 +64,7 @@ Built for **Superteam Vietnam â€” Build Station: Winter Challenge** (`Dec 2026 â
 git clone https://github.com/newgodev/solscope
 cd solscope
 
-# 1. Run all 296 automated unit, cross-runtime parity, MCP, firewall, partner-contract & collateral-freeze tests (~2.5s)
+# 1. Run all 310 automated unit, cross-runtime parity, MCP, firewall, partner-contract & collateral-freeze tests (~2.5s)
 npm test
 
 # 2. Live Solana Mainnet binary Token-2022 audit + 3-Second Trade Ticket (zero API keys)
