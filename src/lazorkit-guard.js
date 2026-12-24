@@ -5,6 +5,12 @@
 import { createHash } from "node:crypto";
 import { analyzeWashVolume } from "./market-insights.js";
 import { evaluatePolicy, getPolicyPreset } from "./policy-engine.js";
+import {
+  deriveExecutionVerdict,
+  REGULATED_RWA_MINTS,
+  REGULATED_STABLECOIN_MINTS,
+  TRANSFER_TAX_FLOOR_BPS
+} from "./risk-engine.js";
 
 const VALID_ACTIONS = new Set(["swap", "transfer", "approve"]);
 
@@ -48,19 +54,41 @@ export function evaluateLazorKitGuard(report, opts = {}) {
   const hardBlockReasons = [];
   const warnings = [];
 
+  const mintAddr = report?.mint?.mint || "unknown";
+  const isRegulatedIssuer = REGULATED_STABLECOIN_MINTS.has(mintAddr) || REGULATED_RWA_MINTS.has(mintAddr);
+  const execVerdict = deriveExecutionVerdict({
+    risk: report?.risk,
+    mintInfo: report?.mint,
+    walletClusters: report?.walletClusters
+  });
+
   const extNames = (report?.mint?.extensions || [])
     .map((e) => (typeof e === "string" ? e : e?.name))
     .filter(Boolean);
 
   // Autonomous agents must never auto-interact with custody-draining or stuck Token-2022 extensions
-  // unless explicitly overridden by a regulated-stable policy.
+  // unless regulated-issuer custody is explicitly handled as LIMIT (parity with deriveExecutionVerdict).
   const extSum = report?.mint?.extensionSummary || {};
   const hasPermDel = extSum.permanentDelegate !== undefined ? Boolean(extSum.permanentDelegate) : extNames.includes("PermanentDelegate");
   if (presetName !== "regulated-stable") {
-    if (hasPermDel) hardBlockReasons.push("Token-2022 PermanentDelegate allows issuer to debit/burn agent wallet balance at will.");
+    if (hasPermDel) {
+      if (isRegulatedIssuer && presetName === "agent-wallet") {
+        warnings.push("Regulated issuer Token-2022 PermanentDelegate is active; enforce human approval or tight session cap.");
+      } else {
+        hardBlockReasons.push("Token-2022 PermanentDelegate allows issuer to debit/burn agent wallet balance at will.");
+      }
+    }
     if (extNames.includes("NonTransferable") || extSum.isNonTransferable) hardBlockReasons.push("Token-2022 NonTransferable prevents the agent from exiting the position.");
     if (extSum.isPaused === true) hardBlockReasons.push("Token-2022 Pausable mint is currently paused (transfers halted).");
     if (extSum.defaultAccountState === "Frozen") hardBlockReasons.push("Token-2022 DefaultAccountState=Frozen freezes newly created agent token accounts.");
+  }
+
+  // Unified v1.4.6 parity hard-blocks: CABAL_ALERT and malformed Token-2022 TLV fail closed everywhere.
+  if (execVerdict.hardBlocks.includes("cabal-alert")) {
+    hardBlockReasons.push("Wallet-cluster forensics flagged CABAL_ALERT (coordinated or creator-linked EOA cabal).");
+  }
+  if (execVerdict.hardBlocks.includes("t22-malformed-extension")) {
+    hardBlockReasons.push("Malformed Token-2022 TLV extension failed strict binary decoding (fail-closed).");
   }
 
   // Active TransferHook with upgradeable program is a runtime arbitrary-code risk for session keys.
@@ -69,8 +97,22 @@ export function evaluateLazorKitGuard(report, opts = {}) {
   }
 
   // Policy gate failures become hard blocks or warnings depending on severity.
+  const isRegulatedCustodyOnlyViolation = (v) => {
+    if (!isRegulatedIssuer || presetName !== "agent-wallet") return false;
+    if (v.rule === "failOnFlags") return String(v.message || "").includes("t22-permanent-delegate");
+    if (v.rule === "denyExtensions") {
+      const m = String(v.message || "");
+      const hasHard = m.includes("NonTransferable") || (m.includes("Pausable") && extSum.isPaused === true) || (m.includes("DefaultAccountState") && extSum.defaultAccountState === "Frozen");
+      return !hasHard;
+    }
+    return false;
+  };
   for (const v of policyEval.violations || []) {
     const msg = `${v.rule}: ${v.message}`;
+    if (isRegulatedCustodyOnlyViolation(v)) {
+      if (!warnings.includes(msg)) warnings.push(msg);
+      continue;
+    }
     if (
       v.rule === "denyExtensions" ||
       v.rule === "failOnFlags" ||
@@ -81,6 +123,18 @@ export function evaluateLazorKitGuard(report, opts = {}) {
       if (!hardBlockReasons.includes(msg)) hardBlockReasons.push(msg);
     } else {
       warnings.push(msg);
+    }
+  }
+
+  // Unified v1.4.6 LIMIT floor: match Browser/CLI Trade Ticket when score >= 30, tax >= 100 bps, or telemetry missing.
+  if (execVerdict.verdict === "LIMIT" && hardBlockReasons.length === 0) {
+    if (execVerdict.activeFeeBps >= TRANSFER_TAX_FLOOR_BPS) {
+      const feeMsg = `Active Token-2022 transfer tax (${execVerdict.activeFeeBps} bps >= ${TRANSFER_TAX_FLOOR_BPS} bps floor) forces LIMIT.`;
+      if (!warnings.some((w) => w.includes("transfer"))) warnings.push(feeMsg);
+    } else if (score >= 30 && warnings.length === 0) {
+      warnings.push(`Elevated execution risk score (${score}/100, band 30-${policy.maxRiskScore ?? 49}) requires human-approved session cap (LIMIT).`);
+    } else if (execVerdict.coverageFloorApplied && warnings.length === 0) {
+      warnings.push(`Missing live telemetry (${execVerdict.missingTelemetry.join(", ")}) prevents ALLOW (fail-closed LIMIT).`);
     }
   }
 
@@ -117,8 +171,13 @@ export function evaluateLazorKitGuard(report, opts = {}) {
     allow = true;
   }
 
-  const mint = report?.mint?.mint || "unknown";
+  const mint = mintAddr;
   const slot = report?.telemetry?.rpcSlot ?? 0;
+  const clusterVerdict = report?.walletClusters?.verdict || null;
+  const telemetryNote =
+    clusterVerdict === "UNAVAILABLE"
+      ? "Wallet-cluster genesis tracing was UNAVAILABLE in this run (set SOLSCAN_API_KEY for live Solscan Pro L2 creator/cabal tracing; web app also includes SHA-256 verified L2 captures)."
+      : null;
 
   const recommendedSessionPolicy = {
     mint,
@@ -152,10 +211,20 @@ export function evaluateLazorKitGuard(report, opts = {}) {
     requestedAmountUsd,
     decision,
     allow,
+    executionVerdict: execVerdict.verdict,
+    verdictParity: decision === execVerdict.verdict,
+    presetThresholds: {
+      allowMaxScore: 29,
+      limitMaxScore: policy.maxRiskScore ?? 49,
+      blockMinScore: (policy.maxRiskScore ?? 49) + 1,
+      minLiquidityUsd: policy.minLiquidityUsd ?? null,
+      maxTransferFeeBps: policy.maxTransferFeeBps ?? null
+    },
     riskScore: score,
     riskTier: report?.risk?.tier || "UNKNOWN",
     maxSafeTradeUsd,
     washVolumeStatus: wash.status,
+    telemetryNote,
     hardBlockReasons,
     warnings,
     recommendedSessionPolicy,

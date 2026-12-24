@@ -209,7 +209,46 @@ export function decodeTokenAccount(address, base64Data, ownerProgram = TOKEN_PRO
  * Note: Squads Vault PDAs on Solana are empty System-owned signer-only PDAs and therefore stay
  * fail-closed in `"unverified-pda"` when unlabeled.
  */
-export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = null } = {}) {
+/**
+ * v1.4.6 — Inspect a parsed Solana transaction (getTransaction jsonParsed) to see whether any
+ * verified DeFi/vesting/multisig protocol in VERIFIED_PROTOCOL_REGISTRY (e.g. Streamflow)
+ * was actually invoked as a program in top-level or inner instructions.
+ */
+export function extractVerifiedProtocolFromTx(tx) {
+  if (!tx || typeof tx !== "object") return null;
+  const programIds = new Set();
+  const addPid = (pid) => {
+    if (typeof pid === "string" && pid.length >= 32) programIds.add(pid);
+  };
+  const msg = tx.transaction?.message;
+  const keys = Array.isArray(msg?.accountKeys)
+    ? msg.accountKeys.map((k) => (typeof k === "string" ? k : k?.pubkey)).filter(Boolean)
+    : [];
+  const loaded = tx.meta?.loadedAddresses;
+  if (loaded) {
+    for (const k of loaded.writable || []) keys.push(k);
+    for (const k of loaded.readonly || []) keys.push(k);
+  }
+  const collectIx = (ixs) => {
+    for (const ix of ixs || []) {
+      if (ix?.programId) addPid(ix.programId);
+      else if (typeof ix?.programIdIndex === "number" && keys[ix.programIdIndex]) addPid(keys[ix.programIdIndex]);
+    }
+  };
+  collectIx(msg?.instructions);
+  for (const inner of tx.meta?.innerInstructions || []) collectIx(inner?.instructions);
+  for (const pid of programIds) {
+    if (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pid)) {
+      return { programId: pid, label: VERIFIED_PROTOCOL_REGISTRY.defiPrograms[pid], category: "defi" };
+    }
+    if (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms, pid)) {
+      return { programId: pid, label: VERIFIED_PROTOCOL_REGISTRY.multisigPrograms[pid], category: "multisig" };
+    }
+  }
+  return null;
+}
+
+export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = null, verifiedInitProgramId = null } = {}) {
   if (!owner || typeof owner !== "string") {
     return {
       ownerType: "unknown",
@@ -250,9 +289,20 @@ export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = n
     ? VERIFIED_PROTOCOL_REGISTRY.signerPdas[owner]
     : null;
 
-  // NEVER emit SYSTEM_PROGRAM_ID or raw SPL Token Program as pdaControllerProgram
+  // NEVER emit SYSTEM_PROGRAM_ID or raw SPL Token Program as pdaControllerProgram.
+  // For self-owned SPL Token Escrow PDAs (e.g. Streamflow vesting vaults), accept verifiedInitProgramId
+  // ONLY when it was independently verified from on-chain init tx against VERIFIED_PROTOCOL_REGISTRY.
+  const initProgVerified =
+    pdaKind === "self-owned-token-escrow" &&
+    typeof verifiedInitProgramId === "string" &&
+    (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, verifiedInitProgramId) ||
+      Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms, verifiedInitProgramId))
+      ? verifiedInitProgramId
+      : null;
   const pdaControllerProgram =
-    pdaKind === "program-state" ? ownerAccount.owner : (signerEntry?.programId ?? null);
+    pdaKind === "program-state"
+      ? ownerAccount.owner
+      : (signerEntry?.programId ?? initProgVerified ?? null);
 
   // 3a. multisig-pda FIRST
   const isKnownMultisigProg =

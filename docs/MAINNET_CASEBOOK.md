@@ -1,4 +1,4 @@
-# SolScope v1.4.5 — Live Solana Mainnet Forensic Casebook
+# SolScope v1.4.6 — Live Solana Mainnet Forensic Casebook
 
 All live captures below were executed against **Solana Mainnet-Beta** (`Dec 23–24, 2026`) using **zero paid API keys** (`node bin/solscope.js <MINT> --json` and the live browser scanner), alongside deterministic offline benchmark fixtures (`--mock`, `fixtures/*.csv`, and `fixtures/partner-contracts/*.json`) clearly separated below.
 
@@ -21,7 +21,7 @@ All live captures below were executed against **Solana Mainnet-Beta** (`Dec 23�
 
 ## Live Authenticated Solscan Pro API v2 Level 2 Captures (Canonical SHA-256 Verified Proof Pack)
 
-Captured live on Solana Mainnet-Beta (`capturedAtUtc`: `2026-12-24T07:09:19.806Z`, `packSha256`: `b87fce7b2f2486acc79815594f2da7bdd785a47d4fa8f4e1bf39fe45749e8411`) via Solscan Pro API v2 Level 2 (`150M CU`, `1,000 rpm`, `enableLiveQuotes: true`), strictly synced with `fixtures/live-solscan-captures/solscan-l2-proofs.json` and `docs/live-solscan-proofs.js`:
+Captured live on Solana Mainnet-Beta (`capturedAtUtc`: `2026-12-24T07:09:19.806Z`, `packSha256`: `8afe8a2d08493968b22fbfa885ae1ee34d88100395b0e960c6fc4092f6817e18`) via Solscan Pro API v2 Level 2 (`150M CU`, `1,000 rpm`, `enableLiveQuotes: true`), strictly synced with `fixtures/live-solscan-captures/solscan-l2-proofs.json` and `docs/live-solscan-proofs.js`:
 
 | Token | Mint | Live Risk Score | Cluster Verdict | Verified On-Chain Finding (2-Hop CEX + Ed25519 PDA Guard) | Proof |
 |---|---|---|---|---|---|

@@ -9,6 +9,7 @@
 import { fetchParsedTransactionRpc, fetchSignaturesForAddressRpc } from "./rpc-client.js";
 import { classifyHolderExclusionTags, IGNORED_FUNDER_ADDRESSES, isPublicInfrastructureFunder } from "./signal-engine.js";
 import { isOnEd25519Curve } from "./ed25519-curve.js";
+import { VERIFIED_PROTOCOL_REGISTRY } from "./token-account-decoder.js";
 import { VERSION } from "./version.js";
 
 export const CLUSTER_THRESHOLDS = Object.freeze({
@@ -299,11 +300,28 @@ export function buildWalletClusterGraph({
     unresolvedWallets.push({ wallet, reason });
   };
   const rawTimingInvalid = new Set();
+  const excludedVerifiedPdaHolders = [];
   const isBadTiming = (v) => v !== null && v !== undefined && v !== "" && !(Number.isFinite(Number(v)) && Number(v) > 0);
   for (const h of Array.isArray(topHolders) ? topHolders : []) {
     const tags = classifyHolderExclusionTags(h);
     if (excludePools && tags.isPoolOrDex) {
-      markUnresolved(h.owner || h.address, "amm_pool_excluded");
+      const wAddr = h.owner || h.address;
+      if (wAddr && isOffCurvePdaWallet(wAddr, h) && h.fundedBy) {
+        excludedVerifiedPdaHolders.push({
+          wallet: wAddr,
+          short: shortAddr(wAddr),
+          pct: round2(Number(h.pct || 0)),
+          fundedBy: h.fundedBy,
+          fundedByTx: h.fundedByTx || null,
+          ownerType: h.ownerType || "verified-protocol-pda",
+          ownerOnCurve: false,
+          pdaKind: h.pdaKind || "self-owned-token-escrow",
+          pdaControllerProgram: h.pdaControllerProgram || null,
+          pdaControllerLabel: h.pdaControllerLabel || null,
+          verifiedViaTx: h.verifiedViaTx || h.fundedByTx || null
+        });
+      }
+      markUnresolved(wAddr, "amm_pool_excluded");
       continue;
     }
     if (excludeCex && tags.isCex) {
@@ -354,6 +372,9 @@ export function buildWalletClusterGraph({
       ownerType: h.ownerType || (offCurvePda ? "unverified-pda" : "eoa-wallet"),
       ownerOnCurve: !offCurvePda,
       pdaKind: h.pdaKind || null,
+      pdaControllerProgram: h.pdaControllerProgram || null,
+      pdaControllerLabel: h.pdaControllerLabel || null,
+      verifiedViaTx: h.verifiedViaTx || null,
       source: h.fundedBy ? "solscan" : extra.source || (swapEarliestByWallet.has(wallet) ? "solscan-defi" : "none")
     });
   }
@@ -478,20 +499,53 @@ export function buildWalletClusterGraph({
     const creatorInTopHolders = Boolean(creatorNode);
     const creatorHoldingPct = creatorNode ? creatorNode.pct : 0;
 
-    // Separate off-curve PDAs/escrows (e.g. Streamflow vesting vaults!) from real on-curve EOA holders!
+    // v1.4.6 — 2-Tier Off-Curve PDA Verification (Fail-Closed):
+    // Tier A (verified-protocol-pda): owning/init program is verified in VERIFIED_PROTOCOL_REGISTRY (e.g. Streamflow, Squads, Jupiter Lock).
+    // Tier B (unverified-off-curve-pda): custom/unknown program PDA — excluded from EOA merges, BUT flagged with an amber warning and NEVER green-washed!
+    const isVerifiedProtocolPda = (n) => {
+      if (n.ownerType === "verified-protocol-pda" || n.ownerType === "multisig-pda") return true;
+      const pid = n.pdaControllerProgram;
+      if (pid && (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pid) || Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms, pid))) {
+        return true;
+      }
+      return false;
+    };
+    const pdaCandidates = [...nodes, ...excludedVerifiedPdaHolders];
+    const seenPdaWallets = new Set();
     const creatorFundedPdas = creatorIsPublicInfra
       ? []
-      : nodes
-          .filter((n) => n.wallet !== cAddr && n.fundedBy === cAddr && !n.ownerOnCurve)
-          .map((n) => ({
-            wallet: n.wallet,
-            short: n.short,
-            pct: n.pct,
-            ownerType: n.ownerType,
-            pdaKind: n.pdaKind || "off-curve-pda",
-            fundedByTx: n.fundedByTx || null,
-            reason: "off_curve_pda_or_escrow_excluded"
-          }));
+      : pdaCandidates
+          .filter((n) => {
+            if (!n || n.wallet === cAddr || n.fundedBy !== cAddr || n.ownerOnCurve) return false;
+            if (seenPdaWallets.has(n.wallet)) return false;
+            seenPdaWallets.add(n.wallet);
+            return true;
+          })
+          .map((n) => {
+            const verified = isVerifiedProtocolPda(n);
+            const pid = n.pdaControllerProgram || null;
+            const progLabel =
+              n.pdaControllerLabel ||
+              (pid && (VERIFIED_PROTOCOL_REGISTRY.defiPrograms[pid] || VERIFIED_PROTOCOL_REGISTRY.multisigPrograms[pid])) ||
+              null;
+            return {
+              wallet: n.wallet,
+              short: n.short,
+              pct: n.pct,
+              ownerType: verified ? (n.ownerType === "multisig-pda" ? "multisig-pda" : "verified-protocol-pda") : "unverified-pda",
+              pdaVerificationStatus: verified ? "verified-protocol-pda" : "unverified-off-curve-pda",
+              pdaKind: n.pdaKind || "off-curve-pda",
+              pdaControllerProgram: pid,
+              pdaControllerLabel: progLabel,
+              verifiedViaTx: verified ? (n.verifiedViaTx || n.fundedByTx || null) : null,
+              fundedByTx: n.fundedByTx || null,
+              reason: verified ? "verified_protocol_pda_excluded" : "unverified_off_curve_pda_warning"
+            };
+          });
+    const verifiedPdas = creatorFundedPdas.filter((p) => p.pdaVerificationStatus === "verified-protocol-pda");
+    const unverifiedPdas = creatorFundedPdas.filter((p) => p.pdaVerificationStatus !== "verified-protocol-pda");
+    const unverifiedPdaPct = round2(unverifiedPdas.reduce((acc, p) => acc + Number(p.pct || 0), 0));
+    const unverifiedPdaWarning = unverifiedPdas.length > 0;
 
     const directFundedHolders = creatorIsPublicInfra
       ? []
@@ -568,12 +622,16 @@ export function buildWalletClusterGraph({
       creatorInTopHolders,
       creatorHoldingPct,
       creatorFundedPdas,
+      verifiedPdas,
+      unverifiedPdas,
+      unverifiedPdaPct,
+      unverifiedPdaWarning,
       directFundedHolders,
       sharedFunderHolders,
       linkedHolderCount: uniqueLinkedMap.size,
       linkedPct,
       detected,
-      severity: detected ? "CRITICAL" : creatorProfile.isSerialCreator && !isRegulatedIssuer ? "WARN" : "NONE",
+      severity: detected ? "CRITICAL" : (unverifiedPdaWarning || (creatorProfile.isSerialCreator && !isRegulatedIssuer)) ? "WARN" : "NONE",
       proofTxs
     };
   }
@@ -675,11 +733,19 @@ export function buildWalletClusterGraph({
     } else if (largestCluster) {
       verdict = "COORDINATED_OBSERVATION";
       headline = `${largestCluster.walletCount} coordinated wallets detected (${largestCluster.combinedPct}% supply; ${analyzedWalletCount} wallets -> ${effectiveActorCount} ${actorWord(effectiveActorCount)})`;
+    } else if (creatorLink?.unverifiedPdaWarning && creatorLink.unverifiedPdaPct >= 10) {
+      verdict = "COORDINATED_OBSERVATION";
+      headline = `UNVERIFIED OFF-CURVE PDA: deployer ${creatorLink.creatorShort} initialized ${creatorLink.unverifiedPdas.length} unverified off-curve PDA(s) (${creatorLink.unverifiedPdaPct}% supply) — controlling program NOT verified as immutable vesting lock (custom withdraw authority not ruled out)`;
     } else if (walletsWithFunder >= 2 && resolvedFunderCount >= Math.max(2, Math.ceil(analyzedWalletCount * 0.5))) {
       verdict = "INDEPENDENT_PASS";
-      const pdaNote = creatorLink?.creatorFundedPdas?.length
-        ? ` (${creatorLink.creatorFundedPdas.length} off-curve escrow/vesting PDA excluded from EOA cabal checks)`
-        : "";
+      const vPdas = creatorLink?.verifiedPdas || [];
+      const uPdas = creatorLink?.unverifiedPdas || [];
+      const vLabels = [...new Set(vPdas.map((p) => p.pdaControllerLabel).filter(Boolean))].join(", ");
+      const pdaNote = vPdas.length
+        ? ` (${vPdas.length} verified ${vLabels || "protocol"} PDA excluded from EOA cabal checks${uPdas.length ? `; ${uPdas.length} unverified off-curve PDA flagged` : ""})`
+        : uPdas.length
+          ? ` (${uPdas.length} unverified off-curve PDA flagged — controller program unverified)`
+          : "";
       headline = `${analyzedWalletCount} top wallets inspected (funder ${walletsWithFunder}/${analyzedWalletCount}, CEX-filtered ${walletsWithPublicFunder}, timing ${walletsWithTiming}/${analyzedWalletCount}): no shared-funder or <=30-slot co-buy links detected${pdaNote}`;
     } else {
       verdict = "UNAVAILABLE";

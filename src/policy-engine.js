@@ -145,8 +145,8 @@ export const POLICY_PRESETS = Object.freeze({
   "agent-wallet": Object.freeze({
     name: "Autonomous AI Agent Wallet Gate (LazorKit)",
     description:
-      "Hardened pre-execution guardrails for autonomous AI agents & LazorKit smart-wallet session keys.",
-    maxRiskScore: 40,
+      "Unified pre-execution guardrails aligned 1:1 with SolScope Browser/CLI Trade Ticket (ALLOW <30, LIMIT 30-49, BLOCK >=50 or hard-block).",
+    maxRiskScore: 49,
     failOnFlags: Object.freeze([
       "t22-permanent-delegate",
       "t22-non-transferable",
@@ -154,8 +154,7 @@ export const POLICY_PRESETS = Object.freeze({
       "t22-default-frozen",
       "t22-transfer-hook-upgradeable",
       "t22-transfer-fee-pending-increase",
-      "liquidity-none",
-      "liquidity-shallow"
+      "liquidity-none"
     ]),
     denyExtensions: Object.freeze([
       "PermanentDelegate",
@@ -165,7 +164,7 @@ export const POLICY_PRESETS = Object.freeze({
     ]),
     maxTransferFeeBps: 50,
     maxSlippageBps1k: 120,
-    minLiquidityUsd: 150000,
+    minLiquidityUsd: 15000,
     maxEffectiveTop10Pct: 60,
     requireImmutableTransferHook: true
   })

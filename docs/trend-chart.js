@@ -107,9 +107,8 @@
     const priceSeries = Array.isArray(history.priceSeries) ? history.priceSeries : [];
     const histSeries = Array.isArray(history.historySeries) ? history.historySeries : [];
     const priceVals = priceSeries.map((c) => (typeof c?.close === "number" && Number.isFinite(c.close) ? c.close : null));
-    const hasRealHolders = typeof history.holdersStart === "number" && history.holdersStart > 0;
     const holderVals = histSeries.map((d) =>
-      typeof d?.holders === "number" && (hasRealHolders ? d.holders >= 0 : d.holders > 0) ? d.holders : null
+      typeof d?.holders === "number" && Number.isFinite(d.holders) && d.holders > 0 ? d.holders : null
     );
     const supplyVals = histSeries.map((d) => (typeof d?.supply === "number" && d.supply > 0 ? d.supply : null));
 

@@ -1,6 +1,6 @@
 {
   "schema": "solscope.live-solscan-l2-proofs.v1",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "source": "SOLSCAN_PRO_L2_VERIFIED_CAPTURE",
   "capturedAtUtc": "2026-12-24T07:09:19.806Z",
   "planTier": "Solscan Pro API v2 Level 2 (150M CU / 1,000 rpm)",
@@ -70,7 +70,11 @@
           "proofTxs": [
             "WxP5JMxXwXzmW4fsSDFePTGpUziJMyR79B2HpPFtcDVi51TNDWarckBvz5UU4bzcE8FELaPt9JkCqTQid5vdnWj",
             "HiyGiNr9dzk8vDGFdyLBJPTyBjp76HMJW6D6GVNDtwD6E3JDBBpkShzgT91PBevFZv4kcyBJCLrfM8yDCPm3hkY"
-          ]
+          ],
+          "verifiedPdas": [],
+          "unverifiedPdas": [],
+          "unverifiedPdaPct": 0,
+          "unverifiedPdaWarning": false
         },
         "clusters": [
           {
@@ -381,7 +385,7 @@
           }
         ]
       },
-      "snapshotSha256": "2892d7780db27faf1759cb33c57834d475f7a6d81e8c903484f095077d770875"
+      "snapshotSha256": "26828a0bad4b78525cad613545452c2069050794cd352fc0727cca9500f262b9"
     },
     "CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp": {
       "key": "GTR",
@@ -406,7 +410,7 @@
       "signalsTotal": 16,
       "walletClusters": {
         "verdict": "INDEPENDENT_PASS",
-        "headline": "8 top wallets inspected (funder 5/8, CEX-filtered 0, timing 0/8): no shared-funder or <=30-slot co-buy links detected (1 off-curve escrow/vesting PDA excluded from EOA cabal checks)",
+        "headline": "8 top wallets inspected (funder 5/8, CEX-filtered 0, timing 0/8): no shared-funder or <=30-slot co-buy links detected (1 verified Streamflow PDA excluded from EOA cabal checks)",
         "hasTelemetry": true,
         "analyzedWalletCount": 8,
         "effectiveActorCount": 8,
@@ -443,10 +447,14 @@
               "wallet": "47dGuhznRMizGjpFVoCg87ub4EkPKZemFwLq6a37w8MM",
               "short": "47dGuh...w8MM",
               "pct": 87.56,
-              "ownerType": "unverified-pda",
+              "ownerType": "verified-protocol-pda",
+              "pdaVerificationStatus": "verified-protocol-pda",
               "pdaKind": "self-owned-token-escrow",
+              "pdaControllerProgram": "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m",
+              "pdaControllerLabel": "Streamflow",
+              "verifiedViaTx": "5gY8fFLe2ULBLeCTFpg4rEJjsemmVYXeW1FZnG99vSsXzuwEqvzGErhtg6VAGKHGdknEE2Pk2d3TYWfHgo5ntPtP",
               "fundedByTx": "5gY8fFLe2ULBLeCTFpg4rEJjsemmVYXeW1FZnG99vSsXzuwEqvzGErhtg6VAGKHGdknEE2Pk2d3TYWfHgo5ntPtP",
-              "reason": "off_curve_pda_or_escrow_excluded"
+              "reason": "verified_protocol_pda_excluded"
             }
           ],
           "directFundedHolders": [],
@@ -459,7 +467,25 @@
             "55jWNEbdp3EuweRWSSdRUvuox7zSUep6kXEPAR5MHP3fP24Ze5adaE1baWHT3RCu3bJ3FdgXsHdgnjygZAPTsuZD",
             "5LTMqDrAJcUfhpBbKz3DHyrujW6zMibhQKspwhoX7NtjMudNFF5943C23rTLAUUXbk4MiYCBLz9KQyVcXfwhUwo7",
             "5gY8fFLe2ULBLeCTFpg4rEJjsemmVYXeW1FZnG99vSsXzuwEqvzGErhtg6VAGKHGdknEE2Pk2d3TYWfHgo5ntPtP"
-          ]
+          ],
+          "verifiedPdas": [
+            {
+              "wallet": "47dGuhznRMizGjpFVoCg87ub4EkPKZemFwLq6a37w8MM",
+              "short": "47dGuh...w8MM",
+              "pct": 87.56,
+              "ownerType": "verified-protocol-pda",
+              "pdaVerificationStatus": "verified-protocol-pda",
+              "pdaKind": "self-owned-token-escrow",
+              "pdaControllerProgram": "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m",
+              "pdaControllerLabel": "Streamflow",
+              "verifiedViaTx": "5gY8fFLe2ULBLeCTFpg4rEJjsemmVYXeW1FZnG99vSsXzuwEqvzGErhtg6VAGKHGdknEE2Pk2d3TYWfHgo5ntPtP",
+              "fundedByTx": "5gY8fFLe2ULBLeCTFpg4rEJjsemmVYXeW1FZnG99vSsXzuwEqvzGErhtg6VAGKHGdknEE2Pk2d3TYWfHgo5ntPtP",
+              "reason": "verified_protocol_pda_excluded"
+            }
+          ],
+          "unverifiedPdas": [],
+          "unverifiedPdaPct": 0,
+          "unverifiedPdaWarning": false
         },
         "clusters": [],
         "edges": [],
@@ -998,7 +1024,7 @@
           }
         ]
       },
-      "snapshotSha256": "566525def7edddf2d55044428b6ea044c3e99f93c8ea4736b73eeff6750272b7"
+      "snapshotSha256": "d0260206b742efdd1b08e7c9530568e519b1dec9443ad2486c66f003fd9e6377"
     },
     "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump": {
       "key": "JUNE",
@@ -1086,7 +1112,11 @@
           "proofTxs": [
             "3VBYixLBGBuc5SsM22wBwnYhP5EHtepjiQ2NeUhkijVAurbgqWmL2NjnPmjLRSFVuWjFo56JFeCo2cxktCTdUCa6",
             "4ND8FwJ1eRbVHwxdThCsYCcjbeH4aYUfyqVxncFUs3h3WGpBzpC57LvwoP4WKDoJXu23nm28wGwndwfRezGoFjT8"
-          ]
+          ],
+          "verifiedPdas": [],
+          "unverifiedPdas": [],
+          "unverifiedPdaPct": 0,
+          "unverifiedPdaWarning": false
         },
         "clusters": [],
         "edges": [],
@@ -1263,7 +1293,7 @@
           }
         ]
       },
-      "snapshotSha256": "e97eb6d6abea7a8e31670a71439a8d1b547380f261f29882ac77ab67e1a7b374"
+      "snapshotSha256": "01c3bb914314fc362b7a4514ec9ad65b3b50af04931cc46e5c3806378cabccba"
     },
     "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa": {
       "key": "WHOOPZEE",
@@ -1351,7 +1381,11 @@
             "4AqvhaTZkUygBSaQnTNXqaRne1PfENmLpjed5bQSBH6LGSWUXJ4bbvxuNiDYx4hDZYwE25WSZFL2bdFyFBL2xWJL",
             "4i7WENUqMBnCFu5tMVH51jKk4eWFGmVQocio8ZDuTGBkNMgLrbZohpxtKWHXQschQZfknSvQGuNG9FzpQwPUasiU",
             "4GD3bwFHgmNjVsarEkx7sGCsj4GsQB6jSYFkdgcttC6xSfuXMzNh6WEsNBeHJ9yp4Joqj1hFhMZ57d6ipTawYcdT"
-          ]
+          ],
+          "verifiedPdas": [],
+          "unverifiedPdas": [],
+          "unverifiedPdaPct": 0,
+          "unverifiedPdaWarning": false
         },
         "clusters": [
           {
@@ -1861,7 +1895,7 @@
           }
         ]
       },
-      "snapshotSha256": "85ff62c5d04b65baabc1e12ecf135dcc29023016606009d931473a210e5c6301"
+      "snapshotSha256": "ec5ce6e6562ba5ec1f6e614013480b7d0e0daeb328d671e11f3d96d42a970e17"
     },
     "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo": {
       "key": "BERN",
@@ -1963,7 +1997,11 @@
             "qyVuko6nx4w9HxqRWEsHb61n8pu5Ls9Xfn3gHZiGLDrrQpXvs6puBiRsjoUc5jFYjBEciy5jHtrddfqSgxn2j7n",
             "N5t9D9sA6DSK7WjeyiaGBAQCbqTCEEVceEFJrN5FUcq42QEPjgkKZJr3uBd7HbmphS3urbCnxohWHa4FhkNSQMi",
             "5JmUZSy328gz2rt872vvurNnRrgqTGnLuk9FyWQBU8FJuFvFypxGALfz45WPvJmuDAztKTpKnmM8pVAj1ynr6vGt"
-          ]
+          ],
+          "verifiedPdas": [],
+          "unverifiedPdas": [],
+          "unverifiedPdaPct": 0,
+          "unverifiedPdaWarning": false
         },
         "clusters": [
           {
@@ -2607,7 +2645,7 @@
           }
         ]
       },
-      "snapshotSha256": "964bdbea8f1c168a3e053ed479197708b17ed9949c84b61333421558714192d4"
+      "snapshotSha256": "e2c43b5d9956d16656e857f0f435023b8220426978d72f3787be868e099f3afc"
     },
     "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH": {
       "key": "USDG",
@@ -2685,7 +2723,11 @@
           "proofTxs": [
             "c7gtrRpHxg9nvMF6HQ7EyRnJHjoqYtZNLpekDJHu4QYPttBdWvY3NmUHSracJGL3XtDzEmu9T4YayzregkxYXdz",
             "2Cu4qFe61Yq2CySqgQxbGtCFEFpxSVehbh3nN1iebocvErDRpJ5MwQCnhkDEh4W1kyjGLozFTwRsusdhe3waSTMR"
-          ]
+          ],
+          "verifiedPdas": [],
+          "unverifiedPdas": [],
+          "unverifiedPdaPct": 0,
+          "unverifiedPdaWarning": false
         },
         "clusters": [],
         "edges": [],
@@ -3185,7 +3227,7 @@
           }
         ]
       },
-      "snapshotSha256": "ae3c5ed0612527959309353901155fd0461830b7d08b56dbb6508ce196373a7e"
+      "snapshotSha256": "689b3be0f1aaa20fc0810899cc7f5b3155f6b5a08c53a4a08ece74c51794beea"
     },
     "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh": {
       "key": "NVDAX",
@@ -3263,7 +3305,11 @@
           "proofTxs": [
             "5CULVqvsANQNjmDGwLRGonD4cbFK9FL92Euat4wuorXVRCAL8qdLfZgPATuLwaaxq4hXrpc2kpi43693Smfic2H1",
             "2ceHkjg52C6q2PxpHyUHM6D4zaL9sq3jUuUHR3WzeDdMedWqm1ndtZKq7LKUR3PZRphkVPEPyY7D2tMKyU2AjYPn"
-          ]
+          ],
+          "verifiedPdas": [],
+          "unverifiedPdas": [],
+          "unverifiedPdaPct": 0,
+          "unverifiedPdaWarning": false
         },
         "clusters": [],
         "edges": [],
@@ -3750,7 +3796,7 @@
           }
         ]
       },
-      "snapshotSha256": "eadc46f9ba0348e03db3fcc7ad298a3db27141dd5c76805f32ba0fd7ff76d54e"
+      "snapshotSha256": "e0241a7302e111e9bf2559a98a388ccb3e1ad0bf74e90f30f24459d13e9516bf"
     }
   },
   "radar": {
@@ -4036,5 +4082,5 @@
     ],
     "radarSha256": "c9553bab3de83b09dbd74556496266449d2ee82d1dd4cf026d3a0a596cadb67b"
   },
-  "packSha256": "b87fce7b2f2486acc79815594f2da7bdd785a47d4fa8f4e1bf39fe45749e8411"
+  "packSha256": "8afe8a2d08493968b22fbfa885ae1ee34d88100395b0e960c6fc4092f6817e18"
 }

@@ -29,6 +29,7 @@ import {
   fetchLargestAccountsRpc,
   fetchMintAccountRaw,
   fetchMultipleAccountsRaw,
+  fetchParsedTransactionRpc,
   redactRpcUrl
 } from "./rpc-client.js";
 import { classifyHolderExclusionTags, evaluateTokenSignals } from "./signal-engine.js";
@@ -39,7 +40,8 @@ import { buildAnalystBrief } from "./analyst-brief.js";
 import {
   classifyHolderOwner,
   decodeExtraAccountMetaList,
-  decodeTokenAccount
+  decodeTokenAccount,
+  extractVerifiedProtocolFromTx
 } from "./token-account-decoder.js";
 import { VERSION } from "./version.js";
 
@@ -213,6 +215,29 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
     const excl = classifyHolderExclusionTags(h);
     h.isPoolOrDex = excl.isPoolOrDex;
     h.isCex = excl.isCex;
+  }
+
+  // v1.4.6 — Verify self-owned SPL Token Escrow PDAs (e.g. Streamflow vesting vaults) on-chain via fundedByTx.
+  // Unverified custom-program PDAs remain strictly fail-closed ("unverified-pda").
+  const escrowProbes = top10
+    .filter((h) => h.ownerType === "unverified-pda" && h.pdaKind === "self-owned-token-escrow" && h.fundedByTx)
+    .slice(0, 2);
+  for (const h of escrowProbes) {
+    try {
+      const txRes = await fetchParsedTransactionRpc(h.fundedByTx, { rpcUrl: opts.rpcUrl, timeoutMs: 3500 });
+      const matched = txRes.ok ? extractVerifiedProtocolFromTx(txRes.transaction) : null;
+      if (matched) {
+        const upgraded = classifyHolderOwner({
+          owner: h.owner,
+          knownLabel: h.knownLabel,
+          ownerAccount: h.owner ? (ownerAccountMap.get(h.owner) ?? null) : null,
+          verifiedInitProgramId: matched.programId
+        });
+        Object.assign(h, upgraded, { verifiedViaTx: h.fundedByTx });
+      }
+    } catch {
+      // Fail-closed: leave as unverified-pda when RPC tx lookup fails
+    }
   }
 
   const totalSupplyBig = toBigIntAmount(mintInfo.supplyRaw);

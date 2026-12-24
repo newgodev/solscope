@@ -1,4 +1,4 @@
-// SolScope v1.4.5 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall + Solscan Pro L2 Hybrid
+// SolScope v1.4.6 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall + Solscan Pro L2 Hybrid
 // 0 npm deps · 0 unsafe DOM sinks · Direct browser CORS Solana JSON-RPC + DexScreener + RugCheck + Jupiter Lite
 // Classic-script compatible on purpose: the pure helpers above renderTradeTicket() are executed inside
 // Node vm.runInNewContext by the test suites, so this file never uses module syntax or top-level Web APIs.
@@ -2706,7 +2706,7 @@ function nextTourIndex(current, delta) {
 }
 
 // --- Browser audit-bundle layer bodies (sealed by docs/audit-bundle.js SolScopeBundle.sealAuditBundle) ---
-const APP_VERSION = "1.4.5";
+const APP_VERSION = "1.4.6";
 const DRN_RULE_IDS = ["DRN-001", "DRN-002", "DRN-003", "DRN-004", "DRN-005", "DRN-006", "DRN-007", "DRN-008"];
 function buildBrowserBundleLayers(state) {
   const st = state || {};
@@ -2825,17 +2825,21 @@ function buildBrowserBundleLayers(state) {
   else if (!tx.simulation || !tx.simulation.executed) add("simulate_transaction_not_executed", "executionLayer", "simulateTransaction was not executed; DRN-008 balance-delta diff was not evaluated.");
   else if (tx.simulation.source !== "live-rpc") add("simulate_transaction_offline_fixture", "executionLayer", "Simulation result is a deterministic offline fixture, not a live RPC simulateTransaction response.");
 
+  const verifiedPackInfo = verifyL2ProofPackRuntime();
   const solscanL2Provenance = rep && (rep.solscanSourceLabel || rep.walletClusters?.solscanSourceLabel)
     ? {
         sourceMode: clusterLayer.sourceMode,
         sourceLabel: rep.solscanSourceLabel || rep.walletClusters?.solscanSourceLabel,
         snapshotSha256: rep.solscanProofSha256 || rep.walletClusters?.snapshotSha256 || null,
+        packSha256: verifiedPackInfo.ok ? verifiedPackInfo.packSha256 : null,
+        packSha256VerifiedAtRuntime: Boolean(verifiedPackInfo.ok),
         capturedAtUtc: rep.solscanCapturedAtUtc || null
       }
     : null;
+  const liveRpcInfo = { provider: "solana-public-rpc", endpoint: PUBLIC_RPC, mode: "browser-live-rpc" };
   const partnerLayer = partner
     ? { serverSideKeysOnly: !byokSolscanKey, solscan: partner.solscan, solscanL2Capture: solscanL2Provenance, birdeye: partner.birdeye, rpc: partner.rpc }
-    : { serverSideKeysOnly: !byokSolscanKey, solscan: solscanL2Provenance, birdeye: null, rpc: null };
+    : { serverSideKeysOnly: !byokSolscanKey, solscan: solscanL2Provenance, birdeye: null, rpc: liveRpcInfo };
   if (!solscanL2Provenance) {
     add("genesis_funder_trace_requires_solscan_pro_v2", "partnerLayer", "Full genesis funded_by tracing needs a server-side SOLSCAN_API_KEY (CLI / MCP) or optional memory-only BYOK key.");
   } else if (clusterLayer.sourceMode === "verified-solscan-l2-capture") {
@@ -2972,7 +2976,7 @@ function renderAnalystBrief(rep) {
   for (const g of gaps.slice(0, 5)) gBox.appendChild(h("div", { class: "analyst-row r-gap" }, g));
 
   lastAnalystMarkdown = [
-    `# SolScope v1.4.5 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
+    `# SolScope v1.4.6 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
     `Mint: ${rep.mint} | Generated: ${nowIso}`,
     "", "## 1. Observed On-Chain Facts", ...facts.map((f) => `- **${f.q}** ${f.s} [${f.c}]`),
     "", "## 2. Risk Inference (Separated)", ...infs.map((x) => `- ${x}`),
@@ -3165,7 +3169,7 @@ function renderTokenReport(rep) {
 
   const clu = rep.walletClusters;
   const cb = $("resClusterBadge");
-  cb.textContent = clu.verdict === "INDEPENDENT_PASS" ? "NO_LINKS_DETECTED" : clu.verdict;
+  cb.textContent = clu.verdict === "INDEPENDENT_PASS" ? "INDEPENDENT_PASS (NO LINKS)" : clu.verdict;
   cb.className = `badge ${clu.verdict === "CABAL_ALERT" ? "b-danger" : clu.verdict === "COORDINATED_OBSERVATION" ? "b-warn" : clu.verdict === "INDEPENDENT_PASS" ? "b-ok" : "b-muted"}`;
   const ct = $("resClusterTitle");
   if (ct) ct.textContent = rep.isFixture ? "Offline Cabal & Wallet-Cluster Graph (Synthetic SOLC Fixture)" : "Live Cabal & Wallet-Cluster Network Graph";
@@ -3391,7 +3395,8 @@ async function runLiveMainnetInspect(mint) {
     let solscanCapturedAtUtc = null;
 
     // v1.4.5: Enrich with SHA-256 verified Solscan Pro L2 capture when public RPC cannot resolve funded_by
-    const verifiedProof = typeof globalThis !== "undefined" && globalThis.SolScopeLiveL2Proofs?.tokens?.[clean] || null;
+    const l2PackStatus = verifyL2ProofPackRuntime();
+    const verifiedProof = l2PackStatus.ok && l2PackStatus.pack?.tokens?.[clean] || null;
     if (verifiedProof && (!clu.hasTelemetry || (clu.funderCoverage?.covered || 0) === 0)) {
       clu = normalizeSolscanClusterForBrowser(verifiedProof.walletClusters, {
         sourceLabel: `VERIFIED SOLSCAN PRO L2 CAPTURE (${String(verifiedProof.capturedAtUtc || "").slice(0, 16).replace("T", " ")} UTC)`,
@@ -4026,8 +4031,20 @@ function runPartnerReplay() {
   renderBundle(lastBundle);
   return lastBundle;
 }
+function sealCurrentAuditBundle() {
+  const SB = globalThis.SolScopeBundle;
+  if (!SB) return null;
+  // v1.4.6 — NEVER contaminate a real inspected live mainnet token bundle with synthetic So1ScopePartnerFixture!
+  if (lastTokenReport && !lastTokenReport.isFixture) {
+    const layers = buildBrowserBundleLayers({ tokenReport: lastTokenReport, txReport: lastTxReport, gate: lastTxGate, partnerReplay: null });
+    lastBundle = SB.sealAuditBundle({ ...layers, generatedAt: new Date().toISOString(), toolVersion: APP_VERSION });
+    renderBundle(lastBundle);
+    return lastBundle;
+  }
+  return runPartnerReplay();
+}
 function downloadBundle() {
-  if (!lastBundle) runPartnerReplay();
+  if (!lastBundle) sealCurrentAuditBundle();
   if (!lastBundle) return null;
   const blob = new Blob([JSON.stringify(lastBundle, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -4039,7 +4056,7 @@ function downloadBundle() {
   return "solscope-audit-bundle.json";
 }
 function tamperBundle() {
-  if (!lastBundle) runPartnerReplay();
+  if (!lastBundle) sealCurrentAuditBundle();
   if (!lastBundle) return null;
   const copy = JSON.parse(JSON.stringify(lastBundle));
   copy.clusterLayer.verdict = "INDEPENDENT_PASS";
@@ -4365,7 +4382,7 @@ $("clearReplayLogBtn")?.addEventListener("click", () => { replayState = null; ls
 // --- Partner replay + audit bundle wiring ---
 $("runPartnerReplayBtn")?.addEventListener("click", runPartnerReplay);
 $("downloadBundleBtn")?.addEventListener("click", downloadBundle);
-$("verifyBundleBtn")?.addEventListener("click", () => { if (!lastBundle) runPartnerReplay(); if (lastBundle) renderBundle(lastBundle); });
+$("verifyBundleBtn")?.addEventListener("click", () => { if (!lastBundle) sealCurrentAuditBundle(); if (lastBundle) renderBundle(lastBundle); });
 $("tamperBundleBtn")?.addEventListener("click", tamperBundle);
 
 // --- Receipt card wiring ---
@@ -4561,16 +4578,41 @@ function renderSolscanL2Extras(rep) {
           h("div", { style: "font-weight:800;color:#fda4af;" },
             `CREATOR-LINKED CABAL: Deployer ${cl.creatorShort || shortAddr(cl.creator)} linked to ${cl.linkedHolderCount} top EOA holder(s) (${cl.linkedPct}% supply — ${directCount} directly funded, ${sharedCount} via shared private funder)`)
         );
-      } else if (Array.isArray(cl.creatorFundedPdas) && cl.creatorFundedPdas.length > 0) {
-        const pdaSum = cl.creatorFundedPdas.reduce((a, b) => a + Number(b.pct || 0), 0);
+      }
+      const allPdas = Array.isArray(cl.creatorFundedPdas) ? cl.creatorFundedPdas : [];
+      const vPdas = Array.isArray(cl.verifiedPdas)
+        ? cl.verifiedPdas
+        : allPdas.filter((p) => p.pdaVerificationStatus === "verified-protocol-pda" || p.ownerType === "verified-protocol-pda" || p.ownerType === "multisig-pda");
+      const uPdas = Array.isArray(cl.unverifiedPdas)
+        ? cl.unverifiedPdas
+        : allPdas.filter((p) => !(p.pdaVerificationStatus === "verified-protocol-pda" || p.ownerType === "verified-protocol-pda" || p.ownerType === "multisig-pda"));
+      if (vPdas.length > 0) {
+        const vSum = vPdas.reduce((a, b) => a + Number(b.pct || 0), 0);
+        const vDesc = vPdas
+          .map((p) => `${p.pdaControllerLabel || "Verified Protocol"}${p.pdaControllerProgram ? ` (${shortAddr(p.pdaControllerProgram)})` : ""}`)
+          .join(", ");
         items.push(
           h("div", { style: "font-weight:700;color:#86efac;" },
-            `Ed25519 Off-Curve PDA / Vesting Guard (0 false cabal alerts): Deployer ${cl.creatorShort || shortAddr(cl.creator)} initialized ${cl.creatorFundedPdas.length} off-curve escrow/vesting PDA (${pdaSum.toFixed(2)}% supply — e.g. Streamflow lock), excluded from EOA cabal flags.`)
+            `Verified Protocol PDA / Vesting Guard (0 false cabal alerts): Deployer ${cl.creatorShort || shortAddr(cl.creator)} initialized ${vPdas.length} on-chain verified off-curve PDA (${vSum.toFixed(2)}% supply · ${vDesc}), excluded from EOA cabal flags.`)
         );
-      } else if (cl.isSerialCreator && !cl.isRegulatedIssuer) {
+      }
+      if (uPdas.length > 0) {
+        const uSum = uPdas.reduce((a, b) => a + Number(b.pct || 0), 0);
+        items.push(
+          h("div", { style: "font-weight:700;color:#fcd34d;" },
+            `Unverified Off-Curve PDA Warning: Deployer ${cl.creatorShort || shortAddr(cl.creator)} initialized ${uPdas.length} off-curve PDA(s) (${uSum.toFixed(2)}% supply) whose controlling program is NOT verified as an immutable vesting lock — custom withdraw authority not ruled out.`)
+        );
+      }
+      if (!cl.detected && cl.isSerialCreator && !cl.isRegulatedIssuer) {
         items.push(
           h("div", { style: "font-weight:700;color:#fcd34d;" },
             `Solscan Tag: Deployer ${cl.creatorShort || shortAddr(cl.creator)} is marked serial_token_creator${cl.accountLabel ? ` (${cl.accountLabel})` : ""}${cl.activeAgeDays != null ? ` · active age ${cl.activeAgeDays}d` : ""}`)
+        );
+      }
+      if (cl.creatorIgnoredPublicFunderLabel) {
+        items.push(
+          h("div", { style: "margin-top:4px;color:#86efac;" },
+            `Deployer Funder Excluded (2-Hop CEX/Bridge Guard): ${cl.creatorIgnoredPublicFunderLabel}${cl.creatorIgnoredPublicFunder ? ` (${shortAddr(cl.creatorIgnoredPublicFunder)})` : ""} — excluded from creator-shared-funder links`)
         );
       }
       const proofLinks = (cl.proofTxs || []).filter(isSafeSolscanTx).slice(0, 3);
@@ -4600,7 +4642,7 @@ function renderSolscanL2Extras(rep) {
     }
     if (items.length > 0) {
       cBox.replaceChildren(...items);
-      cBox.className = `creator-box ${cl?.detected ? "creator-danger" : (cl?.isSerialCreator && !cl?.isRegulatedIssuer) ? "creator-warn" : ""}`;
+      cBox.className = `creator-box ${cl?.detected ? "creator-danger" : (cl?.unverifiedPdaWarning || (cl?.isSerialCreator && !cl?.isRegulatedIssuer)) ? "creator-warn" : ""}`;
     } else {
       cBox.replaceChildren();
       cBox.className = "creator-box hidden";
@@ -4819,15 +4861,45 @@ function renderL2RadarTable(radar, badgeText) {
     })
   );
   if (dig) {
-    const packSha = globalThis.SolScopeLiveL2Proofs?.packSha256 || "";
-    dig.textContent = `Scanned UTC: ${radar.scannedAt || "N/A"} · Radar SHA-256: ${radar.radarSha256 || "N/A"}${packSha ? ` · Proof Pack SHA-256: ${packSha.slice(0, 16)}…` : ""}`;
+    const vp = verifyL2ProofPackRuntime();
+    const packSha = vp.packSha256 || "";
+    const shaNote = packSha ? (vp.ok ? ` · Proof Pack SHA-256: ${packSha.slice(0, 16)}… (runtime verified)` : ` · Proof Pack SHA-256 MISMATCH (FAIL-CLOSED)`) : "";
+    dig.textContent = `Scanned UTC: ${radar.scannedAt || "N/A"} · Radar SHA-256: ${radar.radarSha256 || "N/A"}${shaNote}`;
   }
 }
 
+let _l2PackVerifyCache = null;
+function verifyL2ProofPackRuntime(forceRecheck = false) {
+  if (_l2PackVerifyCache && !forceRecheck) return _l2PackVerifyCache;
+  const pack = typeof globalThis !== "undefined" ? globalThis.SolScopeLiveL2Proofs : null;
+  if (!pack || typeof pack !== "object" || !pack.packSha256) {
+    _l2PackVerifyCache = { ok: false, pack: null, packSha256: null, reason: "missing_pack" };
+    return _l2PackVerifyCache;
+  }
+  const SB = typeof globalThis !== "undefined" ? globalThis.SolScopeBundle : null;
+  const canonFn = SB?.canonicalJson;
+  const shaFn = SB?.sha256Hex || sha256HexSync;
+  if (typeof canonFn !== "function" || typeof shaFn !== "function") {
+    _l2PackVerifyCache = { ok: false, pack: null, packSha256: pack.packSha256, reason: "canonicalizer_missing" };
+    return _l2PackVerifyCache;
+  }
+  const { packSha256, ...core } = pack;
+  const recomputed = shaFn(canonFn(core));
+  const ok = recomputed === packSha256;
+  _l2PackVerifyCache = { ok, pack: ok ? pack : null, packSha256, recomputed, reason: ok ? "verified" : "sha256_mismatch" };
+  return _l2PackVerifyCache;
+}
+
 function restoreVerifiedL2Radar() {
-  if (globalThis.SolScopeLiveL2Proofs?.radar) {
-    const ts = String(globalThis.SolScopeLiveL2Proofs.capturedAtUtc || "").slice(0, 16).replace("T", " ");
-    renderL2RadarTable(globalThis.SolScopeLiveL2Proofs.radar, `VERIFIED L2 CAPTURE (${ts} UTC)`);
+  const vp = verifyL2ProofPackRuntime();
+  if (vp.ok && vp.pack?.radar) {
+    const ts = String(vp.pack.capturedAtUtc || "").slice(0, 16).replace("T", " ");
+    renderL2RadarTable(vp.pack.radar, `VERIFIED L2 CAPTURE (${ts} UTC)`);
+  } else if (vp.reason === "sha256_mismatch") {
+    const badge = $("l2RadarModeBadge");
+    if (badge) { badge.textContent = "L2 PACK TAMPERED (FAIL-CLOSED)"; badge.className = "badge b-danger"; }
+    const dig = $("l2RadarDigest");
+    if (dig) dig.textContent = `FAIL-CLOSED: SolScopeLiveL2Proofs packSha256 mismatch (stored=${vp.packSha256}, recomputed=${vp.recomputed}).`;
   }
 }
 
@@ -4847,19 +4919,49 @@ if (typeof document !== "undefined") {
     }).catch(() => {});
   }
 
-  $("byokApplyBtn")?.addEventListener("click", () => {
+  $("jumpByokBtn")?.addEventListener("click", () => {
+    activateTab("tabBtnToken");
+    const dr = $("byokDrawer");
+    if (dr) {
+      dr.open = true;
+      try { dr.scrollIntoView({ behavior: "smooth", block: "center" }); } catch {}
+    }
+    setTimeout(() => { try { $("byokSolscanInput")?.focus(); } catch {} }, 120);
+  });
+
+  $("byokApplyBtn")?.addEventListener("click", async () => {
     const inp = $("byokSolscanInput");
+    const btn = $("byokApplyBtn");
     const val = String(inp?.value || "").trim();
     if (!val || val.length < 16) {
       setByokUiStatus("Key too short — paste a valid Solscan Pro API v2 JWT/token (>= 16 chars).", "err");
       return;
     }
-    byokSolscanKey = val;
-    if (inp) inp.value = "";
     const b = $("solscanLiveStatusBadge");
-    if (b) { b.textContent = "LIVE BYOK ACTIVE (MEMORY ONLY)"; b.className = "badge b-ok"; }
-    setByokUiStatus("BYOK key loaded into JS memory only (never stored in localStorage/sessionStorage).", "ok");
-    if (lastTokenReport?.mint && !lastTokenReport.isFixture) runLiveMainnetInspect(lastTokenReport.mint);
+    if (b) { b.textContent = "VERIFYING BYOK KEY…"; b.className = "badge b-warn"; }
+    if (btn) { btn.disabled = true; btn.textContent = "Verifying…"; }
+    setByokUiStatus("Probing Solscan Pro API v2 (/v2.0/token/trending?limit=1) before activating BYOK…", "");
+    try {
+      const r = await fetch("https://pro-api.solscan.io/v2.0/token/trending?limit=1", { headers: { token: val } });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || d?.success === false) {
+        byokSolscanKey = null;
+        if (b) { b.textContent = `BYOK REJECTED (${r.status})`; b.className = "badge b-danger"; }
+        setByokUiStatus(`BYOK key rejected by Solscan Pro API v2 (HTTP ${r.status}) — never activated; verified L2 capture preserved.`, "err");
+        return;
+      }
+      byokSolscanKey = val;
+      if (inp) inp.value = "";
+      if (b) { b.textContent = "LIVE BYOK VERIFIED (MEMORY ONLY)"; b.className = "badge b-ok"; }
+      setByokUiStatus("Solscan Pro v2 HTTP 200 verified! Key kept in JS memory only (never stored in localStorage/sessionStorage).", "ok");
+      if (lastTokenReport?.mint && !lastTokenReport.isFixture) runLiveMainnetInspect(lastTokenReport.mint);
+    } catch (e) {
+      byokSolscanKey = null;
+      if (b) { b.textContent = "BYOK PROBE ERROR"; b.className = "badge b-danger"; }
+      setByokUiStatus(`BYOK verification failed (${e.message || "network error"}) — key not activated.`, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Enable Live BYOK"; }
+    }
   });
 
   $("byokClearBtn")?.addEventListener("click", () => {
@@ -4908,7 +5010,7 @@ if (typeof document !== "undefined") {
           cabalVerdict: "CLICK INSPECT", creatorLinked: false, isSerialCreator: false,
           excludedPublicFunderCount: 0, excludedPublicFunders: [], price24hChangePct: Number(x.price_24h_change_pct || 0), topProofTx: null
         }));
-        renderL2RadarTable({ scannedAt: new Date().toISOString(), summary: { scannedCount: items.length, cabalAlerts: "—", creatorLinkedCount: "—", cexFalsePositivesFiltered: "—" }, items, radarSha256: "live-byok-trending" }, "LIVE BYOK TRENDING");
+        renderL2RadarTable({ scannedAt: new Date().toISOString(), summary: { scannedCount: items.length, cabalAlerts: "CLICK INSPECT", creatorLinkedCount: "CLICK INSPECT", cexFalsePositivesFiltered: "CLICK INSPECT" }, items, radarSha256: "live-byok-trending" }, "LIVE BYOK TRENDING (CLICK INSPECT FOR FULL SCAN)");
       } catch (e) {
         if (dig) dig.textContent = `BYOK Solscan network error: ${e.message} (keeping verified capture).`;
       } finally {

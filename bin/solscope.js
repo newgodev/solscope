@@ -502,6 +502,9 @@ async function runGuard(opts) {
     console.log(`  Token:          ${guard.symbol} (${guard.mint})`);
     console.log(`  Action/Amount:  ${guard.action} $${guard.requestedAmountUsd}  |  Max Safe Cap: $${guard.maxSafeTradeUsd}`);
     console.log(`  Risk / Wash:    ${guard.riskScore}/100 (${guard.riskTier})  |  Wash Volume: ${guard.washVolumeStatus}`);
+    const th = guard.presetThresholds || {};
+    console.log(`  Unified Parity: ${guard.verdictParity ? C.green + "ALIGNED" : C.yellow + "POLICY-STRICTER"}${C.reset} (Ticket=${guard.executionVerdict || guard.decision} · Preset=${guard.preset} ALLOW<30 / LIMIT 30-${th.limitMaxScore ?? 49} / BLOCK>=${th.blockMinScore ?? 50})`);
+    if (guard.telemetryNote) console.log(`  ${C.dim}Telemetry:      ${guard.telemetryNote}${C.reset}`);
     console.log(`  Policy Digest:  ${guard.policyDigest.slice(0, 24)}...`);
     if (guard.hardBlockReasons.length > 0) {
       console.log(`  ${C.red}Hard Blocks:${C.reset}`);
