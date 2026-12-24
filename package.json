@@ -1,6 +1,6 @@
 {
   "name": "solscope",
-  "version": "1.4.7.1",
+  "version": "1.4.8",
   "description": "Full-Stack Zero-API-Key, Zero-Dependency Solana Pre-Execution Firewall: Token-2022 TLV Decode, Live Wallet-Cluster SVG Graph, Pre-Sign Tx Drainer Guard, 16-Rule 5-State Signals, Client-Side Agent Policy Gate (Advisory), Hash-Linked Audit Bundle, Solscan Pro v2 + Birdeye Hybrid & 10-Tool MCP",
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,7 @@
   "scripts": {
     "start": "node src/server.js",
     "cli": "node bin/solscope.js",
-    "test": "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js test/v06.test.js test/v07.test.js test/v10.test.js test/v11.test.js test/v12.test.js test/v13.test.js test/v14.test.js test/v145.test.js test/v146.test.js test/v147.test.js test/v1471.test.js",
+    "test": "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js test/v06.test.js test/v07.test.js test/v10.test.js test/v11.test.js test/v12.test.js test/v13.test.js test/v14.test.js test/v145.test.js test/v146.test.js test/v147.test.js test/v1471.test.js test/v148.test.js",
     "test:smoke": "node test/mainnet-smoke.test.js",
     "mcp": "node bin/solscope.js mcp"
   },

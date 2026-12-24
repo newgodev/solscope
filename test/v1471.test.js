@@ -999,20 +999,20 @@ test("v1.4.7.1 [19/20] Judge visual/CSS/copy fixes: Tab 3 SVG spacing, Mobile ba
 });
 
 // =========================================================================
-// [20/20] Uniform v1.4.7.1 Freeze & 350 / 350 PASS Collateral Parity
+// [20/20] Uniform v1.4.7.1 Freeze & 365 / 365 PASS Collateral Parity
 // =========================================================================
-test("v1.4.7.1 [20/20] Uniform v1.4.7.1 freeze, 350 / 350 PASS badges & resealed L2 proof pack SHA-256", () => {
+test("v1.4.7.1 [20/20] Uniform v1.4.7.1 freeze, 365 / 365 PASS badges & resealed L2 proof pack SHA-256", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
   const pack = JSON.parse(fs.readFileSync(path.resolve("fixtures/live-solscan-captures/solscan-l2-proofs.json"), "utf8"));
-  assert.equal(pkg.version, "1.4.7.1");
-  assert.equal(VERSION, "1.4.7.1");
-  assert.equal(pack.version, "1.4.7.1");
-  assert.equal(pack.packSha256, "b4bac12c8efcfb865cf2baab73a888b3555477c77d5d6ce6573369ae2a350d3b");
+  assert.equal(pkg.version, "1.4.8");
+  assert.equal(VERSION, "1.4.8");
+  assert.equal(pack.version, "1.4.8");
+  assert.equal(pack.packSha256, "1fa56058999559bc0755978933fda0b13a9109858dc5a6ae356df2104ffc361e");
 
   for (const f of ["README.md", "docs/index.html", "docs/live-app.js", "docs/deck.html", "docs/MAINNET_CASEBOOK.md", "public/index.html"]) {
     const txt = fs.readFileSync(path.resolve(f), "utf8");
-    assert.ok(txt.includes("1.4.7.1"), `${f} must include 1.4.7.1`);
+    assert.ok(txt.includes("1.4.8"), `${f} must include 1.4.7.1`);
   }
-  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-350%2F350_PASS"));
-  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("350 / 350 PASS"));
+  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-365%2F365_PASS"));
+  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("365 / 365 PASS"));
 });

@@ -56,7 +56,7 @@ const REGULATED_RWA = new Set([
 const INVISIBLE_OR_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0]/g;
 const FAKE_BADGE_RE = /[\u2713\u2714\u2705\u2611]/g;
 
-const POOL_DEX_LABEL_RE = /\b(pool|amm|clmm|cpmm|dlmm|vault|liquidity|lp|raydium|orca|whirlpool|meteora|fluxbeam|pump\.?fun|pumpfun|lifinity|phoenix|openbook|serum|dex|market|bonding)\b/i;
+const POOL_DEX_LABEL_RE = /\b(pool|amm|clmm|cpmm|dlmm|vault|liquidity|lp|raydium|orca|whirlpool|meteora|fluxbeam|pump[\s.]?fun|pumpfun|lifinity|phoenix|openbook|serum|dex|market|bonding)\b/i;
 const CEX_LABEL_RE = /\b(binance|coinbase|kraken|okx|bybit|kucoin|gate\.?io|huobi|htx|bitget|mexc|crypto\.com|upbit|bithumb|bitfinex|robinhood|cex|exchange|hot wallet|cold wallet)\b/i;
 const PUBLIC_FUNDER_RE = /\b(binance|coinbase|kraken|okx|bybit|kucoin|gate\.?io|gate hot|huobi|htx|bitget|mexc|crypto\.com|upbit|bithumb|bitfinex|robinhood|changenow|sideshift|fixedfloat|simpleswap|relay:?\s*solver|relay_link|wormhole|debridge|mayan|bridge|solver|cex|exchange|hot wallet|cold wallet|treasury|custody)\b/i;
 export const KNOWN_CEX_OWNERS = new Map([
@@ -67,8 +67,8 @@ export const KNOWN_CEX_OWNERS = new Map([
   ["GJRs4FwHtemZ5ZE9x3FNvJ8TMwitKTh21yxdRPqn7npE", "Coinbase Hot Wallet 2"],
   ["2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm", "Coinbase Hot Wallet 3"],
   ["5VCwKtCXgCJ6kit5FybXjvriW3xELsFDhYrPSqtJNmcD", "OKX Hot Wallet"],
-  ["AC5RDfQFmDS1deWZos921JfqscXdByf8BKHs5ACWjtW2",
-  "G2YxRa6wt1qePMwfJzdXZG62ej4qaTC7YURzuh2Lwd3t", "Bybit Hot Wallet"],
+  ["AC5RDfQFmDS1deWZos921JfqscXdByf8BKHs5ACWjtW2", "Bybit Hot Wallet"],
+  ["G2YxRa6wt1qePMwfJzdXZG62ej4qaTC7YURzuh2Lwd3t", "ChangeNow Hot Wallet"],
   ["FWznbcNXWQuHTawe9RxvQ2LdCENssh12dsznf4RiouN5", "Kraken Hot Wallet"],
   ["BmFdpraQhkiDQE6SnfG5omcA1VwzqfXrwtNYBwWTymy6", "KuCoin Hot Wallet"],
   ["u6PJ8DtQuPFnfmwHbGFULQ4u4EgjDiyYKjVEsynXq2w", "Gate.io Hot Wallet"]

@@ -1,4 +1,4 @@
-// SolScope v1.4.7.1 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall + Solscan Pro L2 Hybrid
+// SolScope v1.4.8 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall + Solscan Pro L2 Hybrid
 // 0 npm deps · 0 unsafe DOM sinks · Direct browser CORS Solana JSON-RPC + DexScreener + RugCheck + Jupiter Lite
 // Classic-script compatible on purpose: the pure helpers above renderTradeTicket() are executed inside
 // Node vm.runInNewContext by the test suites, so this file never uses module syntax or top-level Web APIs.
@@ -826,6 +826,10 @@ function analyzeRawBase64Browser(rawB64, opts) {
     } else if (ix.programId === SYSTEM_ID && ix.data.length < 4) {
       action = "System::TruncatedInstruction"; detail = `Truncated System Program payload (${ix.data.length}B < 4B)`;
       findings.push({ id: "DRN-006", sev: "HIGH", pts: 35, title: "Truncated System Program Instruction", detail });
+    } else if ((ix.programId === SPL_TOKEN_ID || ix.programId === TOKEN_2022_ID) && ix.data.length === 0) {
+      const pfx = ix.programId === TOKEN_2022_ID ? "Token2022" : "SPL";
+      action = `${pfx}::EmptyInstruction`; detail = `Empty ${pfx} instruction payload (0B) — fail-closed`;
+      findings.push({ id: "DRN-006", sev: "HIGH", pts: 35, title: `Empty ${pfx} Instruction Payload`, detail });
     } else if ((ix.programId === SPL_TOKEN_ID || ix.programId === TOKEN_2022_ID) && ix.data.length >= 1) {
       const op = ix.data[0], pfx = ix.programId === TOKEN_2022_ID ? "Token2022" : "SPL";
       if (op === 6 && ix.data.length >= 3) {
@@ -911,6 +915,16 @@ function analyzeRawBase64Browser(rawB64, opts) {
       } else if (((op === 3 || op === 4 || op === 12 || op === 13) && ix.data.length < 9) || (op === 6 && ix.data.length < 3) || (ix.programId === TOKEN_2022_ID && op === 26 && ix.data.length < 2)) {
         action = `${pfx}::TruncatedOpcode(${op})`; detail = `Truncated ${pfx} opcode ${op} (${ix.data.length}B)`;
         findings.push({ id: "DRN-006", sev: "HIGH", pts: 35, title: `Truncated ${pfx} Instruction (${op})`, detail });
+      } else if (op === 2 || op === 19) {
+        action = op === 19 ? `${pfx}::InitializeMultisig2` : `${pfx}::InitializeMultisig`;
+        detail = `Multisig custody setup (${action}) on ${shortAddr(ix.accounts[0] || "unknown")}`;
+        findings.push({ id: "DRN-001", sev: "HIGH", pts: 35, title: `Token Multisig Custody Setup (${action})`, detail });
+      } else if (op === 5 || op === 17 || op === 21 || op === 22) {
+        const benign = { 5: "Revoke", 17: "SyncNative", 21: "GetAccountDataSize", 22: "InitializeImmutableOwner" };
+        action = `${pfx}::${benign[op]}`; detail = `Benign ${action} on ${shortAddr(ix.accounts[0] || "unknown")}`;
+      } else {
+        action = `${pfx}::UnhandledOpcode(${op})`; detail = `Unhandled or unknown ${pfx} opcode #${op} (${ix.data.length}B) — fail-closed`;
+        findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 20, title: `Unknown / Unhandled ${pfx} Opcode (#${op})`, detail });
       }
     } else if (ix.programId === STAKE_ID) {
       if (ix.data.length < 4) {
@@ -1364,7 +1378,7 @@ function computeUnifiedRisk(input) {
     else addFactor("slippage-tight", "info", 0, `Tight $10K Execution (${rt10k.toFixed(1)} bps round-trip)`, "Low round-trip execution cost on $10,000 trade size.");
   }
 
-  // 7. Jupiter Verification signal (v1.4.7.1 P1-1: monotonic fail-closed on HTTP 429 / unavailable!)
+  // 7. Jupiter Verification signal (v1.4.8 P1-1: monotonic fail-closed on HTTP 429 / unavailable!)
   const KNOWN_CANONICAL_VERIFIED = new Set([
     ...REGULATED_STABLE_MINTS,
     ...REGULATED_RWA_MINTS,
@@ -1484,8 +1498,19 @@ function buildTradeTicketCore(input) {
   } else if (c.verdict === "COORDINATED_OBSERVATION") {
     cabal = { status: "warn", value: "COORDINATED WALLETS", detail: String(c.headline || "Linked wallets observed below the cabal alert threshold.") };
   } else if (c.verdict === "INDEPENDENT_PASS" && fCov >= 2) {
-    const pdaTag = Number(c.creatorFundedPdaCount || 0) > 0 ? ` · ${c.creatorFundedPdaCount} vesting PDA` : "";
-    cabal = { status: "ok", value: `NO LINKS (${fCov}/${nW} funders${pdaTag})`, detail: String(c.headline || `Covered wallets show no shared funder or <=30-slot co-buy overlap (at most ${Number(c.atMostEffectiveActors ?? nW)} effective actors).`) };
+    const pdaPct = Number(c.creatorFundedPdaPct || 0);
+    const pdaLbl = c.creatorFundedPdaLabel ? `${c.creatorFundedPdaLabel} ` : "vesting ";
+    const pdaTag = Number(c.creatorFundedPdaCount || 0) > 0
+      ? (pdaPct > 0 ? ` · ${pdaPct}% ${pdaLbl}PDA` : ` · ${c.creatorFundedPdaCount} vesting PDA`)
+      : "";
+    const hasTiming = tCov >= 2;
+    cabal = {
+      status: hasTiming ? "ok" : "warn",
+      value: hasTiming
+        ? `NO LINKS (${fCov}/${nW} funders · ${tCov}/${nW} timed${pdaTag})`
+        : `NO FUNDER LINKS (${fCov}/${nW} · timing ${tCov}/${nW}${pdaTag})`,
+      detail: String(c.headline || `Covered wallets show no shared funder overlap${hasTiming ? " or <=30-slot co-buys" : " (co-buy timing unverified)"} (at most ${Number(c.atMostEffectiveActors ?? nW)} effective actors).`)
+    };
   } else if (Number(c.excludedPublicFunderCount || 0) > 0) {
     cabal = { status: "unknown", value: `INCONCLUSIVE (${c.excludedPublicFunderCount} CEX filtered)`, detail: String(c.headline || `${Number(c.walletsWithPublicFunder || 0)}/${nW} funded via public CEX/bridges (0 false Sybil merges; fail-closed).`) };
   }
@@ -1568,6 +1593,8 @@ function ticketInputFromBrowserReport(rep) {
       creatorLinkDetected: Boolean(clu.creatorLink?.detected),
       creatorLinkedPct: clu.creatorLink?.linkedPct ?? 0,
       creatorFundedPdaCount: (clu.creatorLink?.creatorFundedPdas || []).length,
+      creatorFundedPdaPct: Math.round(((clu.creatorLink?.creatorFundedPdas || []).reduce((s, p) => s + Number(p?.pct || 0), 0)) * 100) / 100,
+      creatorFundedPdaLabel: (clu.creatorLink?.creatorFundedPdas || []).find((p) => p?.pdaControllerLabel)?.pdaControllerLabel || null,
       excludedPublicFunderCount: (clu.excludedPublicFunders || []).length,
       walletsWithPublicFunder: clu.walletsWithPublicFunder ?? 0,
       headline: clu.headline || null
@@ -2940,7 +2967,7 @@ function buildBrowserHolderSummary(rugTopHolders, knownAccounts) {
     const ka = known[x.owner] || known[x.address] || {};
     const desc = `${ka.name || ""} ${ka.type || ""}`;
     const isTeamOrInsider = /founder|team|dev|insider|deployer|marketing|advisor/i.test(desc);
-    if (!isTeamOrInsider && (ka.type === "AMM" || /amm|pool|raydium|orca|meteora|whirlpool|pump\.?fun|streamflow|vesting/i.test(desc))) { vaultPct += pct; vaultCount += 1; }
+    if (!isTeamOrInsider && (ka.type === "AMM" || /amm|pool|raydium|orca|meteora|whirlpool|pump[\s.]?fun|streamflow|vesting/i.test(desc))) { vaultPct += pct; vaultCount += 1; }
   }
   const r4 = (v) => Math.round(Math.min(100, v) * 10000) / 10000;
   return {
@@ -2966,7 +2993,7 @@ function nextTourIndex(current, delta) {
 }
 
 // --- Browser audit-bundle layer bodies (sealed by docs/audit-bundle.js SolScopeBundle.sealAuditBundle) ---
-const APP_VERSION = "1.4.7.1";
+const APP_VERSION = "1.4.8";
 const DRN_RULE_IDS = ["DRN-001", "DRN-002", "DRN-003", "DRN-004", "DRN-005", "DRN-006", "DRN-007", "DRN-008"];
 function buildBrowserBundleLayers(state) {
   const st = state || {};
@@ -3236,7 +3263,7 @@ function renderAnalystBrief(rep) {
   for (const g of gaps.slice(0, 5)) gBox.appendChild(h("div", { class: "analyst-row r-gap" }, g));
 
   lastAnalystMarkdown = [
-    `# SolScope v1.4.7.1 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
+    `# SolScope v1.4.8 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
     `Mint: ${rep.mint} | Generated: ${nowIso}`,
     "", "## 1. Observed On-Chain Facts", ...facts.map((f) => `- **${f.q}** ${f.s} [${f.c}]`),
     "", "## 2. Risk Inference (Separated)", ...infs.map((x) => `- ${x}`),
@@ -3258,9 +3285,19 @@ function renderTradeTicket(rep) {
       h("div", { class: "t-v" }, c.value),
       h("div", { class: "t-s" }, c.detail));
   const tb = $("ticketModeBadge");
+  const isHardBlockOverride = rep.guardDecision === "BLOCK" && Number(rep.riskScore || 0) < 50 && Array.isArray(rep.hardBlocks) && rep.hardBlocks.length > 0;
   if (tb) {
-    tb.textContent = `${rep.guardDecision} · ${rep.riskScore}/100 ${rep.riskTier || ""}`.trim();
+    tb.textContent = isHardBlockOverride
+      ? `BLOCK · ${rep.riskScore}/100 (HARD-BLOCK)`
+      : `${rep.guardDecision} · ${rep.riskScore}/100 ${rep.riskTier || ""}`.trim();
     tb.className = `badge ${rep.guardDecision === "BLOCK" ? "b-danger" : rep.guardDecision === "LIMIT" ? "b-warn" : "b-ok"}`;
+  }
+  const tSub = $("ticketSub");
+  if (tSub) {
+    tSub.textContent = isHardBlockOverride
+      ? `Hard-block override (${rep.hardBlocks.join(", ")}) triggered BLOCK despite score ${rep.riskScore}/100 · agent-wallet: ALLOW <30 · LIMIT 30–49 · BLOCK ≥50 / hard-block`
+      : `Unified Browser = CLI policy (agent-wallet: ALLOW <30 · LIMIT 30–49 · BLOCK ≥50 / hard-block)`;
+    tSub.classList.toggle("ticket-sub-hardblock", isHardBlockOverride);
   }
   grid.replaceChildren(
     cellEl("1. Drain / Clawback", ticket.drain),
@@ -4334,7 +4371,7 @@ function runPartnerReplay() {
     ...be.findings.map((f) => h("div", { class: "analyst-row r-inf" }, `[${f.severity}] ${f.title}`))
   );
   $("partnerRpcBox").replaceChildren(h("div", { class: "analyst-row r-gap" }, `${replay.rpc.provider} · ${replay.rpc.endpoint} · latency ${replay.rpc.latencyMs === null ? "not probed (offline replay)" : `${replay.rpc.latencyMs}ms`} · custom RPC URLs are always printed with keys / tokens / basic-auth redacted.`));
-  // v1.4.7.1 P1-4: NEVER overwrite a live mainnet token bundle with synthetic offline partner fixtures!
+  // v1.4.8 P1-4: NEVER overwrite a live mainnet token bundle with synthetic offline partner fixtures!
   const replaySubject = lastTokenReport && lastTokenReport.isFixture ? lastTokenReport : null;
   const layers = buildBrowserBundleLayers({ tokenReport: replaySubject, txReport: lastTxReport, gate: lastTxGate, partnerReplay: replay });
   const replayBundle = SB.sealAuditBundle({ ...layers, generatedAt: new Date().toISOString(), toolVersion: APP_VERSION });
@@ -4425,14 +4462,16 @@ async function handleReceipt(kind, action, statusId) {
 
 function populateCasebook() {
   const rows = [
-    ["USDG", "Token-2022 (866B)", "PermanentDelegate ACTIVE; TransferFee 0bps (configured); TransferHook programId=null", "44 ELEV (LIMIT)", "$29.3M total / $18.4M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
-    ["NVDAx", "Token-2022 (679B)", "Regulated RWA Custody (PermDelegate + ScaledUi 1.003×); Pausable (not paused); Hook null", "48 ELEV (RWA · LIMIT)", "$4.63M total / $2.35M top", "UNAVAILABLE (0% funder cov.)", "485061120"],
-    ["PYUSD", "Token-2022 (866B)", "8 TLV exts (PermanentDelegate ACTIVE, 0bps TransferFee, TransferHook null, MintClose)", "44 ELEV (LIMIT)", "$37.65M total", "UNAVAILABLE (fail-closed)", "484979846"],
-    ["WHOOPZEE", "Token-2022 (516B)", "3 TLV exts (TransferFeeConfig 300bps ACTIVE, MetadataPointer, TokenMetadata)", "75 CRIT (BLOCK)", "$8.1K total", "UNAVAILABLE / pool excl.", "484979915"],
-    ["BERN", "Token-2022 (278B)", "1 TLV ext (Epoch-aware TransferFeeConfig 269bps ACTIVE since epoch 698)", "49 ELEV (BLOCK w/ L2 · LIMIT pure-RPC)", "$234.4K total", "CABAL_ALERT 9w→6a (L2) / UNAVAILABLE (pure-RPC)", "484979858"],
-    ["RAY", "SPL Token (82B)", "None (classic SPL)", "18 MOD (ALLOW)", "$11.52M total", "UNAVAILABLE (owner dedup)", "484979868"],
-    ["BONK", "SPL Token (82B)", "None (classic SPL)", "23 MOD (ALLOW)", "$615.2K total", "UNAVAILABLE (0% funder cov.)", "484979888"],
-    ["JitoSOL", "SPL Token (82B)", "Stake-pool withdraw authority (LST allowlist)", "9 LOW (ALLOW)", "$6.69M+ live DEX", "UNAVAILABLE (0% funder cov.)", "485061120"]
+    ["USDG", "Token-2022 (866B)", "PermanentDelegate ACTIVE; TransferFee 0bps (configured); TransferHook programId=null", "44 ELEV (LIMIT)", "$29.3M total / $18.40M top (capture)", "INDEPENDENT_PASS (L2 2/5 funders) · UNAVAILABLE (pure-RPC)", "485061120"],
+    ["NVDAx", "Token-2022 (679B)", "Regulated RWA Custody (PermDelegate + ScaledUi 1.003×); Pausable (not paused); Hook null", "48 ELEV (RWA · LIMIT)", "$4.63M total / $2.35M top (capture)", "INDEPENDENT_PASS (L2 2/4 funders) · UNAVAILABLE (pure-RPC)", "485061120"],
+    ["PYUSD", "Token-2022 (866B)", "8 TLV exts (PermanentDelegate ACTIVE, 0bps TransferFee, TransferHook null, MintClose)", "44 ELEV (LIMIT)", "$37.65M total / $20.5M top (capture)", "UNAVAILABLE (fail-closed)", "484979846"],
+    ["WHOOPZEE", "Token-2022 (516B)", "3 TLV exts (TransferFeeConfig 300bps ACTIVE, MetadataPointer, TokenMetadata)", "75 CRIT (BLOCK)", "$8.1K top pool ($10k exit >55%)", "CABAL_ALERT 9w→5a (L2; Binance 2 + Coinbase HW2 excl.)", "484979915"],
+    ["BERN", "Token-2022 (278B)", "1 TLV ext (Epoch-aware TransferFeeConfig 269bps ACTIVE since epoch 698)", "49 ELEV (BLOCK w/ L2 · LIMIT pure-RPC)", "$234.4K total / $198K top (capture)", "CABAL_ALERT 9w→6a (L2) / UNAVAILABLE (pure-RPC)", "484979858"],
+    ["KolMas", "SPL Token (82B)", "Pump.fun mint · 7 EOA holders (2.24%) funded by 1 private EOA · Bybit HW10 excl.", "42 HIGH at L2 capture (52 live thin-pool)", "$1.8K–$3.2K live DEX (volatile)", "CABAL_ALERT 9w→3a (L2 2026-12-24 07:09 UTC)", "L2-0709UTC"],
+    ["GTR", "SPL Token (82B)", "87.56% off-curve Streamflow vesting PDA verified on-chain (excluded from EOA cabal)", "46 at L2 capture (38–46 live)", "$48K+ live DEX ($10k exit ~4%)", "INDEPENDENT_PASS (L2 5/8 funders · 87.56% Streamflow PDA)", "L2-0709UTC"],
+    ["RAY", "SPL Token (82B)", "None (classic SPL; Binance Hot Wallet 2 CEX labeled)", "18 MOD (ALLOW)", "$11.52M total / $7.9M top (capture)", "UNAVAILABLE (owner dedup; 0 fake red cards)", "484979868"],
+    ["BONK", "SPL Token (82B)", "None (classic SPL)", "23 MOD (ALLOW)", "$615.2K+ total DEX", "UNAVAILABLE (0% funder cov.)", "484979888"],
+    ["JitoSOL", "SPL Token (82B)", "Stake-pool withdraw authority (LST allowlist)", "9 LOW (ALLOW)", "$6.69M+ live DEX pools", "UNAVAILABLE (0% funder cov.)", "485061120"]
   ];
   $("casebookBody").replaceChildren(...rows.map((r) => h("tr", null, ...r.map((c) => h("td", null, c)))));
   const cmp = [
@@ -4478,8 +4517,14 @@ $("copyTokenJsonBtn").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(JSON.stringify(lastTokenReport, null, 2)); $("copyTokenJsonBtn").textContent = "Copied JSON!"; setTimeout(() => { $("copyTokenJsonBtn").textContent = "Copy JSON Report"; }, 1200); } catch {}
 });
 
+function scrollTxVerdictIntoView() {
+  const el = $("txVerdictBanner") || $("txResultCard") || $("txResults");
+  if (el && typeof el.scrollIntoView === "function") {
+    requestAnimationFrame(() => el.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+}
 function wireTxPreset(btnId, key) {
-  $(btnId)?.addEventListener("click", () => { $("txInput").value = TX_PRESETS[key]; analyzeTxInput(); });
+  $(btnId)?.addEventListener("click", async () => { $("txInput").value = TX_PRESETS[key]; await analyzeTxInput(); scrollTxVerdictIntoView(); });
 }
 wireTxPreset("txPresetDrainerBtn", "drainer");
 wireTxPreset("txPresetV0Btn", "v0Approve");
@@ -4497,16 +4542,16 @@ $("txPresetDailyBtn")?.addEventListener("click", () => {
   agentSession = { dayUtc: todayUtc(), spentTodaySol: 4.6 };
   saveAgentSession();
   $("txInput").value = TX_PRESETS.solTransfer09;
-  analyzeTxInput();
+  analyzeTxInput().then(scrollTxVerdictIntoView);
 });
 // Scenario 11 arms the kill switch: even a clean 0.01 SOL + Memo transaction is denied.
 $("txPresetKillBtn")?.addEventListener("click", () => {
   agentKillSwitch = true;
   $("txInput").value = TX_PRESETS.safe;
-  analyzeTxInput();
+  analyzeTxInput().then(scrollTxVerdictIntoView);
 });
-$("txPresetHiddenBtn")?.addEventListener("click", () => { runHiddenCpiFixture(); });
-$("analyzeTxBtn").addEventListener("click", analyzeTxInput);
+$("txPresetHiddenBtn")?.addEventListener("click", () => { runHiddenCpiFixture(); scrollTxVerdictIntoView(); });
+$("analyzeTxBtn").addEventListener("click", () => { analyzeTxInput().then(scrollTxVerdictIntoView); });
 
 function loadCsvSample() {
   $("csvSignalsInput").value = CSV_SAMPLE_SIGNALS;
@@ -4648,6 +4693,7 @@ async function runSandboxBuild() {
     sandboxChainHead = sha256HexSync(`${sandboxChainHead}|${sandboxRunCount}|${act}|${amt}|${rep.verdict}|${rules}|${gateTxt}`).slice(0, 24);
     outEl.textContent = `Rebuilt real Legacy wire (${rep.source}) → ${rep.verdict === "SAFE" ? "NO_DRAINER_HIT" : rep.verdict} (${rep.score}/100, allowSign=${rep.allowSign}, rules=${rules}) → ${gateTxt} · SHA-256 Chain #${sandboxRunCount}: ${sandboxChainHead}`;
     outEl.className = `status-banner ${rep.allowSign && (!lastTxGate || lastTxGate.allowSign) ? "" : "err"}`;
+    scrollTxVerdictIntoView();
   } catch (err) {
     outEl.textContent = `Sandbox error: ${err.message}`;
     outEl.className = "status-banner err";
@@ -5068,7 +5114,7 @@ async function fetchLiveSolscanOverlayBrowser(mint, signal) {
     const history = priceSeries.length >= 2 ? { window: "30D", priceDrawdownPct: dd, priceSeries, historySeries: [] } : null;
     if (acctMeta.size > 0 || history) {
       const isCexTag = (m) => /binance|coinbase|kraken|bybit|okx|gate|kucoin|mexc|changenow|sideshift|relay|robinhood|crypto\.com|hot wallet|exchange|bridge|solver/.test(`${m?.label || ""} ${(m?.tags || []).join(" ")}`.toLowerCase());
-      const isPoolTag = (m) => /pool|amm|clmm|dlmm|vault|liquidity|raydium|orca|meteora|pump\.?fun|bonding|market/.test(`${m?.label || ""} ${(m?.tags || []).join(" ")}`.toLowerCase());
+      const isPoolTag = (m) => /pool|amm|clmm|dlmm|vault|liquidity|raydium|orca|meteora|pump[\s.]?fun|bonding|market/.test(`${m?.label || ""} ${(m?.tags || []).join(" ")}`.toLowerCase());
       const exMap = new Map();
       const byFunder = new Map();
       const nodes = [];
@@ -5211,7 +5257,7 @@ function renderL2RadarTable(radar, badgeText) {
 }
 
 function verifyL2ProofPackRuntime() {
-  // v1.4.7.1 P1-5: NEVER return a stale cached verification result — always recompute SHA-256 over the live object!
+  // v1.4.8 P1-5: NEVER return a stale cached verification result — always recompute SHA-256 over the live object!
   const pack = typeof globalThis !== "undefined" ? globalThis.SolScopeLiveL2Proofs : null;
   if (!pack || typeof pack !== "object" || !pack.packSha256) {
     return { ok: false, pack: null, packSha256: null, reason: "missing_pack" };

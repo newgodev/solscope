@@ -289,7 +289,7 @@ test("v1.4.7 [4/20] P0-4 Target-aware extractVerifiedProtocolFromTx blocks all 5
 
 test("v1.4.7 [5/20] P0-5 Verified L2 Proof Pack resealed for v1.4.7 with GTR nodes[0] verified-protocol-pda & BERN BLOCK parity", () => {
   const pack = JSON.parse(readFileSync("fixtures/live-solscan-captures/solscan-l2-proofs.json", "utf8"));
-  assert.equal(pack.version, "1.4.7.1");
+  assert.equal(pack.version, "1.4.8");
   const { packSha256, ...core } = pack;
   assert.equal(sha256Hex(canonicalJson(core)), packSha256);
 
@@ -575,7 +575,7 @@ test("v1.4.7 [18/20] W146-07 & W146-08 Non-canonical compact-u16 (81 00) rejecte
 
 test("v1.4.7 [19/20] Collateral truth gate: README 1D/BERN/330, Deck Slide 3 KOLMAS parity, orphan PNG removed", () => {
   const rm = readFileSync("README.md", "utf8");
-  assert.ok(rm.includes("Tests-350%2F350_PASS"));
+  assert.ok(rm.includes("Tests-365%2F365_PASS"));
   assert.ok(rm.includes("-31.33%` 1D drawdown"));
   assert.ok(!rm.includes("-31.33%` 30D drawdown"));
   assert.ok(rm.includes("BLOCK 49/100") && rm.includes("--no-l2-proofs"));
@@ -589,11 +589,11 @@ test("v1.4.7 [19/20] Collateral truth gate: README 1D/BERN/330, Deck Slide 3 KOL
 
 test("v1.4.7 [20/20] Uniform v1.4.7 version freeze & zero stale v1.4.6 / 310 across collateral", () => {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "1.4.7.1");
-  assert.equal(VERSION, "1.4.7.1");
+  assert.equal(pkg.version, "1.4.8");
+  assert.equal(VERSION, "1.4.8");
   for (const f of ["README.md", "SKILL.md", "docs/index.html", "docs/live-app.js", "docs/MAINNET_CASEBOOK.md", "docs/deck.html", "public/index.html"]) {
     const txt = readFileSync(f, "utf8");
-    assert.ok(txt.includes("1.4.7.1"), `${f} must include 1.4.7`);
+    assert.ok(txt.includes("1.4.8"), `${f} must include 1.4.8`);
     assert.ok(!txt.includes("1.4.6"), `${f} must not contain stale 1.4.6`);
     assert.ok(!txt.includes("310 / 310"), `${f} must not contain stale 310 / 310`);
   }

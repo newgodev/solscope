@@ -1,10 +1,10 @@
-// SolScope v1.4.7.1 — SHA-256 Verified Live Solscan Pro API v2 Level 2 Mainnet Proof Pack
-// GENERATED from fixtures/live-solscan-captures/solscan-l2-proofs.json — ZERO API KEYS OR SECRETS.
+// SolScope v1.4.8 — SHA-256 Verified Solscan Pro API v2 Level 2 Mainnet Captures (Read-Only)
+// Generated from fixtures/live-solscan-captures/solscan-l2-proofs.json — ZERO API KEYS.
 (function (root) {
   "use strict";
   root.SolScopeLiveL2Proofs = {
   "schema": "solscope.live-solscan-l2-proofs.v1",
-  "version": "1.4.7.1",
+  "version": "1.4.8",
   "source": "SOLSCAN_PRO_L2_VERIFIED_CAPTURE",
   "capturedAtUtc": "2026-12-24T07:09:19.806Z",
   "planTier": "Solscan Pro API v2 Level 2 (150M CU / 1,000 rpm)",
@@ -4088,6 +4088,6 @@
     ],
     "radarSha256": "c9553bab3de83b09dbd74556496266449d2ee82d1dd4cf026d3a0a596cadb67b"
   },
-  "packSha256": "b4bac12c8efcfb865cf2baab73a888b3555477c77d5d6ce6573369ae2a350d3b"
+  "packSha256": "1fa56058999559bc0755978933fda0b13a9109858dc5a6ae356df2104ffc361e"
 };
 })(typeof globalThis !== "undefined" ? globalThis : this);

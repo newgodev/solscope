@@ -3,13 +3,13 @@ name: solscope-solana-guardrail
 description: Zero-dependency Solana SPL/Token-2022 risk scanner, 16-rule 5-state signal engine, Launchpad Radar, wash-volume detector, and LazorKit AI-agent wallet guardrail via token-frugal MCP (`solscope mcp`). Supports zero-API-key mode + optional Solscan Pro API v2 hybrid enrichment.
 ---
 
-# SolScope v1.4.7.1 — Token-Frugal Solana Token, Solscan Hybrid Signals & LazorKit Agent Guardrail Skill
+# SolScope v1.4.8 — Token-Frugal Solana Token, Solscan Hybrid Signals & LazorKit Agent Guardrail Skill
 
 Use `solscope` whenever an AI coding agent, trading bot, or LazorKit smart-wallet session key needs to verify whether a Solana token mint or program is safe before executing a transaction, or to screen newly listed launchpad tokens.
 
 ## Why Token-Frugal MCP?
 
-- **96.4–97.8% fewer context tokens:** `solscope_check_token` defaults to `detail: "brief"` (~157–249 tokens, including 5-state signal counts `sig`) instead of dumping raw RPC / DexScreener / holder arrays (~6,000+ tokens).
+- **97.3%–97.8% fewer context tokens:** `solscope_check_token` defaults to `detail: "brief"` (~157–249 tokens, including 5-state signal counts `sig`) instead of dumping raw RPC / DexScreener / holder arrays (~6,000+ tokens).
 - **1-call batch & launchpad radar:** `solscope_batch_guard` screens up to 10 mints in one call; `solscope_scan_tokens` screens newest Pump.fun / Raydium LaunchLab / Meteora tokens with 9-rule signal triage.
 - **Zero npm dependencies, zero API keys required:** Decodes Token-2022 TLV bytes and Ed25519 1-hop PDAs locally; optionally set `SOLSCAN_API_KEY` server-side to unlock Top-5 trader share, 1h deduplicated swaps, CEX/DEX holder tags, `funded_by` insider clusters, and 1D/7D/30D trends.
 
@@ -36,7 +36,7 @@ Use `solscope` whenever an AI coding agent, trading bot, or LazorKit smart-walle
    - `decision === "BLOCK"` -> refuse transaction immediately and surface `hardBlockReasons`.
 4. **Only escalate to `detail: "full"`** if a user explicitly asks for raw holder breakdowns, 16-rule signal evidence, or pool-by-pool forensics.
 
-## Full 10-Tool MCP Suite (v1.4.7.1)
+## Full 10-Tool MCP Suite (v1.4.8)
 - `solscope_check_token` (alias `solscope_inspect_token`): Token-2022 TLV + 16-rule 5-state signals + exit slippage
 - `solscope_lazorkit_guard`: Advisory `ALLOW`/`LIMIT`/`BLOCK` trade guardrail
 - `solscope_check_program`: BPF Upgradeable Loader mutability & authority check

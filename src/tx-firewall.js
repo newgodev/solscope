@@ -702,8 +702,13 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
       action = "System::CreateAccount";
     }
   }
-  // 2. SPL Token & Token-2022 (1-byte instruction opcode)
-  else if (TOKEN_PROGRAMS.has(ix.programId) && data.length >= 1) {
+  // 2. SPL Token & Token-2022 (1-byte instruction opcode — fail-closed on empty/unknown/multisig!)
+  else if (TOKEN_PROGRAMS.has(ix.programId) && data.length === 0) {
+    const prefix = ix.programId === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" ? "Token2022" : "SPLToken";
+    action = `${prefix}::EmptyInstruction`;
+    detail = `Empty ${prefix} instruction payload (0B) — fail-closed`;
+    findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Empty ${prefix} Instruction Payload`, detail });
+  } else if (TOKEN_PROGRAMS.has(ix.programId) && data.length >= 1) {
     const op = data[0];
     const isT22 = ix.programId === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
     const prefix = isT22 ? "Token2022" : "SPLToken";
@@ -842,6 +847,18 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
       action = `${prefix}::TruncatedOpcode(${op})`;
       detail = `Truncated ${prefix} opcode ${op} (${data.length}B) — fail-closed review required`;
       findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Truncated ${prefix} Instruction (${op})`, detail });
+    } else if (op === 2 || op === 19) {
+      action = op === 19 ? `${prefix}::InitializeMultisig2` : `${prefix}::InitializeMultisig`;
+      detail = `Multisig custody setup (${action}) on ${shortAddr(ix.accounts[0] || "unknown")} — verify threshold & signers before signing`;
+      findings.push({ id: "DRN-001", severity: "HIGH", points: 35, title: `Token Multisig Custody Setup (${action})`, detail });
+    } else if (op === 5 || op === 17 || op === 21 || op === 22) {
+      const benign = { 5: "Revoke", 17: "SyncNative", 21: "GetAccountDataSize", 22: "InitializeImmutableOwner" };
+      action = `${prefix}::${benign[op]}`;
+      detail = `Benign ${action} on ${shortAddr(ix.accounts[0] || "unknown")}`;
+    } else {
+      action = `${prefix}::UnhandledOpcode(${op})`;
+      detail = `Unhandled or unknown ${prefix} opcode #${op} (${data.length}B) — fail-closed (cannot mark SAFE without verified decoder)`;
+      findings.push({ id: "DRN-006", severity: "MEDIUM", points: 20, title: `Unknown / Unhandled ${prefix} Opcode (#${op})`, detail });
     }
   }
   // 3. Stake Program (ALL authority hijack, withdraw, split, lockup, move, and truncated/unknown opcodes!)

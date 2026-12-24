@@ -34,7 +34,7 @@ import {
   fetchParsedTransactionRpc,
   redactRpcUrl
 } from "./rpc-client.js";
-import { classifyHolderExclusionTags, evaluateTokenSignals } from "./signal-engine.js";
+import { classifyHolderExclusionTags, KNOWN_CEX_OWNERS, evaluateTokenSignals } from "./signal-engine.js";
 import { buildSlippageReport } from "./slippage.js";
 import { fetchSolscanTokenBundle, hasSolscanApiKey } from "./solscan-client.js";
 import { buildMockBirdeyeBundle, detectSourceDivergence, fetchBirdeyeTokenBundle, hasBirdeyeApiKey } from "./birdeye-client.js";
@@ -241,6 +241,9 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
     const excl = classifyHolderExclusionTags(h);
     h.isPoolOrDex = excl.isPoolOrDex;
     h.isCex = excl.isCex;
+    if (!h.accountLabel && h.owner && KNOWN_CEX_OWNERS.has(h.owner)) {
+      h.accountLabel = KNOWN_CEX_OWNERS.get(h.owner);
+    }
   }
 
   // v1.4.6 — Verify self-owned SPL Token Escrow PDAs (e.g. Streamflow vesting vaults) on-chain via fundedByTx.

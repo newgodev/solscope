@@ -106,11 +106,18 @@ export function buildTradeTicketCore(input) {
   } else if (c.verdict === "COORDINATED_OBSERVATION") {
     cabal = { status: "warn", value: "COORDINATED WALLETS", detail: String(c.headline || "Linked wallets observed below the cabal alert threshold.") };
   } else if (c.verdict === "INDEPENDENT_PASS" && fCov >= 2) {
-    const pdaTag = Number(c.creatorFundedPdaCount || 0) > 0 ? ` · ${c.creatorFundedPdaCount} vesting PDA` : "";
+    const pdaPct = Number(c.creatorFundedPdaPct || 0);
+    const pdaLbl = c.creatorFundedPdaLabel ? `${c.creatorFundedPdaLabel} ` : "vesting ";
+    const pdaTag = Number(c.creatorFundedPdaCount || 0) > 0
+      ? (pdaPct > 0 ? ` · ${pdaPct}% ${pdaLbl}PDA` : ` · ${c.creatorFundedPdaCount} vesting PDA`)
+      : "";
+    const hasTiming = tCov >= 2;
     cabal = {
-      status: "ok",
-      value: `NO LINKS (${fCov}/${nW} funders${pdaTag})`,
-      detail: String(c.headline || `Covered wallets show no shared funder or <=30-slot co-buy overlap (at most ${Number(c.atMostEffectiveActors ?? nW)} effective actors).`)
+      status: hasTiming ? "ok" : "warn",
+      value: hasTiming
+        ? `NO LINKS (${fCov}/${nW} funders · ${tCov}/${nW} timed${pdaTag})`
+        : `NO FUNDER LINKS (${fCov}/${nW} · timing ${tCov}/${nW}${pdaTag})`,
+      detail: String(c.headline || `Covered wallets show no shared funder overlap${hasTiming ? " or <=30-slot co-buys" : " (co-buy timing unverified)"} (at most ${Number(c.atMostEffectiveActors ?? nW)} effective actors).`)
     };
   } else if (Number(c.excludedPublicFunderCount || 0) > 0) {
     cabal = {
@@ -214,6 +221,8 @@ export function ticketInputFromReport(report) {
       creatorLinkDetected: Boolean(clu?.creatorLink?.detected),
       creatorLinkedPct: clu?.creatorLink?.linkedPct ?? 0,
       creatorFundedPdaCount: (clu?.creatorLink?.creatorFundedPdas || []).length,
+      creatorFundedPdaPct: Math.round(((clu?.creatorLink?.creatorFundedPdas || []).reduce((s, p) => s + Number(p?.pct || 0), 0)) * 100) / 100,
+      creatorFundedPdaLabel: (clu?.creatorLink?.creatorFundedPdas || []).find((p) => p?.pdaControllerLabel)?.pdaControllerLabel || null,
       excludedPublicFunderCount: (clu?.excludedPublicFunders || []).length,
       walletsWithPublicFunder: clu?.walletsWithPublicFunder ?? 0,
       headline: clu?.headline || null

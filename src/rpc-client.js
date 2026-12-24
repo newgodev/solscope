@@ -209,6 +209,17 @@ export async function rpcCall(method, params, opts = {}) {
         }
 
         if (res.ok && json && !json.error && json.result !== undefined) {
+          if (opts.failoverOnNull && json.result === null) {
+            attempts.push({
+              endpoint: redactRpcUrl(endpoint),
+              ok: true,
+              status: res.status,
+              latencyMs,
+              nullResult: true,
+              error: "RPC returned null result — failing over to next endpoint"
+            });
+            break;
+          }
           return {
             ok: true,
             result: json.result,
@@ -427,7 +438,8 @@ export async function fetchParsedTransactionRpc(signature, { rpcUrl, timeoutMs =
     {
       rpcUrl,
       timeoutMs,
-      maxRetriesPerEndpoint: 0
+      maxRetriesPerEndpoint: 0,
+      failoverOnNull: true
     }
   );
   if (!res.ok && /Transaction version/i.test(String(res.error || ""))) {
@@ -437,11 +449,16 @@ export async function fetchParsedTransactionRpc(signature, { rpcUrl, timeoutMs =
       {
         rpcUrl,
         timeoutMs,
-        maxRetriesPerEndpoint: 0
+        maxRetriesPerEndpoint: 0,
+        failoverOnNull: true
       }
     );
   }
   if (!res.ok) {
+    const allNull = Array.isArray(res.attempts) && res.attempts.length > 0 && res.attempts.every((a) => a.nullResult === true);
+    if (allNull) {
+      return { ok: true, transaction: null, endpoint: res.attempts[0].endpoint, latencyMs: res.attempts[0].latencyMs || 0 };
+    }
     return { ok: false, transaction: null, endpoint: null, latencyMs: 0, error: res.error };
   }
   return {
