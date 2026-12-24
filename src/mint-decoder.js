@@ -475,11 +475,11 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram, opts = 
   const isInitialized = buf.readUInt8(45) === 1;
   const freezeAuthority = readCOptionPubkey(buf, 46);
 
+  if (!isInitialized) {
+    throw new Error("Account bytes do not match an initialized SPL Mint layout");
+  }
   const extensions = [];
   let accountType = null;
-  if (!isInitialized && buf.length >= 82 && !isNativeWrappedSol) {
-    extensions.push({ typeId: -1, name: "MintHeader", rawLength: buf.length, decodeError: "Mint account isInitialized=0 (uninitialized mint)" });
-  }
   if (isToken2022 && buf.length > 165) {
     accountType = buf.readUInt8(165); // 1 = Mint
     if (accountType !== 1) {
@@ -500,7 +500,7 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram, opts = 
         if (offset + length > buf.length) {
           extensions.push({
             typeId,
-            name: EXTENSION_NAMES[typeId] || `Extension#${typeId}`,
+            name: EXTENSION_NAMES[typeId] || `UnknownExtension(${typeId})`,
             rawLength: length,
             decodeError: `Truncated TLV payload (declared ${length}B, only ${buf.length - offset}B remain)`
           });
@@ -619,9 +619,9 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram, opts = 
       transferHookAuthority: transferHookExt?.data?.authority ?? null,
       defaultAccountState: defaultStateExt?.data?.state || null,
       mintCloseAuthority: mintCloseExt?.data?.closeAuthority || null,
-      isPausable: Boolean(pausableExt),
+      isPausable: Boolean(pausableExt && !pausableExt.decodeError),
       isPaused: Boolean(pausableExt?.data?.paused),
-      isNonTransferable: Boolean(nonTransferableExt),
+      isNonTransferable: Boolean(nonTransferableExt && !nonTransferableExt.decodeError),
       scaledUiAmount: scaledUiData
         ? {
             authority: scaledUiData.authority,

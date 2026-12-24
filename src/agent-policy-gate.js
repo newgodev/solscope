@@ -114,7 +114,7 @@ export function normalizeAgentPolicy(policyConfig = {}) {
     maxSolPerTx: readNonNegative(cfg, "maxSolPerTx", DEFAULT_AGENT_POLICY.maxSolPerTx),
     dailySolCap: readNonNegative(cfg, "dailySolCap", DEFAULT_AGENT_POLICY.dailySolCap),
     minReserveFloorSol: readNonNegative(cfg, "minReserveFloorSol", DEFAULT_AGENT_POLICY.minReserveFloorSol),
-    maxPriorityFeeLamports: Math.floor(readNonNegative(cfg, "maxPriorityFeeLamports", DEFAULT_AGENT_POLICY.maxPriorityFeeLamports)),
+    maxPriorityFeeLamports: Math.floor(readNonNegative(cfg, "maxPriorityFeeLamports", DEFAULT_AGENT_POLICY.maxPriorityFeeLamports, { maxVal: 1e12 })),
     blockUnknownPrograms: readStrictBoolean(cfg, "blockUnknownPrograms", DEFAULT_AGENT_POLICY.blockUnknownPrograms),
     recipientAllowlist: allow,
     killSwitchActive: readStrictBoolean(cfg, "killSwitchActive", false)
@@ -177,7 +177,14 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState) {
 
   const out = txReport && typeof txReport === "object" ? txReport.decodedOutflow || null : null;
   const firewallVerdict = txReport && typeof txReport === "object" ? String(txReport.verdict || "UNKNOWN") : "MISSING";
-  const findingIds = [...new Set(((txReport && txReport.findings) || []).map((f) => f.id))].sort();
+  const findingsMalformed = Boolean(
+    txReport && typeof txReport === "object" && (
+      (txReport.findings !== undefined && txReport.findings !== null && !Array.isArray(txReport.findings)) ||
+      (Array.isArray(txReport.findings) && txReport.findings.some((f) => !f || typeof f !== "object"))
+    )
+  );
+  const safeFindings = Array.isArray(txReport?.findings) ? txReport.findings.filter((f) => f && typeof f === "object") : [];
+  const findingIds = [...new Set(safeFindings.map((f) => f.id).filter((id) => typeof id === "string" && id.length > 0))].sort();
   const outSchemaValid = Boolean(
     out && typeof out === "object" &&
     isDecimalUintStr(out.solOutLamports) &&
@@ -196,8 +203,14 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState) {
   } else if (!txReport || typeof txReport !== "object") {
     deny("FIREWALL_REPORT_MISSING", "firewall", "No pre-sign firewall report supplied (fail-closed).", "report", null);
   } else {
+    const rawFindings = safeFindings;
+    const hasCriticalFinding = rawFindings.some((f) => String(f?.severity || f?.sev || "").toUpperCase() === "CRITICAL");
     if (firewallVerdict === "DRAINER_BLOCK") {
       deny("FIREWALL_DRAINER_BLOCK", "firewall", `Pre-sign firewall verdict DRAINER_BLOCK (${findingIds.join(", ") || "no rule id"}).`, "SAFE", firewallVerdict);
+    } else if (findingsMalformed) {
+      deny("FIREWALL_REPORT_INCONSISTENT", "firewall", "Pre-sign firewall report has malformed findings payload (fail-closed).", "array of finding objects", typeof txReport.findings);
+    } else if (rawFindings.length > 0 && (firewallVerdict === "SAFE" || txReport.allowSign === true || hasCriticalFinding)) {
+      deny("FIREWALL_REPORT_INCONSISTENT", "firewall", `Pre-sign firewall report carries ${rawFindings.length} risk finding(s) (${findingIds.join(", ") || "untagged"}) contradicting ${firewallVerdict}/allowSign=${txReport.allowSign} (fail-closed).`, "SAFE with 0 findings", `${firewallVerdict} (${rawFindings.length} findings)`);
     }
     if (!out) {
       deny("OUTFLOW_NOT_DECODED", "firewall", "Transaction outflow could not be decoded from wire bytes (fail-closed).", "decodedOutflow", null);

@@ -733,6 +733,7 @@ export function createSolScopeServer(overrides = {}) {
 
       if (pathname.startsWith("/api/badge/") && pathname.endsWith(".svg")) {
         if (req.method !== "GET" && req.method !== "HEAD") {
+          res.setHeader("Allow", "GET, HEAD");
           return sendJson(res, 405, { error: "Method Not Allowed" });
         }
         let rawMint = "";
@@ -766,18 +767,23 @@ export function createSolScopeServer(overrides = {}) {
       if (Object.hasOwn(routes, pathname)) {
         return await routes[pathname](req, res, url);
       }
+      const isStaticReadMethod = req.method === "GET" || req.method === "HEAD";
       if (pathname === "/" || pathname === "/index.html") {
+        if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
         res.writeHead(302, { Location: "/live/", "Cache-Control": "no-store" });
         return res.end();
       }
       if (pathname === "/legacy" || pathname === "/legacy/" || pathname === "/legacy/index.html") {
+        if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
         return await serveStatic(res, "index.html");
       }
       if (pathname === "/styles.css" || pathname === "/app.js" || pathname === "/legacy/styles.css" || pathname === "/legacy/app.js") {
+        if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
         return await serveStatic(res, pathname.endsWith("styles.css") ? "styles.css" : "app.js");
       }
       const liveName = pathname === "/live" || pathname === "/live/" ? "index.html" : pathname.startsWith("/live/") ? pathname.slice("/live/".length) : null;
       if (liveName !== null && LIVE_STATIC_FILES.includes(liveName)) {
+        if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
         const fname = liveName;
         const fpath = resolve(DOCS_DIR, fname);
         const body = await readFile(fpath);

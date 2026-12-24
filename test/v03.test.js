@@ -487,12 +487,12 @@ test("classifyHolderOwner: strict 5-category precedence & never emits SYSTEM_PRO
   assert.notEqual(unv.pdaControllerProgram, SYSTEM_PROGRAM_ID);
   assert.equal(unv.isKnownProtocolOrExchange, false);
 
-  // Verify all 20 protocol registry entries exist
+  // Verify all 25 verified mainnet protocol registry entries exist (incl. LaunchLab, Save/Solend, Kamino)
   assert.equal(
     Object.keys(VERIFIED_PROTOCOL_REGISTRY.signerPdas).length +
       Object.keys(VERIFIED_PROTOCOL_REGISTRY.defiPrograms).length +
       Object.keys(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms).length,
-    20
+    25
   );
 });
 
@@ -956,7 +956,7 @@ test("github-action: runGithubAction offline tests (single mint, SARIF, batch, p
     assert.equal(logs[0], "::add-mask::https://rpc.example.com/?api-key=secret123");
     const sarif = JSON.parse(await readFile(sarifFile, "utf8"));
     assert.equal(sarif.version, "2.1.0");
-    assert.equal(sarif.runs[0].tool.driver.version, "1.4.8");
+    assert.equal(sarif.runs[0].tool.driver.version, "1.5.0");
     assert.match(await readFile(outFile, "utf8"), /exit-code=0\npassed=true\nviolation-count=0/);
     assert.match(await readFile(sumFile, "utf8"), /## SolScope — PYUSD/);
 
@@ -990,7 +990,7 @@ test("ui-contract: static check of pinned v0.3 DOM IDs and zero unsafe HTML sink
   const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
   const js = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
 
-  assert.match(html, /v1\.4\.8 · Local Hybrid API Console/);
+  assert.match(html, /v1\.5\.0 · Local Hybrid API Console/);
   for (const id of [
     "effectiveTop10Pill",
     "readinessCard",

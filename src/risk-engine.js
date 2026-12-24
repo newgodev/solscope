@@ -375,10 +375,22 @@ export function computeExecutionRisk({
       ext.confidentialTransfer != null &&
       !(ext.confidentialTransfer.authority === null && !ext.confidentialTransfer.autoApproveNewAccounts && ext.confidentialTransfer.auditorElgamalPubkey === null)
     );
+    const confFeeActive = extensions.some(
+      (e) =>
+        e?.name === "ConfidentialTransferFeeConfig" &&
+        (Boolean(e.decodeError) ||
+          (!(e.data && e.data.isDormant === true) &&
+            (!e.data ||
+              e.data.authority != null ||
+              e.data.withdrawWithheldAuthorityElgamalPubkey != null ||
+              e.data.harvestToMintEnabled === true ||
+              e.data.hasNonZeroWithheldAmount === true)))
+    );
     const confPresent =
       confSummaryActive ||
       confMintActive ||
-      extensions.some((e) => e?.name === "ConfidentialMintBurn" || e?.name === "ConfidentialTransferFeeConfig");
+      confFeeActive ||
+      extensions.some((e) => e?.name === "ConfidentialMintBurn" && !e.decodeError);
     if (confPresent) {
       addFactor(
         "t22-confidential-transfer",

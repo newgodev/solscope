@@ -1,3 +1,4 @@
+import { VERSION } from "./version.js";
 // SolScope v1.1.0 - Zero-Dependency Birdeye Data API Hybrid Client
 // Follows Superteam Vietnam x Birdeye MCP Workshop production guardrails:
 //   - BIRDEYE_API_KEY stays strictly server-side in env, NEVER returned to browsers or JSON responses.
@@ -38,7 +39,7 @@ async function birdeyeGet(pathWithQuery, { apiKey = getBirdeyeApiKey(), chain = 
         Accept: "application/json",
         "X-API-KEY": apiKey,
         "x-chain": chain,
-        "User-Agent": "SolScope/1.4.0"
+        "User-Agent": `SolScope/${VERSION}`
       },
       signal: controller.signal
     });

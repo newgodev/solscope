@@ -11,6 +11,7 @@
 
 import { fetchDexScreenerRecentSolanaTokens } from "./market-client.js";
 import { fetchEpochInfo } from "./rpc-client.js";
+import { VERSION } from "./version.js";
 import { aggregateTopTraders1h, detectLaunchpadPlatform, evaluateScanCandidate } from "./signal-engine.js";
 
 const SOLSCAN_PRO_BASE = "https://pro-api.solscan.io/v2.0";
@@ -27,7 +28,7 @@ export function hasSolscanApiKey() {
 
 async function solscanGet(pathWithQuery, { apiKey = getSolscanApiKey(), base = SOLSCAN_PRO_BASE, timeoutMs = 8000 } = {}) {
   const t0 = Date.now();
-  const headers = { Accept: "application/json", "User-Agent": "SolScope/1.4.0" };
+  const headers = { Accept: "application/json", "User-Agent": `SolScope/${VERSION}` };
   if (apiKey) headers.token = apiKey;
   try {
     const res = await fetch(`${base}${pathWithQuery}`, {

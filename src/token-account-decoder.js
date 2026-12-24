@@ -38,9 +38,23 @@ export const VERIFIED_PROTOCOL_REGISTRY = Object.freeze({
     "GugU1tP7doLeTw9hQP51xRJyS8Da1fWxuiy2rVrnMD2m": Object.freeze({
       label: "Wormhole Custody",
       programId: "wormDTUJ6AWPNvk59vGQbDvGJmqbDTdgWgAqcLBCgUb"
+    }),
+    "WLHv2UAZm6z4KyaaELi5pjdbJh6RESMva1Rnn8pJVVh": Object.freeze({
+      label: "Raydium LaunchLab Authority",
+      programId: "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"
+    }),
+    "DdZR6zRFiUt4S5mg7AV1uKB2z1f1WzcNYCaTEEWPAuby": Object.freeze({
+      label: "Save (Solend) Main Pool Authority",
+      programId: "So1endDq2YkqhipRh3WViPa8hdiSpxWy6z3Z6tMCpAo"
+    }),
+    "9DrvZvyWh1HuAoZxvYWMvkf2XCzryCpGgHqrMjyDWpmo": Object.freeze({
+      label: "Kamino Lending Vault Authority",
+      programId: "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
     })
   }),
   defiPrograms: Object.freeze({
+    "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj": "Raydium LaunchLab",
+    "So1endDq2YkqhipRh3WViPa8hdiSpxWy6z3Z6tMCpAo": "Save (Solend)",
     "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": "Raydium AMM v4",
     "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK": "Raydium CLMM",
     "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C": "Raydium CPMM",
@@ -68,7 +82,7 @@ const EXCHANGE_LABEL_RE =
 const MULTISIG_LABEL_RE = /\b(multisig|squads|governance)\b/i;
 const TEAM_EXCLUDE_RE = /\b(multisig|squads|team|founder|dev|treasury|cold)\b/i;
 const PROTOCOL_LABEL_RE =
-  /\b(raydium|orca|whirlpool|meteora|fluxbeam|lifinity|phoenix|openbook|kamino|drift|marginfi|streamflow|amm|pool|lp|liquidity|locker|staking|burn|incinerator)\b|jupiter\s+(lock|locker|perps|staking|swap)/i;
+  /\b(raydium|launchlab|pumpswap|orca|whirlpool|meteora|fluxbeam|lifinity|phoenix|openbook|kamino|solend|drift|marginfi|streamflow|amm|pool|lp|liquidity|locker|staking|burn|incinerator)\b|jupiter\s+(lock|locker|perps|staking|swap)/i;
 
 // sha256("spl-transfer-hook-interface:execute")[0..8]
 const EXECUTE_DISCRIMINATOR = Uint8Array.from([105, 37, 101, 197, 75, 251, 102, 26]);

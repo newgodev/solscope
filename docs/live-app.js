@@ -1,4 +1,4 @@
-// SolScope v1.4.8 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall + Solscan Pro L2 Hybrid
+// SolScope v1.5.0 — Pure-Browser Zero-Backend Solana Pre-Execution Firewall + Solscan Pro L2 Hybrid
 // 0 npm deps · 0 unsafe DOM sinks · Direct browser CORS Solana JSON-RPC + DexScreener + RugCheck + Jupiter Lite
 // Classic-script compatible on purpose: the pure helpers above renderTradeTicket() are executed inside
 // Node vm.runInNewContext by the test suites, so this file never uses module syntax or top-level Web APIs.
@@ -163,6 +163,37 @@ function readI64(b, o) { const u = readU64(b, o); return u >= (1n << 63n) ? u - 
 function readF64(b, o) { return new DataView(b.buffer, b.byteOffset + o, 8).getFloat64(0, true); }
 function isZero32(b, o) { for (let i = 0; i < 32; i++) if (b[o + i] !== 0) return false; return true; }
 function readOptPubkey(b, o) { return isZero32(b, o) ? null : encodeBase58(b.subarray(o, o + 32)); }
+const ED_P = (1n << 255n) - 19n;
+const ED_D = 37095705934669439343138083508754565189542113879843219016388785533085940283555n;
+const ED_SQRT_M1 = 19681161376707505956807079304988542015446066515923890162744021073123829784752n;
+const ED_EXP = (ED_P - 5n) / 8n;
+function edModPow(base, exp, mod) {
+  let res = 1n, b = ((base % mod) + mod) % mod, e = exp;
+  while (e > 0n) { if ((e & 1n) === 1n) res = (res * b) % mod; b = (b * b) % mod; e >>= 1n; }
+  return res;
+}
+function isOnEd25519CurveBrowser(b58) {
+  try {
+    const bytes = decodeBase58(String(b58 || ""));
+    if (!bytes || bytes.length !== 32) return false;
+    const sign = (bytes[31] >> 7) & 1;
+    let y = 0n;
+    for (let i = 31; i >= 0; i--) y = (y << 8n) | BigInt(i === 31 ? (bytes[i] & 0x7f) : bytes[i]);
+    if (y >= ED_P) return false;
+    const y2 = (y * y) % ED_P;
+    const u = (y2 - 1n + ED_P) % ED_P;
+    const v = (ED_D * y2 + 1n) % ED_P;
+    const v3 = (((v * v) % ED_P) * v) % ED_P;
+    const v7 = (((v3 * v3) % ED_P) * v) % ED_P;
+    let x = (((u * v3) % ED_P) * edModPow((u * v7) % ED_P, ED_EXP, ED_P)) % ED_P;
+    const vx2 = (((v * x) % ED_P) * x) % ED_P;
+    if (vx2 === u) { /* ok */ }
+    else if (vx2 === (ED_P - u) % ED_P) x = (x * ED_SQRT_M1) % ED_P;
+    else return false;
+    if (x === 0n && sign === 1) return false;
+    return true;
+  } catch { return false; }
+}
 function shortAddr(a) { const s = String(a || ""); return s.length > 12 ? `${s.slice(0, 6)}...${s.slice(-4)}` : s; }
 function fmtUsd(n) {
   if (n === null || n === undefined || !Number.isFinite(Number(n))) return "N/A";
@@ -231,10 +262,10 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
         break;
       }
       if (pos + len > bytes.length) {
-        extensions.push({ typeId, name: T22_NAMES[typeId] || `Extension#${typeId}`, length: len, tlvOffset: pos - 4, decodeError: "Truncated TLV extension payload" });
+        extensions.push({ typeId, name: T22_NAMES[typeId] || `UnknownExtension(${typeId})`, length: len, tlvOffset: pos - 4, decodeError: "Truncated TLV extension payload" });
         break;
       }
-      const name = T22_NAMES[typeId] || `Extension#${typeId}`;
+      const name = T22_NAMES[typeId] || `UnknownExtension(${typeId})`;
       const ext = { typeId, name, length: len, tlvOffset: pos - 4 };
       if (ACCOUNT_ONLY_T22.has(typeId)) {
         ext.invalidOnMint = true;
@@ -257,7 +288,7 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
           const activeBps = effEpochBig !== null
             ? (effEpochBig >= newerEpochBig ? newerBps : olderBps)
             : Math.max(olderBps, newerBps);
-          transferFeeBps = activeBps;
+          if (!seenTypes.has(typeId)) transferFeeBps = activeBps;
           ext.feeBps = activeBps;
           ext.olderBps = olderBps;
           ext.newerBps = newerBps;
@@ -275,12 +306,12 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
           ext.state = activeBps > 0 ? "active" : "configured";
         } else ext.decodeError = `Malformed TransferFeeConfig (${len}B != 108B)`;
       } else if (typeId === 3) {
-        if (len >= 32) {
+        if (len === 32) {
           const closeAuthority = readOptPubkey(bytes, pos);
           ext.closeAuthority = closeAuthority;
           ext.active = Boolean(closeAuthority);
           ext.state = closeAuthority ? "active" : "configured";
-        } else ext.decodeError = `Truncated MintCloseAuthority (${len}B < 32B)`;
+        } else ext.decodeError = `Malformed MintCloseAuthority (${len}B != 32B)`;
       } else if (typeId === 4) {
         if (len === 65 && (bytes[pos + 32] === 0 || bytes[pos + 32] === 1)) {
           const authority = readOptPubkey(bytes, pos);
@@ -305,29 +336,29 @@ function decodeMintBinary(bytes, ownerProgram, currentEpoch = null) {
         ext.active = true;
         ext.state = "active";
       } else if (typeId === 10) {
-        if (len >= 52) {
+        if (len === 52) {
           const rateRaw = readU16(bytes, pos + 50);
           ext.rateAuthority = readOptPubkey(bytes, pos);
           ext.currentRateBps = rateRaw >= 0x8000 ? rateRaw - 0x10000 : rateRaw;
           ext.active = true;
           ext.state = "active";
-        } else ext.decodeError = `Truncated InterestBearingConfig (${len}B < 52B)`;
+        } else ext.decodeError = `Malformed InterestBearingConfig (${len}B != 52B)`;
       } else if (typeId === 12) {
-        if (len >= 32) {
+        if (len === 32) {
           const delegate = readOptPubkey(bytes, pos);
           ext.delegate = delegate;
           ext.active = Boolean(delegate);
           ext.state = delegate ? "active" : "configured";
-        } else ext.decodeError = `Truncated PermanentDelegate (${len}B < 32B)`;
+        } else ext.decodeError = `Malformed PermanentDelegate (${len}B != 32B)`;
       } else if (typeId === 14) {
-        if (len >= 64) {
+        if (len === 64) {
           const authority = readOptPubkey(bytes, pos);
           const programId = readOptPubkey(bytes, pos + 32);
           ext.authority = authority;
           ext.programId = programId;
           ext.active = Boolean(programId);
           ext.state = programId ? "active" : "configured";
-        } else ext.decodeError = `Truncated TransferHook (${len}B < 64B)`;
+        } else ext.decodeError = `Malformed TransferHook (${len}B != 64B)`;
       } else if (typeId === 16) {
         if (len >= 129 && (bytes[pos + 64] === 0 || bytes[pos + 64] === 1)) {
           const authority = readOptPubkey(bytes, pos);
@@ -762,7 +793,7 @@ function analyzeRawBase64Browser(rawB64, opts) {
   const rows = dec.ixs.map((ix) => {
     const pinfo = KNOWN_PROGRAMS[ix.programId] || { name: shortAddr(ix.programId), trusted: false };
     const findingsBefore = findings.length;
-    let action = "Invoke", detail = `${pinfo.name} (${ix.data.length}B)`;
+    let action = "Invoke", detail = `${pinfo.name} (${ix.data.length}B)`, flowTarget = null;
     if (ix.programId === SYSTEM_ID && ix.data.length >= 4) {
       const d = readU32(ix.data, 0);
       if (d === 0 && ix.data.length >= 52) {
@@ -775,6 +806,7 @@ function analyzeRawBase64Browser(rawB64, opts) {
         if (!KNOWN_PROGRAMS[owner]) findings.push({ id: "DRN-002", sev: "HIGH", pts: 35, title: "CreateAccount Owned by Unverified Program", detail: `New funded account assigned to non-allowlisted owner ${shortAddr(owner)}.` });
       } else if (d === 1) {
         const owner = ix.data.length >= 36 ? encodeBase58(ix.data.subarray(4, 36)) : "TRUNCATED";
+        flowTarget = owner;
         action = "System::Assign"; detail = `Reassign ${shortAddr(ix.accounts[0])} -> ${ix.data.length >= 36 ? shortAddr(owner) : "TRUNCATED"}`;
         findings.push({ id: "DRN-002", sev: "CRITICAL", pts: 55, title: "Wallet Ownership Hijack (System::Assign)", detail });
       } else if (d === 2 && ix.data.length >= 12) {
@@ -802,11 +834,13 @@ function analyzeRawBase64Browser(rawB64, opts) {
           findings.push({ id: "DRN-002", sev: "HIGH", pts: 35, title: "Truncated Nonce Account Initialization", detail });
         } else {
           const auth = encodeBase58(ix.data.subarray(4, 36));
+          flowTarget = auth;
           action = "System::InitializeNonceAccount"; detail = `Initialize durable nonce -> ${shortAddr(auth)}`;
           if (auth !== dec.feePayer) findings.push({ id: "DRN-002", sev: "HIGH", pts: 35, title: "Durable Nonce Initialized to External Authority", detail });
         }
       } else if (d === 7) {
         const newAuth = ix.data.length >= 36 ? encodeBase58(ix.data.subarray(4, 36)) : "TRUNCATED";
+        flowTarget = newAuth;
         action = "System::AuthorizeNonceAccount"; detail = `Reassign nonce authority -> ${ix.data.length >= 36 ? shortAddr(newAuth) : "TRUNCATED"}`;
         findings.push({ id: "DRN-002", sev: "CRITICAL", pts: 55, title: "Nonce Account Authority Hijack", detail });
       } else if (d === 9) {
@@ -834,10 +868,15 @@ function analyzeRawBase64Browser(rawB64, opts) {
       const op = ix.data[0], pfx = ix.programId === TOKEN_2022_ID ? "Token2022" : "SPL";
       if (op === 6 && ix.data.length >= 3) {
         const aType = ["MintTokens", "FreezeAccount", "AccountOwner", "CloseAccount"][ix.data[1]] || `Type#${ix.data[1]}`;
-        const hasNew = ix.data[2] === 1;
-        const newAuth = hasNew && ix.data.length >= 35 ? encodeBase58(ix.data.subarray(3, 35)) : (hasNew ? "TRUNCATED" : "REVOKED");
-        action = `${pfx}::SetAuthority`; detail = `SetAuthority(${aType}) -> ${hasNew && ix.data.length >= 35 ? shortAddr(newAuth) : newAuth}`;
-        if (hasNew && (ix.data[1] === 2 || ix.data[1] === 3 || ix.data[1] === 8 || ix.data.length < 35)) {
+        const optTag = ix.data[2];
+        const hasNew = optTag === 1;
+        const invalidOpt = optTag !== 0 && optTag !== 1;
+        const newAuth = hasNew && ix.data.length >= 35 ? encodeBase58(ix.data.subarray(3, 35)) : (invalidOpt ? "MALFORMED" : (hasNew ? "TRUNCATED" : "REVOKED"));
+        flowTarget = newAuth;
+        action = `${pfx}::SetAuthority`; detail = invalidOpt ? `Malformed SetAuthority(${aType}) COption tag=${optTag} — fail-closed` : `SetAuthority(${aType}) -> ${hasNew && ix.data.length >= 35 ? shortAddr(newAuth) : newAuth}`;
+        if (invalidOpt) {
+          findings.push({ id: "DRN-006", sev: "HIGH", pts: 35, title: `Malformed SetAuthority COption Tag (${optTag})`, detail });
+        } else if (hasNew && (ix.data[1] === 2 || ix.data[1] === 3 || ix.data[1] === 8 || ix.data.length < 35)) {
           findings.push({ id: "DRN-001", sev: "CRITICAL", pts: 60, title: `Token SetAuthority (${aType})`, detail });
         } else if (hasNew) {
           findings.push({ id: "DRN-001", sev: "HIGH", pts: 35, title: `Mint/Freeze Authority Transfer (${aType})`, detail });
@@ -858,7 +897,7 @@ function analyzeRawBase64Browser(rawB64, opts) {
         if (awayFromOwner || awayFromPayer) {
           findings.push({ id: "DRN-004", sev: "HIGH", pts: 35, title: awayFromOwner && !awayFromPayer ? "Token Account Close Sweeps Rent to Fee Payer (Non-Owner)" : "Token Account Close to Third-Party Destination", detail: `Closes ${shortAddr(ix.accounts[0])} (owner ${shortAddr(authority || "unknown")}) and sweeps rent SOL to ${shortAddr(dest)}.` });
         }
-      } else if ((op === 3 || op === 12) && ix.data.length >= 9) {
+      } else if ((op === 3 && ix.data.length >= 9) || (op === 12 && ix.data.length >= 10)) {
         const amt = readU64(ix.data, 1);
         const dest = ix.accounts[op === 12 ? 2 : 1] || "unknown";
         const auth = ix.accounts[op === 12 ? 3 : 2] || null;
@@ -891,6 +930,17 @@ function analyzeRawBase64Browser(rawB64, opts) {
           action = "Token2022::TruncatedTransferCheckedWithFee";
           detail = `Truncated Token-2022 TransferCheckedWithFee (${ix.data.length}B < 19B)`;
           findings.push({ id: "DRN-006", sev: "HIGH", pts: 35, title: "Truncated Token-2022 TransferCheckedWithFee", detail });
+        } else if (sub === 0) {
+          action = "Token2022::InitializeTransferFeeConfig";
+          detail = `Configure Token-2022 transfer fee on ${shortAddr(ix.accounts[0])}`;
+          findings.push({ id: "DRN-001", sev: "HIGH", pts: 35, title: "Token-2022 Transfer Fee Initialization (InitializeTransferFeeConfig)", detail });
+        } else if (sub === 4) {
+          action = "Token2022::HarvestWithheldTokensToMint";
+          detail = `Benign Token-2022 fee harvest on ${shortAddr(ix.accounts[0] || "unknown")}`;
+        } else {
+          action = `Token2022::TransferFeeExt(#${sub})`;
+          detail = `Unhandled Token-2022 TransferFee sub-opcode #${sub} (${ix.data.length}B) — fail-closed`;
+          findings.push({ id: "DRN-006", sev: "MEDIUM", pts: 20, title: `Unhandled Token-2022 TransferFee Sub-Opcode (#${sub})`, detail });
         }
       } else if (op === 8 || op === 15) {
         const trunc = ix.data.length < 9;
@@ -912,7 +962,7 @@ function analyzeRawBase64Browser(rawB64, opts) {
         const sub = ix.data.length >= 2 ? ix.data[1] : -1;
         action = `Token2022::SensitiveExtension(${op}/${sub})`; detail = `Token-2022 sensitive extension control op ${op}/${sub} on ${shortAddr(ix.accounts[0])}`;
         findings.push({ id: op === 45 ? "DRN-006" : "DRN-001", sev: "HIGH", pts: 35, title: `Token-2022 Sensitive Extension Instruction (${op}/${sub})`, detail });
-      } else if (((op === 3 || op === 4 || op === 12 || op === 13) && ix.data.length < 9) || (op === 6 && ix.data.length < 3) || (ix.programId === TOKEN_2022_ID && op === 26 && ix.data.length < 2)) {
+      } else if ((((op === 3 || op === 4 || op === 13) && ix.data.length < 9) || (op === 12 && ix.data.length < 10)) || (op === 6 && ix.data.length < 3) || (ix.programId === TOKEN_2022_ID && op === 26 && ix.data.length < 2)) {
         action = `${pfx}::TruncatedOpcode(${op})`; detail = `Truncated ${pfx} opcode ${op} (${ix.data.length}B)`;
         findings.push({ id: "DRN-006", sev: "HIGH", pts: 35, title: `Truncated ${pfx} Instruction (${op})`, detail });
       } else if (op === 2 || op === 19) {
@@ -958,12 +1008,13 @@ function analyzeRawBase64Browser(rawB64, opts) {
     const sev = mine.some((f) => f.sev === "CRITICAL") ? "CRITICAL" : mine.some((f) => f.sev === "HIGH") ? "HIGH" : mine.some((f) => f.sev === "MEDIUM") ? "MEDIUM" : "NONE";
     const isTok = ix.programId === SPL_TOKEN_ID || ix.programId === TOKEN_2022_ID;
     const op = ix.data.length ? ix.data[0] : -1;
-    const tgt = ix.programId === SYSTEM_ID
+    const tgt = flowTarget || (ix.programId === SYSTEM_ID
       ? ix.accounts[1] || ix.accounts[0]
       : isTok
-        ? (op === 12 ? ix.accounts[2] : op === 13 ? ix.accounts[2] : ix.accounts[1]) || ix.accounts[0]
-        : null;
-    return { index: ix.index, programName: pinfo.name, trusted: pinfo.trusted, action, detail, sev, flags: [...new Set(mine.map((f) => f.id))], target: tgt ? shortAddr(tgt) : pinfo.name };
+        ? ((op === 12 || op === 13 || (ix.programId === TOKEN_2022_ID && op === 26)) ? ix.accounts[2] : ix.accounts[1]) || ix.accounts[0]
+        : null);
+    const targetDisplay = tgt ? (tgt === "REVOKED" || tgt === "TRUNCATED" ? tgt : shortAddr(tgt)) : pinfo.name;
+    return { index: ix.index, programName: pinfo.name, trusted: pinfo.trusted, action, detail, sev, flags: [...new Set(mine.map((f) => f.id))], target: targetDisplay };
   });
   const decodedOutflow = extractDecodedOutflow(dec);
   if (BigInt(decodedOutflow.solOutLamports) >= 1000000000n && !findings.some((f) => f.id === "DRN-006")) {
@@ -1189,7 +1240,7 @@ function toUnifiedMintInfo(bm, mint) {
   const isToken2022 = src.isToken2022 !== undefined ? Boolean(src.isToken2022) : exts.length > 0;
   const feeBps = fee ? Number(fee.feeBps ?? src.transferFeeBps ?? 0) : Number(src.transferFeeBps || 0);
   const hasSchedule = fee && fee.olderBps !== undefined && fee.newerBps !== undefined;
-  const confActive = exts.some((e) => !e.decodeError && (e.name === "ConfidentialMintBurn" || ((e.name === "ConfidentialTransferMint" || e.name === "ConfidentialTransferFeeConfig") && e.active !== false)));
+  const confActive = exts.some((e) => (!e.decodeError && (e.name === "ConfidentialMintBurn" || (e.name === "ConfidentialTransferMint" && e.active !== false))) || (e.name === "ConfidentialTransferFeeConfig" && (Boolean(e.decodeError) || e.active !== false)));
   return {
     mint: mint || src.mint || "",
     mintAuthority: src.mintAuthority || null,
@@ -1215,8 +1266,9 @@ function toUnifiedMintInfo(bm, mint) {
       transferHookProgram: hook ? hook.programId || null : null,
       defaultAccountState: def ? def.accountState || null : null,
       mintCloseAuthority: close ? close.closeAuthority || null : null,
+      isPausable: Boolean(paus),
       isPaused: Boolean(paus && paus.paused),
-      isNonTransferable: Boolean(find("NonTransferable")),
+      isNonTransferable: Boolean((() => { const nt = find("NonTransferable"); return nt && !nt.decodeError; })()),
       scaledUiAmount: sc && sc.multiplier !== undefined
         ? { authority: sc.authority ?? null, multiplier: finiteOrNullNum(sc.multiplier), newMultiplier: finiteOrNullNum(sc.newMultiplier), newMultiplierEffectiveTimestamp: String(sc.effectiveTimestamp ?? 0) }
         : null,
@@ -1337,7 +1389,7 @@ function computeUnifiedRisk(input) {
     const confMintExt = extensions.find((e) => e && e.name === "ConfidentialTransferMint");
     const confMintActive = Boolean(confMintExt && !confMintExt.decodeError && !(confMintExt.data && confMintExt.data.isDormant === true) && !(confMintExt.data && confMintExt.data.authority === null && !confMintExt.data.autoApproveNewAccounts && confMintExt.data.auditorElgamalPubkey === null));
     const confSummaryActive = Boolean(ext.confidentialTransfer != null && !(ext.confidentialTransfer.authority === null && !ext.confidentialTransfer.autoApproveNewAccounts && ext.confidentialTransfer.auditorElgamalPubkey === null));
-    const confFeeActive = extensions.some((e) => e && e.name === "ConfidentialTransferFeeConfig" && !e.decodeError && !(e.data && e.data.isDormant === true) && (!e.data || e.data.authority != null || e.data.withdrawWithheldAuthorityElgamalPubkey != null || e.data.harvestToMintEnabled === true || e.data.hasNonZeroWithheldAmount === true));
+    const confFeeActive = extensions.some((e) => e && e.name === "ConfidentialTransferFeeConfig" && (Boolean(e.decodeError) || (!(e.data && e.data.isDormant === true) && (!e.data || e.data.authority != null || e.data.withdrawWithheldAuthorityElgamalPubkey != null || e.data.harvestToMintEnabled === true || e.data.hasNonZeroWithheldAmount === true))));
     const confPresent = confSummaryActive || confMintActive || confFeeActive || extensions.some((e) => e && e.name === "ConfidentialMintBurn" && !e.decodeError);
     if (confPresent) addFactor("t22-confidential-transfer", isRegulatedIssuer ? "low" : "medium", isRegulatedIssuer ? 3 : 6, "Token-2022 Confidential Transfer Extensions", "Mint enables confidential balance/transfer or confidential fee extensions.");
 
@@ -1547,13 +1599,50 @@ function buildTradeTicketCore(input) {
   exitCost.live = { rt1kBps: l1, rt10kBps: l10, source: l10 !== null ? (e.liveSource === "offline-fixture" ? "offline-fixture" : "jupiter-lite-quote") : null };
   exitCost.effective10kBps = eff10;
 
+  const verdictStr = inp.verdict || "BLOCK";
+  let bottomLine;
+  if (verdictStr === "BLOCK") {
+    if (drain.status === "danger") {
+      bottomLine = "DO NOT BUY — On-chain contract controls can pause, lock, or claw back your balance without approval.";
+    } else if (cabal.status === "danger" && tax.status === "danger") {
+      bottomLine = `DO NOT BUY — Coordinated cabal cluster detected plus ${pct2(bps)}% active transfer tax (~${pct2(bps * 2)}% round-trip loss).`;
+    } else if (cabal.status === "danger") {
+      bottomLine = `DO NOT BUY — Coordinated cabal cluster detected (${cabal.value}); high insider dump risk.`;
+    } else if (exitCost.status === "unknown" && tax.status === "danger") {
+      bottomLine = `DO NOT BUY — No indexed DEX exit liquidity and ${pct2(bps)}% active transfer tax; you cannot exit.`;
+    } else if (exitCost.status === "unknown") {
+      bottomLine = "DO NOT BUY — No indexed Solana DEX liquidity found; you cannot safely exit this position.";
+    } else if (tax.status === "danger") {
+      bottomLine = `DO NOT BUY — ${pct2(bps)}% active protocol transfer tax (~${pct2(bps * 2)}% round-trip loss) plus elevated structural risk.`;
+    } else if (exitCost.status === "danger") {
+      bottomLine = "DO NOT BUY — High structural risk and severe exit slippage; capital preservation fail-closed.";
+    } else {
+      bottomLine = "DO NOT BUY — High-risk on-chain signals crossed the BLOCK threshold (fail-closed).";
+    }
+  } else if (verdictStr === "LIMIT") {
+    if (isReg) {
+      bottomLine = "CAUTION (Regulated Issuer) — Healthy liquidity and 0% active tax, but the regulated issuer retains compliance freeze/clawback control.";
+    } else if (tax.status === "danger") {
+      bottomLine = `CAUTION (LIMIT) — ${pct2(bps)}% active protocol transfer tax (~${pct2(bps * 2)}% round-trip loss); never size blindly.`;
+    } else if (Number(c.creatorFundedPdaCount || 0) > 0 && (exitCost.status === "warn" || exitCost.status === "danger")) {
+      bottomLine = `CAUTION (LIMIT) — Major holder verified as ${c.creatorFundedPdaLabel || "protocol"} vesting PDA (not a rug), but exit cost is elevated (${exitCost.value}).`;
+    } else if (exitCost.status === "danger" || exitCost.status === "warn") {
+      bottomLine = "CAUTION (LIMIT) — Elevated exit slippage or incomplete cluster coverage; keep size small and verify before signing.";
+    } else {
+      bottomLine = "CAUTION (LIMIT) — Moderate risk or missing cluster telemetry (fail-closed); verify holder lineage before sizing up.";
+    }
+  } else {
+    bottomLine = "LOOKS SAFE TO TRADE — No active drain traps, 0% transfer tax, and healthy exit depth (still verify the exact tx before signing).";
+  }
+
   return {
     schema: "solscope.trade-ticket.v1",
     mint: inp.mint || null,
     symbol: inp.symbol || null,
     riskScore: typeof inp.riskScore === "number" ? inp.riskScore : null,
     riskTier: inp.riskTier || "UNKNOWN",
-    verdict: inp.verdict || "BLOCK",
+    verdict: verdictStr,
+    bottomLine,
     drain, tax, cabal, exitCost
   };
 }
@@ -1752,7 +1841,14 @@ function evaluateAgentPolicyCore(txReport, policy, sessionState) {
 
   const out = txReport && typeof txReport === "object" ? txReport.decodedOutflow || null : null;
   const firewallVerdict = txReport && typeof txReport === "object" ? String(txReport.verdict || "UNKNOWN") : "MISSING";
-  const findingIds = [...new Set(((txReport && txReport.findings) || []).map((f) => f.id))].sort();
+  const findingsMalformed = Boolean(
+    txReport && typeof txReport === "object" && (
+      (txReport.findings !== undefined && txReport.findings !== null && !Array.isArray(txReport.findings)) ||
+      (Array.isArray(txReport.findings) && txReport.findings.some((f) => !f || typeof f !== "object"))
+    )
+  );
+  const safeFindings = Array.isArray(txReport?.findings) ? txReport.findings.filter((f) => f && typeof f === "object") : [];
+  const findingIds = [...new Set(safeFindings.map((f) => f.id).filter((id) => typeof id === "string" && id.length > 0))].sort();
   const outSchemaValid = Boolean(
     out && typeof out === "object" &&
     isDecUint(out.solOutLamports) &&
@@ -1771,8 +1867,14 @@ function evaluateAgentPolicyCore(txReport, policy, sessionState) {
   } else if (!txReport || typeof txReport !== "object") {
     deny("FIREWALL_REPORT_MISSING", "firewall", "No pre-sign firewall report supplied (fail-closed).", "report", null);
   } else {
+    const rawFindings = safeFindings;
+    const hasCriticalFinding = rawFindings.some((f) => String(f?.severity || f?.sev || "").toUpperCase() === "CRITICAL");
     if (firewallVerdict === "DRAINER_BLOCK") {
       deny("FIREWALL_DRAINER_BLOCK", "firewall", `Pre-sign firewall verdict DRAINER_BLOCK (${findingIds.join(", ") || "no rule id"}).`, "SAFE", firewallVerdict);
+    } else if (findingsMalformed) {
+      deny("FIREWALL_REPORT_INCONSISTENT", "firewall", "Pre-sign firewall report has malformed findings payload (fail-closed).", "array of finding objects", typeof txReport.findings);
+    } else if (rawFindings.length > 0 && (firewallVerdict === "SAFE" || txReport.allowSign === true || hasCriticalFinding)) {
+      deny("FIREWALL_REPORT_INCONSISTENT", "firewall", `Pre-sign firewall report carries ${rawFindings.length} risk finding(s) (${findingIds.join(", ") || "untagged"}) contradicting ${firewallVerdict}/allowSign=${txReport.allowSign} (fail-closed).`, "SAFE with 0 findings", `${firewallVerdict} (${rawFindings.length} findings)`);
     }
     if (!out) {
       deny("OUTFLOW_NOT_DECODED", "firewall", "Transaction outflow could not be decoded from wire bytes (fail-closed).", "decodedOutflow", null);
@@ -1846,7 +1948,7 @@ function evaluateAgentPolicyCore(txReport, policy, sessionState) {
  */
 function evaluateAgentPolicyGate(txReport, policyConfig, sessionState) {
   const policy = normalizeAgentPolicy(policyConfig || {});
-  const core = evaluateAgentPolicyCore(txReport, policy, sessionState || {});
+  const core = evaluateAgentPolicyCore(txReport, policy, sessionState);
   const policyDigest = sha256HexSync(canonicalJson({
     schema: AGENT_POLICY_SCHEMA,
     policy,
@@ -2892,6 +2994,12 @@ async function fetchJupiterExitQuotes(mint, opts) {
   const fetchImpl = o.fetchImpl || fetch;
   const timeoutMs = o.timeoutMs === undefined ? JUP_QUOTE_TIMEOUT_MS : o.timeoutMs;
   const solUsd = o.solUsd && o.solUsd > 1 ? o.solUsd : 150;
+  const poolCount = o.poolCount;
+  const topLiqUsd = o.topPoolLiquidityUsd;
+  if (poolCount === 0 || (typeof topLiqUsd === "number" && Number.isFinite(topLiqUsd) && topLiqUsd < 2000)) {
+    const why = poolCount === 0 ? "no indexed DEX pool" : `pool too thin (${Math.round(topLiqUsd).toLocaleString()} < $2,000)`;
+    return { status: "unavailable", reason: why, source: "jupiter-lite-quote", rows: JUP_TRADE_SIZES_USD.map((tradeUsd) => ({ tradeUsd, available: false, error: why })) };
+  }
   const isUsdc = mint === USDC_MINT;
   const quoteMint = isUsdc ? WSOL_MINT : USDC_MINT;
   const ac = new AbortController();
@@ -2953,7 +3061,15 @@ function decodeProgramDataHeader(bytes) {
   return { lastDeploySlot: Number(readU64(bytes, 4)), isUpgradeable: Boolean(upgradeAuthority), immutable: !upgradeAuthority, upgradeAuthority };
 }
 
-// --- Holder concentration summary from RugCheck (raw top-10 minus RugCheck-labelled AMM / pool vaults) ---
+// --- Holder concentration summary from RugCheck (parity with src/token-account-decoder.js VERIFIED_PROTOCOL_REGISTRY) ---
+const VERIFIED_PROTOCOL_SIGNER_PDAS = new Set([
+  "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1", // Raydium V4 Authority
+  "GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL", // Raydium CPMM Authority
+  "GugU1tP7doLeTw9hQP51xRJyS8Da1fWxuiy2rVrnMD2m", // Wormhole Custody
+  "WLHv2UAZm6z4KyaaELi5pjdbJh6RESMva1Rnn8pJVVh", // Raydium LaunchLab Authority
+  "DdZR6zRFiUt4S5mg7AV1uKB2z1f1WzcNYCaTEEWPAuby", // Save (Solend) Main Pool Authority
+  "9DrvZvyWh1HuAoZxvYWMvkf2XCzryCpGgHqrMjyDWpmo"  // Kamino Lending Vault Authority
+]);
 function buildBrowserHolderSummary(rugTopHolders, knownAccounts) {
   const list = Array.isArray(rugTopHolders) ? rugTopHolders.slice(0, 10) : [];
   if (list.length === 0) return null;
@@ -2967,7 +3083,8 @@ function buildBrowserHolderSummary(rugTopHolders, knownAccounts) {
     const ka = known[x.owner] || known[x.address] || {};
     const desc = `${ka.name || ""} ${ka.type || ""}`;
     const isTeamOrInsider = /founder|team|dev|insider|deployer|marketing|advisor/i.test(desc);
-    if (!isTeamOrInsider && (ka.type === "AMM" || /amm|pool|raydium|orca|meteora|whirlpool|pump[\s.]?fun|streamflow|vesting/i.test(desc))) { vaultPct += pct; vaultCount += 1; }
+    const isVerifiedSignerPda = VERIFIED_PROTOCOL_SIGNER_PDAS.has(x.owner) || VERIFIED_PROTOCOL_SIGNER_PDAS.has(x.address);
+    if (isVerifiedSignerPda || (!isTeamOrInsider && (ka.type === "AMM" || /amm|pool|raydium|launchlab|pumpswap|orca|meteora|whirlpool|kamino|solend|drift|marginfi|pump[\s.]?fun|streamflow|vesting/i.test(desc)))) { vaultPct += pct; vaultCount += 1; }
   }
   const r4 = (v) => Math.round(Math.min(100, v) * 10000) / 10000;
   return {
@@ -2993,7 +3110,7 @@ function nextTourIndex(current, delta) {
 }
 
 // --- Browser audit-bundle layer bodies (sealed by docs/audit-bundle.js SolScopeBundle.sealAuditBundle) ---
-const APP_VERSION = "1.4.8";
+const APP_VERSION = "1.5.0";
 const DRN_RULE_IDS = ["DRN-001", "DRN-002", "DRN-003", "DRN-004", "DRN-005", "DRN-006", "DRN-007", "DRN-008"];
 function buildBrowserBundleLayers(state) {
   const st = state || {};
@@ -3263,7 +3380,7 @@ function renderAnalystBrief(rep) {
   for (const g of gaps.slice(0, 5)) gBox.appendChild(h("div", { class: "analyst-row r-gap" }, g));
 
   lastAnalystMarkdown = [
-    `# SolScope v1.4.8 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
+    `# SolScope v1.5.0 AI Research Brief: ${rep.symbol} (${rep.guardDecision} | ${rep.riskScore}/100 ${rep.riskTier || ""})`,
     `Mint: ${rep.mint} | Generated: ${nowIso}`,
     "", "## 1. Observed On-Chain Facts", ...facts.map((f) => `- **${f.q}** ${f.s} [${f.c}]`),
     "", "## 2. Risk Inference (Separated)", ...infs.map((x) => `- ${x}`),
@@ -3298,6 +3415,11 @@ function renderTradeTicket(rep) {
       ? `Hard-block override (${rep.hardBlocks.join(", ")}) triggered BLOCK despite score ${rep.riskScore}/100 · agent-wallet: ALLOW <30 · LIMIT 30–49 · BLOCK ≥50 / hard-block`
       : `Unified Browser = CLI policy (agent-wallet: ALLOW <30 · LIMIT 30–49 · BLOCK ≥50 / hard-block)`;
     tSub.classList.toggle("ticket-sub-hardblock", isHardBlockOverride);
+  }
+  const bl = $("ticketBottomLine");
+  if (bl) {
+    bl.textContent = ticket.bottomLine || "";
+    bl.className = `ticket-bottomline ${rep.guardDecision === "BLOCK" ? "tb-danger" : rep.guardDecision === "LIMIT" ? "tb-warn" : "tb-ok"}`;
   }
   grid.replaceChildren(
     cellEl("1. Drain / Clawback", ticket.drain),
@@ -3638,9 +3760,12 @@ async function runLiveMainnetInspect(mint) {
       .filter((x) => {
         const ka = knownMap[x.owner] || knownMap[x.address] || {};
         const lbl = `${ka.name || ""} ${ka.type || ""}`;
-        const isPool = ka.type === "AMM" || /amm|pool|vault|raydium|orca|meteora|whirlpool|pump\.fun/i.test(lbl);
+        const isPool = ka.type === "AMM" || /amm|pool|vault|raydium|orca|meteora|whirlpool|pump[\s.]?fun/i.test(lbl);
+        const isOffCurveOwnerPda = Boolean(x.owner && x.address && x.owner !== x.address && !isOnEd25519CurveBrowser(x.owner));
+        const isProtocolPda = isOffCurveOwnerPda || VERIFIED_PROTOCOL_SIGNER_PDAS.has(x.owner) || VERIFIED_PROTOCOL_SIGNER_PDAS.has(x.address) || ka.type === "LOCKER" || /streamflow|vesting|locker/i.test(lbl);
         if (isPool) excludedHolders.push({ wallet: x.owner || x.address, reason: "amm_pool_excluded" });
-        return !isPool;
+        else if (isProtocolPda) excludedHolders.push({ wallet: x.owner || x.address, reason: isOffCurveOwnerPda ? "off_curve_pda_excluded" : "protocol_pda_excluded" });
+        return !isPool && !isProtocolPda;
       })
       .slice(0, 12)
       .map((x) => ({
@@ -3692,10 +3817,20 @@ async function runLiveMainnetInspect(mint) {
     let solscanProofSha256 = null;
     let solscanCapturedAtUtc = null;
 
-    // v1.4.5: Enrich with SHA-256 verified Solscan Pro L2 capture when public RPC cannot resolve funded_by
+    // v1.5.0 P0-03: NEVER downgrade a live RPC CABAL_ALERT with a cached non-CABAL L2 capture, and NEVER let an UNAVAILABLE
+    // L2 capture discard live RPC timing/funder coverage. Overlay a verified L2 capture ONLY when live clu.verdict === "UNAVAILABLE"
+    // (mirroring src/inspector.js) OR when upgrading a non-CABAL live observation to a verified Solscan L2 CABAL_ALERT.
     const l2PackStatus = verifyL2ProofPackRuntime();
     const verifiedProof = (l2PackStatus.ok && l2PackStatus.pack?.tokens && Object.hasOwn(l2PackStatus.pack.tokens, clean)) ? l2PackStatus.pack.tokens[clean] : null;
-    if (verifiedProof && (!clu.hasTelemetry || (clu.funderCoverage?.covered || 0) === 0)) {
+    const proofVerdict = verifiedProof?.walletClusters?.verdict || "UNAVAILABLE";
+    const liveHasFunderEvidence = Number(clu.funderCoverage?.covered || clu.walletsWithFunder || 0) >= 2;
+    const shouldOverlayL2 = Boolean(
+      verifiedProof &&
+      !liveHasFunderEvidence &&
+      proofVerdict !== "UNAVAILABLE" &&
+      (clu.verdict === "UNAVAILABLE" || (clu.verdict !== "CABAL_ALERT" && proofVerdict === "CABAL_ALERT"))
+    );
+    if (shouldOverlayL2) {
       clu = normalizeSolscanClusterForBrowser(verifiedProof.walletClusters, {
         sourceLabel: `VERIFIED SOLSCAN PRO L2 CAPTURE (${String(verifiedProof.capturedAtUtc || "").slice(0, 16).replace("T", " ")} UTC)`,
         snapshotSha256: verifiedProof.snapshotSha256
@@ -3742,10 +3877,14 @@ async function runLiveMainnetInspect(mint) {
         : null);
       renderTokenReport(assembleTokenReport(base, clu, { ...ctx, ...enrichState, holders: effHolders }));
       const q = enrichState.jupiterQuotes;
-      const liveTxt = q && q.status === "live" ? "live Jupiter CLMM exit quote applied" : `x*y=k exit model (Jupiter ${q && q.reason ? q.reason : "unavailable"})`;
+      const liveTxt = q === null
+        ? "live Jupiter CLMM quote pending…"
+        : q.status === "live"
+          ? "live Jupiter CLMM exit quote applied"
+          : `x*y=k exit model (Jupiter ${q.reason || "unavailable"})`;
       banner.textContent = `Live mainnet audit complete in ${elapsedMs}ms — decoded ${mintInfo.accountBytes}B raw binary (${mintInfo.extensions.length} Token-2022 TLV extensions) directly in browser · ${liveTxt}.`;
     };
-    const pQuotes = fetchJupiterExitQuotes(clean, { signal: enrichCtrl.signal, timeoutMs: 4500 })
+    const pQuotes = fetchJupiterExitQuotes(clean, { signal: enrichCtrl.signal, timeoutMs: 4500, poolCount: dex.poolCount, topPoolLiquidityUsd: dex.topPoolLiquidityUsd })
       .catch(() => ({ status: "unavailable", reason: "timeout/network", rows: [] }))
       .then((q) => { enrichState.jupiterQuotes = q; applyEnrich(); });
     const pVer = fetchJupiterVerified(clean).catch(() => null)
@@ -4262,11 +4401,13 @@ function runCsvAudit() {
     st.className = "status-banner err";
     return null;
   }
+  const MAX_SIGNALS = 500;
   const MAX_TRADES = 5000;
-  const truncated = trParsed.records.length > MAX_TRADES;
+  const sigTruncated = sigParsed.records.length > MAX_SIGNALS;
+  const tradeTruncated = trParsed.records.length > MAX_TRADES;
   const allW = new Set();
   trParsed.records.slice(0, MAX_TRADES).forEach((t) => { const w = t.wallet || t.address || t.trader; if (w) allW.add(w); });
-  sigParsed.records.slice(0, 500).forEach((s) => String(s.wallets || "").split(/[;| ]+/).filter(Boolean).forEach((w) => allW.add(w)));
+  sigParsed.records.slice(0, MAX_SIGNALS).forEach((s) => String(s.wallets || "").split(/[;| ]+/).filter(Boolean).forEach((w) => allW.add(w)));
   if (allW.size > 600) {
     st.textContent = `Safety cap: ${allW.size} unique wallets exceeds browser interactive cap (600). Run CLI "solscope clusters --csv" for large datasets.`;
     st.className = "status-banner err";
@@ -4274,9 +4415,13 @@ function runCsvAudit() {
   }
   const feeRaw = Number($("csvFeeSide").value);
   const fee = Number.isFinite(feeRaw) && feeRaw >= 0 && feeRaw <= 50 ? feeRaw : 2;
-  const audit = auditCsvBrowser({ signalsCsv: sigText, tradesCsv: trText, preSignalGating: Boolean($("csvGateToggle").checked), feePerSidePct: fee, maxTradeRows: MAX_TRADES, maxSignalRows: 500 });
+  const audit = auditCsvBrowser({ signalsCsv: sigText, tradesCsv: trText, preSignalGating: Boolean($("csvGateToggle").checked), feePerSidePct: fee, maxTradeRows: MAX_TRADES, maxSignalRows: MAX_SIGNALS });
+  audit.inputRowCounts = { signalsInput: sigParsed.records.length, signalsAudited: audit.totalAlerts, signalsCapped: sigTruncated, tradesInput: trParsed.records.length, tradesAudited: Math.min(trParsed.records.length, MAX_TRADES), tradesCapped: tradeTruncated };
+  const capNotes = [];
+  if (sigTruncated) capNotes.push(`signals capped at ${MAX_SIGNALS} of ${sigParsed.records.length.toLocaleString()}`);
+  if (tradeTruncated) capNotes.push(`trades capped at 5,000 of ${trParsed.records.length.toLocaleString()}`);
   const g = audit.preSignalGating;
-  st.textContent = `Audited ${audit.totalAlerts} signal alert(s) and ${Math.min(trParsed.records.length, MAX_TRADES)} trade row(s)${truncated ? " (capped at 5,000 rows)" : ""}${g.invalidTimestampRows ? ` · ${g.invalidTimestampRows} invalid-timestamp row(s) never used for co-buy links` : ""}.`;
+  st.textContent = `Audited ${audit.totalAlerts} signal alert(s) and ${Math.min(trParsed.records.length, MAX_TRADES)} trade row(s)${capNotes.length ? ` (${capNotes.join("; ")})` : ""}${g.invalidTimestampRows ? ` · ${g.invalidTimestampRows} invalid-timestamp row(s) never used for co-buy links` : ""}.`;
   st.className = "status-banner";
   const isOfflineSample = sigText.trim() === CSV_SAMPLE_SIGNALS.trim() && trText.trim() === CSV_SAMPLE_TRADES.trim();
   const fb = $("csvFixtureBanner");

@@ -715,11 +715,23 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
 
     if (op === 6 && data.length >= 3) {
       const authType = AUTHORITY_TYPES[data[1]] || `Type(${data[1]})`;
-      const hasNewAuth = data[2] === 1;
-      const newAuth = hasNewAuth && data.length >= 35 ? encodeBase58(data.subarray(3, 35)) : "NONE (Revoke)";
+      const optTag = data[2];
+      const hasNewAuth = optTag === 1;
+      const invalidOpt = optTag !== 0 && optTag !== 1;
+      const newAuth = hasNewAuth && data.length >= 35 ? encodeBase58(data.subarray(3, 35)) : (invalidOpt ? "MALFORMED" : "NONE (Revoke)");
       action = `${prefix}::SetAuthority(${authType})`;
-      detail = `Change ${authType} of ${shortAddr(ix.accounts[0])} -> ${hasNewAuth ? shortAddr(newAuth) : "Revoked"}`;
-      if (hasNewAuth && (data[1] === 2 || data[1] === 3 || data[1] === 8 || data.length < 35)) {
+      detail = invalidOpt
+        ? `Malformed SetAuthority(${authType}) COption tag=${optTag} — fail-closed`
+        : `Change ${authType} of ${shortAddr(ix.accounts[0])} -> ${hasNewAuth ? shortAddr(newAuth) : "Revoked"}`;
+      if (invalidOpt) {
+        findings.push({
+          id: "DRN-006",
+          severity: "HIGH",
+          points: 35,
+          title: `Malformed SetAuthority COption Tag (${optTag})`,
+          detail
+        });
+      } else if (hasNewAuth && (data[1] === 2 || data[1] === 3 || data[1] === 8 || data.length < 35)) {
         findings.push({
           id: "DRN-001",
           severity: "CRITICAL",
@@ -767,7 +779,7 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
           detail: `Closes ${shortAddr(ix.accounts[0])} (owner ${shortAddr(authority || "unknown")}) and sweeps rent SOL to ${shortAddr(dest)}.`
         });
       }
-    } else if (op === 3 || op === 12) {
+    } else if ((op === 3 && data.length >= 9) || (op === 12 && data.length >= 10)) {
       const amount = data.length >= 9 ? readU64LE(data, 1) : 0n;
       const dest = ix.accounts[op === 12 ? 2 : 1] || "unknown";
       const authority = ix.accounts[op === 12 ? 3 : 2] || null;
@@ -809,9 +821,21 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
         action = "Token2022::SetTransferFee";
         detail = `Modify Token-2022 transfer fee on ${shortAddr(ix.accounts[0])}`;
         findings.push({ id: "DRN-001", severity: "HIGH", points: 35, title: "Token-2022 Transfer Fee Rate Change (SetTransferFee)", detail });
+      } else if (sub === 1 && data.length < 19) {
+        action = "Token2022::TruncatedTransferCheckedWithFee";
+        detail = `Truncated Token-2022 TransferCheckedWithFee (${data.length}B < 19B) — fail-closed review required`;
+        findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: "Truncated Token-2022 TransferCheckedWithFee", detail });
+      } else if (sub === 0) {
+        action = "Token2022::InitializeTransferFeeConfig";
+        detail = `Configure Token-2022 transfer fee on ${shortAddr(ix.accounts[0])}`;
+        findings.push({ id: "DRN-001", severity: "HIGH", points: 35, title: "Token-2022 Transfer Fee Initialization (InitializeTransferFeeConfig)", detail });
+      } else if (sub === 4) {
+        action = "Token2022::HarvestWithheldTokensToMint";
+        detail = `Benign Token-2022 fee harvest on ${shortAddr(ix.accounts[0] || "unknown")}`;
       } else {
         action = `Token2022::TransferFeeExt(#${sub})`;
-        detail = `Token-2022 TransferFee extension sub-opcode ${sub} (${data.length}B)`;
+        detail = `Unhandled Token-2022 TransferFee sub-opcode #${sub} (${data.length}B) — fail-closed`;
+        findings.push({ id: "DRN-006", severity: "MEDIUM", points: 20, title: `Unhandled Token-2022 TransferFee Sub-Opcode (#${sub})`, detail });
       }
     } else if (op === 8 || op === 15) {
       action = op === 15 ? `${prefix}::BurnChecked` : `${prefix}::Burn`;
@@ -840,7 +864,7 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
       detail = `Token-2022 sensitive extension control op ${op}/${sub} (CpiGuard/DefaultState/TransferHook/Pausable/PermissionedBurn/ScaledUi) on ${shortAddr(ix.accounts[0])}`;
       findings.push({ id: op === 45 ? "DRN-006" : "DRN-001", severity: "HIGH", points: 35, title: `Token-2022 Sensitive Extension Instruction (${op}/${sub})`, detail });
     } else if (
-      ((op === 3 || op === 4 || op === 12 || op === 13) && data.length < 9) ||
+      (((op === 3 || op === 4 || op === 13) && data.length < 9) || (op === 12 && data.length < 10)) ||
       (op === 6 && data.length < 3) ||
       (isT22 && op === 26 && (data.length < 2 || (data[1] === 1 && data.length < 19)))
     ) {

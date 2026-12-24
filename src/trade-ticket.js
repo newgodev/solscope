@@ -161,13 +161,50 @@ export function buildTradeTicketCore(input) {
   exitCost.live = { rt1kBps: l1, rt10kBps: l10, source: l10 !== null ? (e.liveSource === "offline-fixture" ? "offline-fixture" : "jupiter-lite-quote") : null };
   exitCost.effective10kBps = eff10;
 
+  const verdictStr = inp.verdict || "BLOCK";
+  let bottomLine;
+  if (verdictStr === "BLOCK") {
+    if (drain.status === "danger") {
+      bottomLine = "DO NOT BUY — On-chain contract controls can pause, lock, or claw back your balance without approval.";
+    } else if (cabal.status === "danger" && tax.status === "danger") {
+      bottomLine = `DO NOT BUY — Coordinated cabal cluster detected plus ${pct2(bps)}% active transfer tax (~${pct2(bps * 2)}% round-trip loss).`;
+    } else if (cabal.status === "danger") {
+      bottomLine = `DO NOT BUY — Coordinated cabal cluster detected (${cabal.value}); high insider dump risk.`;
+    } else if (exitCost.status === "unknown" && tax.status === "danger") {
+      bottomLine = `DO NOT BUY — No indexed DEX exit liquidity and ${pct2(bps)}% active transfer tax; you cannot exit.`;
+    } else if (exitCost.status === "unknown") {
+      bottomLine = "DO NOT BUY — No indexed Solana DEX liquidity found; you cannot safely exit this position.";
+    } else if (tax.status === "danger") {
+      bottomLine = `DO NOT BUY — ${pct2(bps)}% active protocol transfer tax (~${pct2(bps * 2)}% round-trip loss) plus elevated structural risk.`;
+    } else if (exitCost.status === "danger") {
+      bottomLine = "DO NOT BUY — High structural risk and severe exit slippage; capital preservation fail-closed.";
+    } else {
+      bottomLine = "DO NOT BUY — High-risk on-chain signals crossed the BLOCK threshold (fail-closed).";
+    }
+  } else if (verdictStr === "LIMIT") {
+    if (isReg) {
+      bottomLine = "CAUTION (Regulated Issuer) — Healthy liquidity and 0% active tax, but the regulated issuer retains compliance freeze/clawback control.";
+    } else if (tax.status === "danger") {
+      bottomLine = `CAUTION (LIMIT) — ${pct2(bps)}% active protocol transfer tax (~${pct2(bps * 2)}% round-trip loss); never size blindly.`;
+    } else if (Number(c.creatorFundedPdaCount || 0) > 0 && (exitCost.status === "warn" || exitCost.status === "danger")) {
+      bottomLine = `CAUTION (LIMIT) — Major holder verified as ${c.creatorFundedPdaLabel || "protocol"} vesting PDA (not a rug), but exit cost is elevated (${exitCost.value}).`;
+    } else if (exitCost.status === "danger" || exitCost.status === "warn") {
+      bottomLine = "CAUTION (LIMIT) — Elevated exit slippage or incomplete cluster coverage; keep size small and verify before signing.";
+    } else {
+      bottomLine = "CAUTION (LIMIT) — Moderate risk or missing cluster telemetry (fail-closed); verify holder lineage before sizing up.";
+    }
+  } else {
+    bottomLine = "LOOKS SAFE TO TRADE — No active drain traps, 0% transfer tax, and healthy exit depth (still verify the exact tx before signing).";
+  }
+
   return {
     schema: "solscope.trade-ticket.v1",
     mint: inp.mint || null,
     symbol: inp.symbol || null,
     riskScore: typeof inp.riskScore === "number" ? inp.riskScore : null,
     riskTier: inp.riskTier || "UNKNOWN",
-    verdict: inp.verdict || "BLOCK",
+    verdict: verdictStr,
+    bottomLine,
     drain,
     tax,
     cabal,

@@ -6,9 +6,11 @@
 // - RugCheck public API (indexed top-20 holders fallback when public RPC blocks getTokenLargestAccounts)
 // - Jupiter Lite Swap v1 Quote API (live executable multi-hop Solana mainnet quotes)
 
+import { VERSION } from "./version.js";
+
 const DEFAULT_HEADERS = {
   Accept: "application/json",
-  "User-Agent": "SolScope/0.6.0 (Solana Build Station Inspector)"
+  "User-Agent": `SolScope/${VERSION} (Solana Build Station Inspector)`
 };
 
 async function fetchJsonSafe(url, timeoutMs = 8000, maxRetries = 1) {

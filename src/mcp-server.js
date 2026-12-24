@@ -650,12 +650,101 @@ export function startMcpStdioServer(deps = {}) {
     return /^[A-Za-z][A-Za-z0-9-]*\s*:/.test(probe);
   };
 
+  let drainingOversizedHeader = false;
+  let expectingOrphanBody = false;
+  let expectingOptionalOrphanBody = false;
+
+  const findBalancedJsonEnd = (b) => {
+    if (!b.length || (b[0] !== 0x7b && b[0] !== 0x5b)) return -1;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < b.length; i++) {
+      const ch = b[i];
+      if (inStr) {
+        if (esc) { esc = false; continue; }
+        if (ch === 0x5c) { esc = true; continue; }
+        if (ch === 0x22) inStr = false;
+        continue;
+      }
+      if (ch === 0x22) { inStr = true; continue; }
+      if (ch === 0x7b || ch === 0x5b) depth++;
+      else if (ch === 0x7d || ch === 0x5d) {
+        depth--;
+        if (depth === 0) return i + 1;
+        if (depth < 0) return -1;
+      }
+    }
+    return -1;
+  };
+
   const processBuffer = async () => {
     while (buf.length > 0) {
+      if (drainingOversizedHeader) {
+        const crlf = buf.indexOf("\r\n\r\n");
+        const lf = buf.indexOf("\n\n");
+        let s = -1, sLen = 4;
+        if (crlf !== -1 && (lf === -1 || crlf < lf)) { s = crlf; sLen = 4; }
+        else if (lf !== -1) { s = lf; sLen = 2; }
+        if (s === -1) {
+          buf = buf.length > 3 ? buf.subarray(buf.length - 3) : buf;
+          return;
+        }
+        buf = buf.subarray(s + sLen);
+        drainingOversizedHeader = false;
+        expectingOrphanBody = true;
+      }
+
       let trimStart = 0;
       while (trimStart < buf.length && (buf[trimStart] === 0x0d || buf[trimStart] === 0x0a)) trimStart++;
       if (trimStart > 0) buf = buf.subarray(trimStart);
       if (buf.length === 0) return;
+
+      if (expectingOrphanBody || expectingOptionalOrphanBody) {
+        let ws = 0;
+        while (ws < buf.length && (buf[ws] === 0x20 || buf[ws] === 0x09 || buf[ws] === 0x0d || buf[ws] === 0x0a)) ws++;
+        if (ws > 0) buf = buf.subarray(ws);
+        if (buf.length === 0) return;
+        if (looksLikeHeaderFrame(buf)) {
+          expectingOrphanBody = false;
+          expectingOptionalOrphanBody = false;
+        } else {
+          const jsonEnd = findBalancedJsonEnd(buf);
+          if (jsonEnd > 0) {
+            const isNdjsonLine = jsonEnd < buf.length && (buf[jsonEnd] === 0x0a || (buf[jsonEnd] === 0x0d && buf[jsonEnd + 1] === 0x0a));
+            if (expectingOptionalOrphanBody && !expectingOrphanBody && isNdjsonLine) {
+              // Content-Length: 0 followed by a valid newline-delimited JSON-RPC frame: preserve and execute it!
+              expectingOptionalOrphanBody = false;
+            } else {
+              // Discard exactly ONE rejected/smuggled JSON body (plus any same-line trailing junk) so it can NEVER execute or poison the next request.
+              buf = buf.subarray(jsonEnd);
+              let tws = 0;
+              while (tws < buf.length && (buf[tws] === 0x20 || buf[tws] === 0x09)) tws++;
+              if (tws < buf.length && buf[tws] !== 0x0a && buf[tws] !== 0x0d && buf[tws] !== 0x7b && !looksLikeHeaderFrame(buf.subarray(tws))) {
+                const tailNl = buf.indexOf(0x0a, tws);
+                buf = tailNl !== -1 ? buf.subarray(tailNl + 1) : Buffer.alloc(0);
+              }
+              expectingOrphanBody = false;
+              expectingOptionalOrphanBody = false;
+              continue;
+            }
+          } else {
+            const nl = buf.indexOf(0x0a);
+            if (nl !== -1) {
+              buf = buf.subarray(nl + 1);
+              expectingOrphanBody = false;
+              expectingOptionalOrphanBody = false;
+              continue;
+            }
+            if (buf.length > MCP_MAX_FRAME_BYTES) {
+              buf = Buffer.alloc(0);
+              expectingOrphanBody = false;
+              expectingOptionalOrphanBody = false;
+            }
+            return;
+          }
+        }
+      }
 
       if (looksLikeHeaderFrame(buf)) {
         const crlfSep = buf.indexOf("\r\n\r\n");
@@ -666,15 +755,17 @@ export function startMcpStdioServer(deps = {}) {
         else if (lfSep !== -1) { sep = lfSep; sepLen = 2; }
         if (sep === -1) {
           if (buf.length > MCP_MAX_HEADER_BYTES) {
-            buf = Buffer.alloc(0);
+            buf = buf.subarray(Math.max(0, buf.length - 3));
+            drainingOversizedHeader = true;
             writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "MCP header block exceeds 8 KiB limit" } }, true);
           }
           return;
         }
         if (sep > MCP_MAX_HEADER_BYTES) {
-          buf = Buffer.alloc(0);
+          buf = buf.subarray(sep + sepLen);
+          expectingOrphanBody = true;
           writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "MCP header block exceeds 8 KiB limit" } }, true);
-          return;
+          continue;
         }
         const headerStr = buf.subarray(0, sep).toString("utf8");
         const headerLines = headerStr.split(/\r?\n/);
@@ -688,29 +779,21 @@ export function startMcpStdioServer(deps = {}) {
           if (k === "content-length") clValues.push(v);
         }
         const bodyStart = sep + sepLen;
-        const discardRejectedFrameBody = () => {
-          let rest = buf.subarray(bodyStart);
-          let ws = 0;
-          while (ws < rest.length && (rest[ws] === 0x0d || rest[ws] === 0x0a)) ws++;
-          rest = rest.subarray(ws);
-          if (rest.length === 0) { buf = Buffer.alloc(0); return; }
-          if (looksLikeHeaderFrame(rest)) { buf = rest; return; }
-          const text = rest.toString("latin1");
-          const m = text.match(/\r?\n(?=[A-Za-z][A-Za-z0-9-]*\s*:)/);
-          if (m && m.index !== undefined) {
-            buf = rest.subarray(m.index + m[0].length);
-          } else {
-            buf = Buffer.alloc(0);
-          }
+        const rejectHeaderFrame = () => {
+          buf = buf.subarray(bodyStart);
+          expectingOrphanBody = true;
         };
         if (malformedHeader || clValues.length !== 1 || !/^\d+$/.test(clValues[0])) {
-          discardRejectedFrameBody();
+          rejectHeaderFrame();
           writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid or missing Content-Length header" } }, true);
           continue;
         }
         const len = Number(clValues[0]);
         if (!Number.isSafeInteger(len) || len <= 0 || len > MCP_MAX_FRAME_BYTES) {
-          discardRejectedFrameBody();
+          buf = buf.subarray(bodyStart);
+          // Content-Length: 0: discard a bare smuggled body (no LF), but preserve a valid NDJSON recovery request (with LF).
+          if (len === 0) expectingOptionalOrphanBody = true;
+          else expectingOrphanBody = true;
           writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Content-Length ${clValues[0]} out of allowed range (1..${MCP_MAX_FRAME_BYTES})` } }, true);
           continue;
         }

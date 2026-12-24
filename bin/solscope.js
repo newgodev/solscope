@@ -181,6 +181,7 @@ function renderPretty(r) {
   const tcol = (st) => (st === "danger" ? C.red : st === "warn" || st === "unknown" ? C.yellow : C.green);
   const vcol = ticket.verdict === "BLOCK" ? C.red : ticket.verdict === "LIMIT" ? C.yellow : C.green;
   console.log(`  ${C.bold}3-SECOND TRADE TICKET${C.reset}  ${vcol}${C.bold}${ticket.verdict}${C.reset} ${C.dim}(advisory · ${ticket.riskScore}/100 ${ticket.riskTier})${C.reset}`);
+  if (ticket.bottomLine) console.log(`  ${vcol}${C.bold}→ ${ticket.bottomLine}${C.reset}`);
   console.log(`    DRAIN:     ${tcol(ticket.drain.status)}${ticket.drain.value}${C.reset} ${C.dim}— ${ticket.drain.detail}${C.reset}`);
   console.log(`    TAX:       ${tcol(ticket.tax.status)}${ticket.tax.value}${C.reset} ${C.dim}— ${ticket.tax.detail}${C.reset}`);
   console.log(`    CABAL:     ${tcol(ticket.cabal.status)}${ticket.cabal.value}${C.reset} ${C.dim}— ${ticket.cabal.detail}${C.reset}`);

@@ -211,6 +211,10 @@ export function evaluateLazorKitGuard(report, opts = {}) {
     allow,
     executionVerdict: execVerdict.verdict,
     verdictParity: decision === execVerdict.verdict,
+    parityNote:
+      decision === execVerdict.verdict
+        ? null
+        : `Agent preset "${presetName}" escalated ${execVerdict.verdict} -> ${decision} due to stricter agent policy limits (${warnings.slice(0, 2).join("; ") || `requested ${requestedAmountUsd} > maxSafe ${maxSafeTradeUsd}`}).`,
     presetThresholds: {
       allowMaxScore: 29,
       limitMaxScore: policy.maxRiskScore ?? 49,
