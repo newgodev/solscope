@@ -81,15 +81,15 @@ export const PRESETS = [
     symbol: "GTR",
     name: "GETTR Token",
     mint: "CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp",
-    tag: "Creator Cabal",
-    note: "Live Solscan L2 proof — deployer directly funded an 87.56% supply holder (with clickable genesis tx_hash)"
+    tag: "Vesting PDA Guard",
+    note: "Live Solscan L2 proof — Ed25519 off-curve guard recognizes 87.56% Streamflow 5-yr vesting escrow PDA (0 false cabal alerts)"
   },
   {
     symbol: "KOLMAS",
     name: "KolMas",
     mint: "3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump",
     tag: "Live Cabal Proof",
-    note: "Pump.fun token — Solscan Pro L2 proved 8 top holders funded by 1 private EOA + serial_token_creator"
+    note: "Pump.fun token — Solscan Pro L2 proved 9 top on-curve EOA holders collapse into 1 actor + serial_token_creator"
   },
   {
     symbol: "JUNE",

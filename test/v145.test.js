@@ -327,7 +327,15 @@ test("v1.4.5 [16/18] Verified Solscan L2 Proof Pack JSON matches docs/live-solsc
     const { snapshotSha256, ...tCore } = tok;
     assert.equal(sha256Hex(canonicalJson(tCore)), snapshotSha256, `SHA mismatch for ${mint}`);
   }
-  assert.ok(jsonPack.tokens["CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp"].walletClusters.creatorLink.detected);
+  // GTR 87.56% Streamflow vesting escrow is off-curve PDA -> MUST NOT be flagged as EOA creator-linked cabal!
+  const gtrCl = jsonPack.tokens["CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp"].walletClusters.creatorLink;
+  assert.equal(gtrCl.detected, false);
+  assert.ok(gtrCl.creatorFundedPdas.length >= 1);
+  // WHOOPZEE & BERN real on-curve EOA creator-linked cabals + KOLMAS populated wallets/edges!
+  assert.equal(jsonPack.tokens["68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa"].walletClusters.creatorLink.detected, true);
+  assert.equal(jsonPack.tokens["CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo"].walletClusters.creatorLink.detected, true);
+  assert.ok(jsonPack.tokens["3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump"].walletClusters.clusters[0].wallets.length >= 3);
+  assert.ok(jsonPack.tokens["3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump"].walletClusters.edges.length >= 2);
   assert.ok(jsonPack.tokens["4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump"].walletClusters.excludedPublicFunders.length >= 3);
 });
 
@@ -355,4 +363,159 @@ test("v1.4.5 [18/18] Full v1.4.5 Version Freeze across package.json, version.js,
   assert.ok(readFileSync("docs/live-app.js", "utf8").includes("v1.4.5"));
   assert.ok(readFileSync("README.md", "utf8").includes("1.4.5"));
   assert.ok(readFileSync("docs/MAINNET_CASEBOOK.md", "utf8").includes("v1.4.5"));
+});
+
+test("v1.4.5.2 [19/24] Ed25519 Off-Curve PDA Guard excludes GTR Streamflow vesting escrow from EOA creator cabal", () => {
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "47dGuhznRMizGjpFVoCg87ub4EkPKZemFwLq6a37w8MM", pct: 87.56, fundedBy: "7cjjMgKTfEp7MrLEeX2fopZwUY5wWQV5xVzQgmu6QHtF", fundedByTx: "VestTx1" },
+      { owner: "CW2NV3EVrRHZPADmBYVmF2PEKQAa5CDgM1NLEfR3KiPo", pct: 2.1, fundedBy: "9VseZ8Q3VsDtVAywLZENoZ1HHpZKbBFWpo29pUHH13tL" },
+      { owner: "9Lg1GCWrrGCnPNkdcYX1jvhKajFko2u1S4S6ViXw9Uyr", pct: 1.9, fundedBy: "7MyTjmRygJoCuDBUtAuSugiYZFULD2SWaoUTmtjtRDzD" }
+    ],
+    creatorProfile: { address: "7cjjMgKTfEp7MrLEeX2fopZwUY5wWQV5xVzQgmu6QHtF", createTx: "CreateGtrTx" }
+  });
+  assert.equal(clu.creatorLink.detected, false);
+  assert.equal(clu.creatorLink.creatorFundedPdas.length, 1);
+  assert.equal(clu.creatorLink.creatorFundedPdas[0].wallet, "47dGuhznRMizGjpFVoCg87ub4EkPKZemFwLq6a37w8MM");
+  assert.notEqual(clu.verdict, "CABAL_ALERT");
+});
+
+test("v1.4.5.2 [20/24] Parent-child holder funding + mixed creator-link headline + creatorFunder in top holders (BERN)", () => {
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2", pct: 3.43, fundedBy: "Indep111111111111111111111111111111111111111" },
+      { owner: "D1WNEVJPq3DB73MJ7ZmdruCyEHVgkMHJFjpNMhZhUJTR", pct: 3.14, fundedBy: "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2", fundedByTx: "TxSh1" },
+      { owner: "2bQmqJ9CE3ubLKm1EHx6Mcv8wSMUTVuJBUiGg9G8qX6L", pct: 1.96, fundedBy: "7MyTjmRygJoCuDBUtAuSugiYZFULD2SWaoUTmtjtRDzD", fundedByTx: "TxDir1" }
+    ],
+    creatorProfile: {
+      address: "7MyTjmRygJoCuDBUtAuSugiYZFULD2SWaoUTmtjtRDzD",
+      createTx: "TxCreateBern",
+      fundedBy: "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
+      fundedByTx: "TxCreatorFund"
+    }
+  });
+  assert.equal(clu.verdict, "CABAL_ALERT");
+  assert.equal(clu.creatorLink.linkedHolderCount, 3);
+  assert.equal(clu.creatorLink.linkedPct, 8.53);
+  assert.ok(clu.headline.includes("1 directly funded + 2 via shared private funder"));
+  assert.ok(clu.edges.some((e) => e.type === "direct-funder-holder"));
+  assert.equal(clu.clusters[0].wallets.length, 3);
+  assert.ok(clu.clusters[0].wallets.some((w) => w.fundedByTx === "TxDir1"));
+});
+
+test("v1.4.5.2 [21/24] Regulated RWA issuer (xStocks Minter) gets severity NONE and linkedPct 0 when unlinked", () => {
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "S7vYFFWH6BjJyEsdrPQpqpYTqLTrPRK6KW3VwsJuRaS", pct: 13.36, fundedBy: "2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm" },
+      { owner: "CW2NV3EVrRHZPADmBYVmF2PEKQAa5CDgM1NLEfR3KiPo", pct: 2.0, fundedBy: "9VseZ8Q3VsDtVAywLZENoZ1HHpZKbBFWpo29pUHH13tL" }
+    ],
+    creatorProfile: { address: "S7vYFFWH6BjJyEsdrPQpqpYTqLTrPRK6KW3VwsJuRaS", isSerialCreator: true, accountLabel: "xStocks Minter" },
+    isRegulatedIssuer: true
+  });
+  assert.equal(clu.creatorLink.detected, false);
+  assert.equal(clu.creatorLink.linkedPct, 0);
+  assert.equal(clu.creatorLink.severity, "NONE");
+});
+
+test("v1.4.5.2 [22/24] Signal #10 funding-cluster alerts on creatorLink & analystBrief uses unified deriveExecutionVerdict", () => {
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "CW2NV3EVrRHZPADmBYVmF2PEKQAa5CDgM1NLEfR3KiPo", pct: 10, fundedBy: "9VseZ8Q3VsDtVAywLZENoZ1HHpZKbBFWpo29pUHH13tL" },
+      { owner: "9Lg1GCWrrGCnPNkdcYX1jvhKajFko2u1S4S6ViXw9Uyr", pct: 5, fundedBy: "7MyTjmRygJoCuDBUtAuSugiYZFULD2SWaoUTmtjtRDzD" }
+    ],
+    creatorProfile: { address: "9VseZ8Q3VsDtVAywLZENoZ1HHpZKbBFWpo29pUHH13tL" }
+  });
+  const sig = evaluateTokenSignals({
+    identity: { symbol: "WHZ", name: "Whoop" },
+    mintInfo: { mint: "M1111111111111111111111111111111111111111111", isToken2022: false, extensions: [], extensionSummary: {} },
+    holders: { topHolders: [] },
+    pools: { pools: [], poolCount: 0 },
+    solscan: { enabled: true },
+    walletClusters: clu
+  });
+  assert.equal(sig.items.find((x) => x.id === "funding-cluster").state, "alert");
+  const brief = buildAnalystBrief({
+    identity: { symbol: "WHZ", mint: "M1111111111111111111111111111111111111111111" },
+    mint: { accountBytes: 82, isToken2022: false, extensions: [], extensionSummary: {} },
+    holders: { topHolders: [] },
+    pools: { poolCount: 1, totalLiquidityUsd: 50000 },
+    walletClusters: clu,
+    signals: sig,
+    risk: { score: 38, tier: "ELEVATED", factors: [] }
+  });
+  // Unified deriveExecutionVerdict MUST BLOCK on CABAL_ALERT even at score 38!
+  assert.equal(brief.verdict, "BLOCK");
+});
+
+test("v1.4.5.2 [23/24] summarizeHistoricalTrends sorts ISO dates accurately and retains close===0 rug crash (-100%)", () => {
+  const h = summarizeHistoricalTrends(
+    [
+      { date: "2026-12-23", num_holders: 1200, supply: 1000 },
+      { date: "2026-12-01", num_holders: 1000, supply: 1000 }
+    ],
+    [
+      { time: "2026-12-23T00:00:00Z", close_price: 0 },
+      { time: "2026-12-01T00:00:00Z", close_price: 2.0 }
+    ],
+    "30D"
+  );
+  assert.equal(Math.round(h.holdersChangePct), 20);
+  assert.equal(Math.round(h.priceDrawdownPct), -100);
+});
+
+test("v1.4.5.2 [24/24] runTrendingRadar clamps limit=0 to 1 and deduplicates repeated mints", async () => {
+  let inspectCalls = 0;
+  const rad = await runTrendingRadar({
+    limit: 0,
+    fetchTrending: async () => ({
+      ok: true,
+      live: true,
+      items: [
+        { mint: "DupMint1111111111111111111111111111111111111", symbol: "DUP" },
+        { mint: "DupMint1111111111111111111111111111111111111", symbol: "DUP" },
+        { mint: "Second11111111111111111111111111111111111111", symbol: "SEC" }
+      ],
+      endpointsCalled: ["solscan:/v2.0/token/trending"]
+    }),
+    inspectFn: async (mint) => {
+      inspectCalls += 1;
+      return {
+        identity: { symbol: "DUP", name: "Dup" },
+        mint: { mint, isToken2022: false, extensionSummary: {} },
+        risk: { score: 20, tier: "LOW" },
+        walletClusters: { verdict: "UNAVAILABLE" },
+        pools: { topPoolLiquidityUsd: 10000, totalVolume24hUsd: 5000 },
+        telemetry: { endpointsCalled: [] }
+      };
+    }
+  });
+  assert.equal(rad.items.length, 1);
+  assert.equal(inspectCalls, 1);
+
+  let dedupCalls = 0;
+  const rad2 = await runTrendingRadar({
+    limit: 5,
+    fetchTrending: async () => ({
+      ok: true,
+      live: true,
+      items: [
+        { mint: "DupMint1111111111111111111111111111111111111", symbol: "DUP" },
+        { mint: "DupMint1111111111111111111111111111111111111", symbol: "DUP" }
+      ],
+      endpointsCalled: ["solscan:/v2.0/token/trending"]
+    }),
+    inspectFn: async (mint) => {
+      dedupCalls += 1;
+      return {
+        identity: { symbol: "DUP", name: "Dup" },
+        mint: { mint, isToken2022: false, extensionSummary: {} },
+        risk: { score: 20, tier: "LOW" },
+        walletClusters: { verdict: "UNAVAILABLE" },
+        pools: { topPoolLiquidityUsd: 10000, totalVolume24hUsd: 5000 },
+        telemetry: { endpointsCalled: [] }
+      };
+    }
+  });
+  assert.equal(dedupCalls, 1);
+  assert.equal(rad2.items.length, 1);
 });

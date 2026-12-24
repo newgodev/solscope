@@ -59,16 +59,24 @@ const FAKE_BADGE_RE = /[\u2713\u2714\u2705\u2611]/g;
 const POOL_DEX_LABEL_RE = /\b(pool|amm|clmm|cpmm|dlmm|vault|liquidity|lp|raydium|orca|whirlpool|meteora|fluxbeam|pump\.?fun|pumpfun|lifinity|phoenix|openbook|serum|dex|market|bonding)\b/i;
 const CEX_LABEL_RE = /\b(binance|coinbase|kraken|okx|bybit|kucoin|gate\.?io|huobi|htx|bitget|mexc|crypto\.com|upbit|bithumb|bitfinex|robinhood|cex|exchange|hot wallet|cold wallet)\b/i;
 const PUBLIC_FUNDER_RE = /\b(binance|coinbase|kraken|okx|bybit|kucoin|gate\.?io|gate hot|huobi|htx|bitget|mexc|crypto\.com|upbit|bithumb|bitfinex|robinhood|changenow|sideshift|fixedfloat|simpleswap|relay:?\s*solver|relay_link|wormhole|debridge|mayan|bridge|solver|cex|exchange|hot wallet|cold wallet|treasury|custody)\b/i;
-const KNOWN_CEX_OWNERS = new Map([
+export const KNOWN_CEX_OWNERS = new Map([
   ["9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", "Binance Hot Wallet 2"],
   ["5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9", "Binance Hot Wallet"],
   ["2ojv9BAiHUrvsm9gxDe7fJSzbNZSJcxZvf8dqmWGHG8S", "Binance Cold Wallet"],
   ["H8sMJSCQxfKiFTCfDR3DUMLPwcRbM61LGFJ8N4dK3WjS", "Coinbase Hot Wallet"],
-  ["2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm", "Coinbase Hot Wallet 2"],
+  ["GJRs4FwHtemZ5ZE9x3FNvJ8TMwitKTh21yxdRPqn7npE", "Coinbase Hot Wallet 2"],
+  ["2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm", "Coinbase Hot Wallet 3"],
   ["5VCwKtCXgCJ6kit5FybXjvriW3xELsFDhYrPSqtJNmcD", "OKX Hot Wallet"],
   ["AC5RDfQFmDS1deWZos921JfqscXdByf8BKHs5ACWjtW2", "Bybit Hot Wallet"],
   ["FWznbcNXWQuHTawe9RxvQ2LdCENssh12dsznf4RiouN5", "Kraken Hot Wallet"],
+  ["BmFdpraQhkiDQE6SnfG5omcA1VwzqfXrwtNYBwWTymy6", "KuCoin Hot Wallet"],
   ["u6PJ8DtQuPFnfmwHbGFULQ4u4EgjDiyYKjVEsynXq2w", "Gate.io Hot Wallet"]
+]);
+export const IGNORED_FUNDER_ADDRESSES = new Set([
+  "11111111111111111111111111111111",
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  ...KNOWN_CEX_OWNERS.keys()
 ]);
 const TEAM_BLOCK_RE = /\b(team|founder|dev|creator|insider|marketing)\b/i;
 
@@ -746,7 +754,17 @@ export function evaluateTokenSignals({
   const funding = detectFundingClusters(holders?.topHolders || []);
   const rpcSharedCluster =
     walletClusters?.clusters?.find((c) => Array.isArray(c.edgeTypes) && c.edgeTypes.includes("shared-funder")) || null;
-  if (funding.clusters.length > 0) {
+  if (walletClusters?.creatorLink?.detected) {
+    const cl = walletClusters.creatorLink;
+    push(
+      "funding-cluster",
+      "ownership",
+      "alert",
+      `Creator-linked funding cluster (${cl.linkedHolderCount} holder(s) = ${cl.linkedPct}%)`,
+      walletClusters.headline,
+      { value: cl.linkedPct, unit: "%", threshold: "0 creator-funded EOA holders", source: "solscan" }
+    );
+  } else if (funding.clusters.length > 0) {
     const topC = funding.clusters[0];
     push(
       "funding-cluster",
@@ -968,8 +986,11 @@ export function evaluateTokenSignals({
           : `Actor collapse (${walletClusters.analyzedWalletCount} wallets -> ${walletClusters.effectiveActorCount} actors, HHI +${walletClusters.hhiDelta})`,
       `${walletClusters.headline}${serialNote}`,
       {
-        value: round2(walletClusters.collapseRatio * 100),
-        unit: "% collapse",
+        value:
+          walletClusters.creatorLink?.detected && Number(walletClusters.collapseRatio || 0) === 0
+            ? walletClusters.creatorLink.linkedPct
+            : round2(walletClusters.collapseRatio * 100),
+        unit: walletClusters.creatorLink?.detected && Number(walletClusters.collapseRatio || 0) === 0 ? "% supply" : "% collapse",
         threshold: "<35% wallet collapse",
         source: walletClusters.telemetry?.source || "cluster-engine"
       }

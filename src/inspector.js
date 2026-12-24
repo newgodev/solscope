@@ -933,11 +933,18 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     endpointsCalled.push("rpc:getSignaturesForAddress");
     if (rpcEnrichment.telemetry.fundersResolved > 0) endpointsCalled.push("rpc:getTransaction");
   }
+  const isRegulatedIssuer =
+    mintInfo.mint === "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" ||
+    mintInfo.mint === "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" ||
+    mintInfo.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ||
+    mintInfo.mint === "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB" ||
+    mintInfo.mint === "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh";
   const walletClusters = buildWalletClusterGraph({
     topHolders: holders?.topHolders || [],
     defiActivities: solscanBundle.defiActivities || [],
     rpcEnrichment,
-    creatorProfile: solscanBundle.creatorProfile || null
+    creatorProfile: solscanBundle.creatorProfile || null,
+    isRegulatedIssuer
   });
 
   const signals = evaluateTokenSignals({

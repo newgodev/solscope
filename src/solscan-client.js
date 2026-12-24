@@ -258,6 +258,15 @@ export function normalizeSolscanAccountMetadata(items) {
 /**
  * Summarize Solscan /token/historical-data & /token/price-ohlcv into normalized trend ratios.
  */
+function parseTimeSortKey(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  const s = String(v ?? "").trim();
+  if (!s) return 0;
+  if (/^\d+(\.\d+)?$/.test(s)) return Number(s);
+  const parsed = Date.parse(s);
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0;
+}
+
 export function summarizeHistoricalTrends(histRows, ohlcvRows, windowLabel) {
   const hist = Array.isArray(histRows) ? histRows : [];
   const candles = Array.isArray(ohlcvRows) ? ohlcvRows : [];
@@ -274,7 +283,7 @@ export function summarizeHistoricalTrends(histRows, ohlcvRows, windowLabel) {
   let priceSeries = [];
 
   if (hist.length >= 2) {
-    const sorted = [...hist].sort((a, b) => Number(a.date || a.time || 0) - Number(b.date || b.time || 0));
+    const sorted = [...hist].sort((a, b) => parseTimeSortKey(a.date ?? a.time) - parseTimeSortKey(b.date ?? b.time));
     historySeries = sorted.slice(-30).map((r) => {
       const directVol = toNum(r.total_trade_volume ?? r.volume);
       const buyVol = toNum(r.total_volume_buying);
@@ -323,16 +332,16 @@ export function summarizeHistoricalTrends(histRows, ohlcvRows, windowLabel) {
   }
 
   if (candles.length >= 2) {
-    const sortedC = [...candles].sort((a, b) => Number(a.time || a.unix_time || 0) - Number(b.time || b.unix_time || 0));
+    const sortedC = [...candles].sort((a, b) => parseTimeSortKey(a.time ?? a.unix_time) - parseTimeSortKey(b.time ?? b.unix_time));
     priceSeries = sortedC.slice(-30).map((c) => ({
-      time: toNum(c.time ?? c.unix_time),
+      time: parseTimeSortKey(c.time ?? c.unix_time) || null,
       open: toNum(c.open_price ?? c.o ?? c.open),
       high: toNum(c.high_price ?? c.h ?? c.high),
       low: toNum(c.low_price ?? c.l ?? c.low),
       close: toNum(c.close_price ?? c.c ?? c.close),
       volume: toNum(c.volume ?? c.v)
     }));
-    const closes = sortedC.map((c) => toNum(c.close_price ?? c.c ?? c.close)).filter((v) => v !== null && v > 0);
+    const closes = sortedC.map((c) => toNum(c.close_price ?? c.c ?? c.close)).filter((v) => v !== null && v >= 0);
     if (closes.length >= 2) {
       const peak = Math.max(...closes);
       const latest = closes[closes.length - 1];

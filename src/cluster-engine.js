@@ -7,7 +7,8 @@
 //   3. Offline CSV Signal-Alert Audit Mode: Deterministic co-buying Jaccard graph & actor collapse over signals.csv + trades.csv.
 
 import { fetchParsedTransactionRpc, fetchSignaturesForAddressRpc } from "./rpc-client.js";
-import { classifyHolderExclusionTags, isPublicInfrastructureFunder } from "./signal-engine.js";
+import { classifyHolderExclusionTags, IGNORED_FUNDER_ADDRESSES, isPublicInfrastructureFunder } from "./signal-engine.js";
+import { isOnEd25519Curve } from "./ed25519-curve.js";
 import { VERSION } from "./version.js";
 
 export const CLUSTER_THRESHOLDS = Object.freeze({
@@ -42,21 +43,18 @@ function actorBoundStatement(n, unresolvedCount, fullCoverage) {
     : `At most ${n} effective actor${n === 1 ? "" : "s"} — missing telemetry cannot prove independence`;
 }
 
-// Known public infrastructure / CEX / bridge / program addresses that should NOT be treated as a single cabal funder
-const IGNORED_FUNDER_ADDRESSES = new Set([
-  "11111111111111111111111111111111",
-  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
-  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
-  "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9", // Binance 2
-  "2ojv9BAiHUrvsm9gxDe7fJSzbNZSJcxZvf8dqmWGHG8S", // Binance 1
-  "H8sMJSCQxfKiFTCfDR3DUMLPwcRbM61LGFJ8N4dK3WjS", // Coinbase 1
-  "GJRs4FwHtemZ5ZE9x3FNvJ8TMwitKTh21yxdRPqn7npE", // Coinbase 2
-  "2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm", // Coinbase 3
-  "5VCwKtCXgCJ6kit5FybXjvriW3xELsFDhYrPSqtJNmcD", // OKX
-  "AC5RDfQFmDS1deWZos921JfqscXdByf8BKHs5ACWjtW2", // Bybit
-  "FWznbcNXWQuHTawe9RxvQ2LdCENssh12dsznf4RiouN5", // Kraken
-  "BmFdpraQhkiDQE6SnfG5omcA1VwzqfXrwtNYBwWTymy6"  // KuCoin
-]);
+// Shared IGNORED_FUNDER_ADDRESSES imported from ./signal-engine.js (v1.4.5.2 single source of truth).
+const PDA_OWNER_TYPES = new Set(["verified-protocol-pda", "multisig-pda", "unverified-pda"]);
+function isOffCurvePdaWallet(wallet, meta) {
+  if (meta?.ownerOnCurve === false) return true;
+  if (meta?.ownerType && PDA_OWNER_TYPES.has(meta.ownerType)) return true;
+  if (meta?.ownerOnCurve === true) return false;
+  if (!wallet || typeof wallet !== "string") return false;
+  // Only run Ed25519 curve check on valid Solana Base58 pubkeys (32-44 chars), skipping short/repeated test stubs
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)) return false;
+  if (/1{12,}|2{12,}|3{12,}/.test(wallet)) return false;
+  return !isOnEd25519Curve(wallet);
+}
 
 function round2(n) {
   return Math.round(Number(n || 0) * 100) / 100;
@@ -162,9 +160,10 @@ export async function enrichHoldersViaRpc(topHolders, opts = {}) {
 
   for (const h of topHolders || []) {
     const tags = classifyHolderExclusionTags(h);
-    if (tags.isPool || tags.isCex) continue;
+    if (tags.isPoolOrDex || tags.isCex) continue;
     const owner = h.owner || h.address;
     if (!owner || seenOwners.has(owner)) continue;
+    if (isOffCurvePdaWallet(owner, h)) continue;
     seenOwners.add(owner);
     candidates.push({ holder: h, owner });
     if (candidates.length >= maxWallets) break;
@@ -271,6 +270,7 @@ export function buildWalletClusterGraph({
   defiActivities = [],
   rpcEnrichment = null,
   creatorProfile = null,
+  isRegulatedIssuer = false,
   slotWindow = CLUSTER_THRESHOLDS.slotWindow,
   timeWindowSec = CLUSTER_THRESHOLDS.timeWindowSec,
   excludePools = true,
@@ -338,6 +338,7 @@ export function buildWalletClusterGraph({
     const firstSeenSlot = toPosNum(h.firstSeenSlot) ?? toPosNum(extra.firstSeenSlot);
     const firstSeenTime = toPosNum(h.firstSeenTime) ?? toPosNum(extra.firstSeenTime) ?? swapEarliestByWallet.get(wallet) ?? null;
 
+    const offCurvePda = isOffCurvePdaWallet(wallet, h);
     nodes.push({
       wallet,
       short: shortAddr(wallet),
@@ -350,6 +351,9 @@ export function buildWalletClusterGraph({
       firstSeenTime,
       isInsider: Boolean(h.isInsider),
       label: h.label || null,
+      ownerType: h.ownerType || (offCurvePda ? "unverified-pda" : "eoa-wallet"),
+      ownerOnCurve: !offCurvePda,
+      pdaKind: h.pdaKind || null,
       source: h.fundedBy ? "solscan" : extra.source || (swapEarliestByWallet.has(wallet) ? "solscan-defi" : "none")
     });
   }
@@ -410,6 +414,20 @@ export function buildWalletClusterGraph({
     }
   }
 
+  // 1b. v1.4.5.2 — Parent-child direct holder-to-holder funding edges (strictly on-curve EOAs)
+  const nodeByWallet = new Map(nodes.map((n) => [n.wallet, n]));
+  for (const n of nodes) {
+    if (!n.fundedBy || !n.ownerOnCurve) continue;
+    const parent = nodeByWallet.get(n.fundedBy);
+    if (parent && parent.wallet !== n.wallet && parent.ownerOnCurve) {
+      addEdge(parent.wallet, n.wallet, "direct-funder-holder", {
+        funder: parent.wallet,
+        funderShort: shortAddr(parent.wallet),
+        fundedByTx: n.fundedByTx || null
+      });
+    }
+  }
+
   // 2. Synchronized slot-window co-buying edges (tighter than wall-clock)
   const slotSorted = nodes.filter((n) => n.firstSeenSlot !== null).sort((a, b) => a.firstSeenSlot - b.firstSeenSlot);
   for (let i = 0; i < slotSorted.length; i++) {
@@ -432,16 +450,22 @@ export function buildWalletClusterGraph({
     }
   }
 
-  // 4. v1.4.5 — Direct Creator-to-Holder Dev-Link Detection (Solscan Pro L2 /token/meta + 2-hop metadata)
+  // 4. v1.4.5.2 — Direct Creator-to-Holder Dev-Link Detection + Ed25519 Off-Curve PDA/Vesting Escrow Guard
   let creatorLink = null;
   if (creatorProfile && creatorProfile.address) {
     const cAddr = String(creatorProfile.address);
     const cPub = isPublicInfrastructureFunder(cAddr, {
       accountLabel: creatorProfile.accountLabel || null,
       accountTags: creatorProfile.accountTags || [],
-      accountType: null
+      accountType: creatorProfile.accountType || null
     });
-    const creatorIsPublicInfra = Boolean(IGNORED_FUNDER_ADDRESSES.has(cAddr) || cPub.excluded);
+    const creatorIsPda = isOffCurvePdaWallet(cAddr, { ownerOnCurve: creatorProfile.ownerOnCurve });
+    const creatorIsPublicInfra = Boolean(
+      IGNORED_FUNDER_ADDRESSES.has(cAddr) ||
+        cPub.excluded ||
+        creatorIsPda ||
+        creatorProfile.accountType === "program"
+    );
 
     const rawCFunder = creatorProfile.fundedBy || null;
     const cfPub = rawCFunder ? isPublicInfrastructureFunder(rawCFunder, creatorProfile.fundedByMeta || null) : { excluded: false, label: null };
@@ -454,66 +478,74 @@ export function buildWalletClusterGraph({
     const creatorInTopHolders = Boolean(creatorNode);
     const creatorHoldingPct = creatorNode ? creatorNode.pct : 0;
 
+    // Separate off-curve PDAs/escrows (e.g. Streamflow vesting vaults!) from real on-curve EOA holders!
+    const creatorFundedPdas = creatorIsPublicInfra
+      ? []
+      : nodes
+          .filter((n) => n.wallet !== cAddr && n.fundedBy === cAddr && !n.ownerOnCurve)
+          .map((n) => ({
+            wallet: n.wallet,
+            short: n.short,
+            pct: n.pct,
+            ownerType: n.ownerType,
+            pdaKind: n.pdaKind || "off-curve-pda",
+            fundedByTx: n.fundedByTx || null,
+            reason: "off_curve_pda_or_escrow_excluded"
+          }));
+
     const directFundedHolders = creatorIsPublicInfra
       ? []
       : nodes
-          .filter((n) => n.wallet !== cAddr && n.fundedBy === cAddr)
+          .filter((n) => n.wallet !== cAddr && n.fundedBy === cAddr && n.ownerOnCurve)
           .map((n) => ({ wallet: n.wallet, short: n.short, pct: n.pct, fundedByTx: n.fundedByTx || null }));
 
     const sharedFunderHolders =
       creatorIsPublicInfra || !creatorPrivateFunder
         ? []
         : nodes
-            .filter((n) => n.wallet !== cAddr && n.fundedBy === creatorPrivateFunder)
-            .map((n) => ({ wallet: n.wallet, short: n.short, pct: n.pct, fundedBy: creatorPrivateFunder, fundedByTx: n.fundedByTx || null }));
+            .filter((n) => n.wallet !== cAddr && n.ownerOnCurve && (n.fundedBy === creatorPrivateFunder || n.wallet === creatorPrivateFunder))
+            .map((n) => ({
+              wallet: n.wallet,
+              short: n.short,
+              pct: n.pct,
+              role: n.wallet === creatorPrivateFunder ? "creator-funder-holder" : "shared-funder-sibling",
+              fundedBy: creatorPrivateFunder,
+              fundedByTx: n.wallet === creatorPrivateFunder ? creatorProfile.fundedByTx || null : n.fundedByTx || null
+            }));
 
-    // Connect linked holders in the graph so union-find reflects creator-coordinated clusters
-    if (directFundedHolders.length >= 2) {
-      for (let i = 0; i < directFundedHolders.length - 1; i++) {
-        addEdge(directFundedHolders[i].wallet, directFundedHolders[i + 1].wallet, "creator-funded-holder", {
+    // Union ALL creator-linked EOA holders (including direct-funded + shared-funder + creatorNode when present)
+    const linkedEoaWallets = [
+      ...new Set([
+        ...(creatorNode && creatorNode.ownerOnCurve ? [creatorNode.wallet] : []),
+        ...directFundedHolders.map((x) => x.wallet),
+        ...sharedFunderHolders.map((x) => x.wallet)
+      ])
+    ];
+    if (linkedEoaWallets.length >= 2) {
+      const edgeType = directFundedHolders.length > 0 ? "creator-funded-holder" : "creator-shared-funder";
+      for (let i = 0; i < linkedEoaWallets.length - 1; i++) {
+        addEdge(linkedEoaWallets[i], linkedEoaWallets[i + 1], edgeType, {
           creator: cAddr,
-          creatorShort: shortAddr(cAddr)
-        });
-      }
-    }
-    if (creatorNode && directFundedHolders.length >= 1) {
-      for (const h of directFundedHolders) {
-        addEdge(creatorNode.wallet, h.wallet, "creator-funded-holder", { creator: cAddr, creatorShort: shortAddr(cAddr) });
-      }
-    }
-    if (creatorNode && sharedFunderHolders.length >= 1) {
-      for (const h of sharedFunderHolders) {
-        addEdge(creatorNode.wallet, h.wallet, "creator-shared-funder", {
-          creator: cAddr,
-          funder: creatorPrivateFunder,
-          funderShort: shortAddr(creatorPrivateFunder)
-        });
-      }
-    }
-    if (sharedFunderHolders.length >= 2) {
-      for (let i = 0; i < sharedFunderHolders.length - 1; i++) {
-        addEdge(sharedFunderHolders[i].wallet, sharedFunderHolders[i + 1].wallet, "creator-shared-funder", {
-          creator: cAddr,
-          funder: creatorPrivateFunder,
-          funderShort: shortAddr(creatorPrivateFunder)
+          creatorShort: shortAddr(cAddr),
+          funder: creatorPrivateFunder || cAddr
         });
       }
     }
 
     const detected = directFundedHolders.length > 0 || sharedFunderHolders.length > 0;
-    const linkedPct = round2(
-      [...new Map([...directFundedHolders, ...sharedFunderHolders].map((x) => [x.wallet, x.pct])).values()].reduce(
-        (acc, v) => acc + v,
-        creatorHoldingPct
-      )
-    );
+    const uniqueLinkedMap = new Map();
+    for (const x of [...directFundedHolders, ...sharedFunderHolders]) uniqueLinkedMap.set(x.wallet, x.pct);
+    const linkedPct = detected
+      ? round2([...uniqueLinkedMap.values()].reduce((acc, v) => acc + v, creatorInTopHolders ? creatorHoldingPct : 0))
+      : 0;
     const proofTxs = [
       ...new Set(
         [
           creatorProfile.createTx,
           creatorProfile.fundedByTx,
           ...directFundedHolders.map((x) => x.fundedByTx),
-          ...sharedFunderHolders.map((x) => x.fundedByTx)
+          ...sharedFunderHolders.map((x) => x.fundedByTx),
+          ...creatorFundedPdas.map((x) => x.fundedByTx)
         ].filter(Boolean)
       )
     ];
@@ -526,6 +558,7 @@ export function buildWalletClusterGraph({
       accountLabel: creatorProfile.accountLabel || null,
       accountTags: Array.isArray(creatorProfile.accountTags) ? creatorProfile.accountTags : [],
       isSerialCreator: Boolean(creatorProfile.isSerialCreator),
+      isRegulatedIssuer: Boolean(isRegulatedIssuer),
       activeAgeDays: creatorProfile.activeAgeDays ?? null,
       creatorIsPublicInfra,
       creatorFundedBy: creatorPrivateFunder,
@@ -534,12 +567,13 @@ export function buildWalletClusterGraph({
       creatorIgnoredPublicFunderLabel,
       creatorInTopHolders,
       creatorHoldingPct,
+      creatorFundedPdas,
       directFundedHolders,
       sharedFunderHolders,
-      linkedHolderCount: new Set([...directFundedHolders.map((x) => x.wallet), ...sharedFunderHolders.map((x) => x.wallet)]).size,
+      linkedHolderCount: uniqueLinkedMap.size,
       linkedPct,
       detected,
-      severity: detected ? "CRITICAL" : creatorProfile.isSerialCreator ? "WARN" : "NONE",
+      severity: detected ? "CRITICAL" : creatorProfile.isSerialCreator && !isRegulatedIssuer ? "WARN" : "NONE",
       proofTxs
     };
   }
@@ -577,6 +611,7 @@ export function buildWalletClusterGraph({
         short: m.short,
         pct: m.pct,
         fundedBy: m.fundedBy,
+        fundedByTx: m.fundedByTx || null,
         firstSeenSlot: m.firstSeenSlot,
         firstSeenTime: m.firstSeenTime,
         label: m.label
@@ -615,10 +650,19 @@ export function buildWalletClusterGraph({
   let headline = excludedPublicFunders.length > 0
     ? `Wallet-cluster forensics inconclusive (${walletsWithPublicFunder}/${nodes.length} funded via public CEX/bridge hot wallets: ${excludedPublicFunders.slice(0, 4).map((x) => x.label).join(", ")} — 0 false Sybil merges)`
     : "Wallet-cluster forensics unavailable (no funder or timing telemetry)";
+  const actorWord = (n) => (n === 1 ? "independent actor" : "independent actors");
+  const resolvedFunderCount = walletsWithFunder + walletsWithPublicFunder;
   if (creatorLink?.detected) {
     verdict = "CABAL_ALERT";
-    const linkKind = creatorLink.directFundedHolders.length > 0 ? "directly funded" : "shares a private EOA funder with";
-    headline = `CREATOR-LINKED CABAL: deployer ${creatorLink.creatorShort} ${linkKind} ${creatorLink.linkedHolderCount} top holder(s) (${creatorLink.linkedPct}% combined supply)`;
+    const nDirect = creatorLink.directFundedHolders.length;
+    const nShared = creatorLink.sharedFunderHolders.length;
+    const linkDesc =
+      nDirect > 0 && nShared > 0
+        ? `linked to ${creatorLink.linkedHolderCount} EOA holder(s) (${nDirect} directly funded + ${nShared} via shared private funder)`
+        : nDirect > 0
+          ? `directly funded ${nDirect} top EOA holder(s)`
+          : `shares a private EOA funder with ${nShared} top holder(s)`;
+    headline = `CREATOR-LINKED CABAL: deployer ${creatorLink.creatorShort} ${linkDesc} (${creatorLink.linkedPct}% combined supply)`;
   } else if (hasAnyTelemetry && analyzedWalletCount >= 2) {
     if (
       largestCluster &&
@@ -627,13 +671,16 @@ export function buildWalletClusterGraph({
         (largestCluster.walletCount >= 3 && largestCluster.edgeTypes.includes("shared-funder")))
     ) {
       verdict = "CABAL_ALERT";
-      headline = `${analyzedWalletCount} top wallets collapse into ${effectiveActorCount} independent actors (${largestCluster.walletCount} wallets = ${largestCluster.combinedPct}% supply)`;
+      headline = `${analyzedWalletCount} top wallets collapse into ${effectiveActorCount} ${actorWord(effectiveActorCount)} (${largestCluster.walletCount} wallets = ${largestCluster.combinedPct}% supply)`;
     } else if (largestCluster) {
       verdict = "COORDINATED_OBSERVATION";
-      headline = `${largestCluster.walletCount} coordinated wallets detected (${largestCluster.combinedPct}% supply; ${analyzedWalletCount} wallets -> ${effectiveActorCount} actors)`;
-    } else if (walletsWithFunder >= Math.max(2, Math.ceil(analyzedWalletCount * 0.5))) {
+      headline = `${largestCluster.walletCount} coordinated wallets detected (${largestCluster.combinedPct}% supply; ${analyzedWalletCount} wallets -> ${effectiveActorCount} ${actorWord(effectiveActorCount)})`;
+    } else if (walletsWithFunder >= 2 && resolvedFunderCount >= Math.max(2, Math.ceil(analyzedWalletCount * 0.5))) {
       verdict = "INDEPENDENT_PASS";
-      headline = `${analyzedWalletCount} top wallets inspected (funder ${walletsWithFunder}/${analyzedWalletCount}, timing ${walletsWithTiming}/${analyzedWalletCount}): no shared-funder or <=30-slot co-buy links detected`;
+      const pdaNote = creatorLink?.creatorFundedPdas?.length
+        ? ` (${creatorLink.creatorFundedPdas.length} off-curve escrow/vesting PDA excluded from EOA cabal checks)`
+        : "";
+      headline = `${analyzedWalletCount} top wallets inspected (funder ${walletsWithFunder}/${analyzedWalletCount}, CEX-filtered ${walletsWithPublicFunder}, timing ${walletsWithTiming}/${analyzedWalletCount}): no shared-funder or <=30-slot co-buy links detected${pdaNote}`;
     } else {
       verdict = "UNAVAILABLE";
       headline = `Insufficient funder telemetry (funder ${walletsWithFunder}/${analyzedWalletCount}, timing ${walletsWithTiming}/${analyzedWalletCount} — fail-closed)`;

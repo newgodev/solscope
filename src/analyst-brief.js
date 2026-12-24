@@ -1,4 +1,5 @@
-// SolScope v1.1.0 - Line-by-Line Auditable AI Research Analyst Brief
+import { deriveExecutionVerdict } from "./risk-engine.js";
+// SolScope v1.4.5.2 - Line-by-Line Auditable AI Research Analyst Brief
 // Implements Superteam Vietnam x Birdeye MCP Workshop analyst rules:
 //   1. Every metric names its exact source tool and UTC timestamp (provenance).
 //   2. Strictly separates Observed On-Chain Facts from Risk Inferences.
@@ -155,7 +156,9 @@ export function buildAnalystBrief(report) {
 
   // 2. Risk Inference (Explicitly separated from raw observed facts!)
   const inferences = [];
-  const ticketDecision = report?.tradeTicket?.verdict || (risk.score >= 60 ? "BLOCK" : risk.score >= 30 ? "LIMIT" : "ALLOW");
+  const ticketDecision =
+    report?.tradeTicket?.verdict ||
+    deriveExecutionVerdict({ risk, mintInfo: mint, walletClusters: clu }).verdict;
   const guardDecision = guard.decision || ticketDecision;
   const decision = ticketDecision;
   const guardNote = guardDecision !== ticketDecision ? ` · LazorKit Guard: ${guardDecision} (stricter default policy threshold)` : "";

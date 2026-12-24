@@ -98,14 +98,25 @@ export function buildTradeTicketCore(input) {
         detail: "Cluster telemetry unavailable — cannot rule out coordinated holders (fail-closed). Solscan Pro v2 funded_by expands coverage."
       };
   if (c.verdict === "CABAL_ALERT") {
-    cabal = { status: "danger", value: `YES — CABAL (${Number(c.collapsePct || 0)}% collapse)`, detail: String(c.headline || "Top wallets collapse into a coordinated actor group.") };
+    const val =
+      c.creatorLinkDetected && Number(c.collapsePct || 0) === 0
+        ? `YES — CREATOR CABAL (${Number(c.creatorLinkedPct || 0)}% linked)`
+        : `YES — CABAL (${Number(c.collapsePct || 0)}% collapse)`;
+    cabal = { status: "danger", value: val, detail: String(c.headline || "Top wallets collapse into a coordinated actor group.") };
   } else if (c.verdict === "COORDINATED_OBSERVATION") {
     cabal = { status: "warn", value: "COORDINATED WALLETS", detail: String(c.headline || "Linked wallets observed below the cabal alert threshold.") };
   } else if (c.verdict === "INDEPENDENT_PASS" && fCov >= 2) {
+    const pdaTag = Number(c.creatorFundedPdaCount || 0) > 0 ? ` · ${c.creatorFundedPdaCount} vesting PDA` : "";
     cabal = {
       status: "ok",
-      value: `NO LINKS (${fCov}/${nW} funders)`,
-      detail: `Covered wallets show no shared funder or <=30-slot co-buy overlap (at most ${Number(c.atMostEffectiveActors ?? nW)} effective actors).`
+      value: `NO LINKS (${fCov}/${nW} funders${pdaTag})`,
+      detail: String(c.headline || `Covered wallets show no shared funder or <=30-slot co-buy overlap (at most ${Number(c.atMostEffectiveActors ?? nW)} effective actors).`)
+    };
+  } else if (Number(c.excludedPublicFunderCount || 0) > 0) {
+    cabal = {
+      status: "unknown",
+      value: `INCONCLUSIVE (${c.excludedPublicFunderCount} CEX filtered)`,
+      detail: String(c.headline || `${Number(c.walletsWithPublicFunder || 0)}/${nW} funded via public CEX/bridges (0 false Sybil merges; fail-closed).`)
     };
   }
 
@@ -200,6 +211,11 @@ export function ticketInputFromReport(report) {
       walletsWithTiming: clu?.walletsWithTiming ?? 0,
       analyzedWalletCount: clu?.analyzedWalletCount ?? 0,
       atMostEffectiveActors: clu?.atMostEffectiveActors ?? clu?.effectiveActorCount ?? null,
+      creatorLinkDetected: Boolean(clu?.creatorLink?.detected),
+      creatorLinkedPct: clu?.creatorLink?.linkedPct ?? 0,
+      creatorFundedPdaCount: (clu?.creatorLink?.creatorFundedPdas || []).length,
+      excludedPublicFunderCount: (clu?.excludedPublicFunders || []).length,
+      walletsWithPublicFunder: clu?.walletsWithPublicFunder ?? 0,
       headline: clu?.headline || null
     },
     exit: {

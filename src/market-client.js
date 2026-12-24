@@ -251,11 +251,18 @@ export async function fetchRaydiumPools(mint) {
 /**
  * Fetch token metadata, verification, organic score, and audit summary from Jupiter Lite Tokens v2.
  */
+const JUP_META_CACHE = new Map();
+const JUP_META_TTL_MS = 5 * 60 * 1000;
+
 export async function fetchJupiterTokenMeta(mint) {
-  const res = await fetchJsonSafe(
-    `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`,
-    8000
-  );
+  const hit = JUP_META_CACHE.get(mint);
+  if (hit && Date.now() - hit.ts < JUP_META_TTL_MS) return hit.val;
+  const url = `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`;
+  let res = await fetchJsonSafe(url, 8000);
+  if (!res.ok && res.status === 429) {
+    await new Promise((r) => setTimeout(r, 650));
+    res = await fetchJsonSafe(url, 8000);
+  }
   if (!res.ok || !Array.isArray(res.data) || res.data.length === 0) {
     return { ok: false, token: null, latencyMs: res.latencyMs, error: res.error || "Not indexed" };
   }
@@ -263,7 +270,7 @@ export async function fetchJupiterTokenMeta(mint) {
   if (!exact) {
     return { ok: false, token: null, latencyMs: res.latencyMs, error: "Exact mint not found" };
   }
-  return {
+  const out = {
     ok: true,
     latencyMs: res.latencyMs,
     token: {
@@ -289,6 +296,9 @@ export async function fetchJupiterTokenMeta(mint) {
           : null
     }
   };
+  if (JUP_META_CACHE.size > 200) JUP_META_CACHE.clear();
+  JUP_META_CACHE.set(mint, { ts: Date.now(), val: out });
+  return out;
 }
 
 /**

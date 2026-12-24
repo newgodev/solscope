@@ -235,9 +235,14 @@ export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = n
     };
   }
 
-  // Off-curve PDA
-  const pdaKind =
-    ownerAccount && typeof ownerAccount.owner === "string" && ownerAccount.owner && ownerAccount.owner !== SYSTEM_PROGRAM_ID
+  // Off-curve PDA (v1.4.5.2: distinguish self-owned SPL token escrow PDAs such as Streamflow vesting vaults)
+  const isTokenProgOwned =
+    ownerAccount &&
+    (ownerAccount.owner === "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" ||
+      ownerAccount.owner === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+  const pdaKind = isTokenProgOwned
+    ? "self-owned-token-escrow"
+    : ownerAccount && typeof ownerAccount.owner === "string" && ownerAccount.owner && ownerAccount.owner !== SYSTEM_PROGRAM_ID
       ? "program-state"
       : "signer-only";
 
@@ -245,7 +250,7 @@ export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = n
     ? VERIFIED_PROTOCOL_REGISTRY.signerPdas[owner]
     : null;
 
-  // NEVER emit SYSTEM_PROGRAM_ID as pdaControllerProgram
+  // NEVER emit SYSTEM_PROGRAM_ID or raw SPL Token Program as pdaControllerProgram
   const pdaControllerProgram =
     pdaKind === "program-state" ? ownerAccount.owner : (signerEntry?.programId ?? null);
 

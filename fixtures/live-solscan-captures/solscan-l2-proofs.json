@@ -2,7 +2,7 @@
   "schema": "solscope.live-solscan-l2-proofs.v1",
   "version": "1.4.5",
   "source": "SOLSCAN_PRO_L2_VERIFIED_CAPTURE",
-  "capturedAtUtc": "2026-12-24T06:19:17.143Z",
+  "capturedAtUtc": "2026-12-24T07:09:19.806Z",
   "planTier": "Solscan Pro API v2 Level 2 (150M CU / 1,000 rpm)",
   "tokens": {
     "3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump": {
@@ -10,33 +10,34 @@
       "mint": "3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump",
       "symbol": "KolMas",
       "name": "KolMas",
-      "capturedAtUtc": "2026-12-24T06:19:17.143Z",
+      "capturedAtUtc": "2026-12-24T07:09:19.806Z",
       "dataMode": "hybrid-solscan",
+      "quoteMode": "live-jupiter",
       "endpointsCalled": [
         "solscan:/v2.0/token/statistic",
-        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/meta",
+        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/defi/activities",
         "solscan:/v2.0/account/metadata/multi",
         "solscan:/v2.0/token/price-ohlcv"
       ],
       "riskScore": 42,
       "riskTier": "ELEVATED",
-      "signalsCompleted": 12,
+      "signalsCompleted": 11,
       "signalsTotal": 16,
       "walletClusters": {
         "verdict": "CABAL_ALERT",
-        "headline": "9 top wallets collapse into 1 independent actors (9 wallets = 3.15% supply)",
+        "headline": "9 top wallets collapse into 3 independent actors (7 wallets = 2.24% supply)",
         "hasTelemetry": true,
         "analyzedWalletCount": 9,
-        "effectiveActorCount": 1,
-        "atMostEffectiveActors": 1,
-        "collapseRatio": 0.89,
+        "effectiveActorCount": 3,
+        "atMostEffectiveActors": 3,
+        "collapseRatio": 0.67,
         "rawHhi": 1,
-        "effectiveHhi": 10,
-        "hhiDelta": 9,
+        "effectiveHhi": 5,
+        "hhiDelta": 4,
         "walletsWithFunder": 9,
-        "walletsWithTiming": 4,
+        "walletsWithTiming": 0,
         "walletsWithPublicFunder": 0,
         "excludedPublicFunders": [],
         "creatorLink": {
@@ -50,6 +51,7 @@
             "pump.fun"
           ],
           "isSerialCreator": true,
+          "isRegulatedIssuer": false,
           "activeAgeDays": 18,
           "creatorIsPublicInfra": false,
           "creatorFundedBy": null,
@@ -58,6 +60,7 @@
           "creatorIgnoredPublicFunderLabel": "Bybit Wallet 10",
           "creatorInTopHolders": false,
           "creatorHoldingPct": 0,
+          "creatorFundedPdas": [],
           "directFundedHolders": [],
           "sharedFunderHolders": [],
           "linkedHolderCount": 0,
@@ -71,99 +74,225 @@
         },
         "clusters": [
           {
-            "walletCount": 9,
-            "combinedPct": 3.15,
+            "actorId": "ACTOR-1",
+            "walletCount": 7,
+            "combinedPct": 2.24,
             "edgeTypes": [
-              "shared-funder",
-              "co-buy-time"
+              "shared-funder"
             ],
+            "slotSpan": null,
             "funders": [
               "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis"
             ],
-            "members": []
+            "wallets": [
+              {
+                "wallet": "3kuT2rsyJZQxQtr5WEGMRi1dCHY5QyFJ3H6USPdSa4LG",
+                "short": "3kuT2r...a4LG",
+                "pct": 0.33,
+                "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+                "fundedByTx": "4dpbWyKvMBwgiZA4CdhWKrkpdtNfSevDhrcpWQGepxiG7nx8Fz3s8RtAV5QAh81auBTN4rpPXRo5JeaAgusnzE8X",
+                "label": null
+              },
+              {
+                "wallet": "9FgUEwQVPTttU8s13Aow28dWbhjVZFskVmezeVio3tcd",
+                "short": "9FgUEw...3tcd",
+                "pct": 0.33,
+                "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+                "fundedByTx": "4dpbWyKvMBwgiZA4CdhWKrkpdtNfSevDhrcpWQGepxiG7nx8Fz3s8RtAV5QAh81auBTN4rpPXRo5JeaAgusnzE8X",
+                "label": null
+              },
+              {
+                "wallet": "731G4uSdhzHAb2LWT8Ayuj1HSsDx3GDd96o7Cj4W2gLY",
+                "short": "731G4u...2gLY",
+                "pct": 0.32,
+                "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+                "fundedByTx": "4dpbWyKvMBwgiZA4CdhWKrkpdtNfSevDhrcpWQGepxiG7nx8Fz3s8RtAV5QAh81auBTN4rpPXRo5JeaAgusnzE8X",
+                "label": null
+              },
+              {
+                "wallet": "FoWnb2HmEC1DqFbynU3amgViMZk4rMEkvX9snXUVDPtr",
+                "short": "FoWnb2...DPtr",
+                "pct": 0.32,
+                "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+                "fundedByTx": "2ZALxWBTXV4aQDWGGLjiBWejHCmrdNWFEgNiMp9vLkCGKnLwxnWrQNnoBVox3gYPFvT9unq2e7bG15J8Wg5aEiBn",
+                "label": null
+              },
+              {
+                "wallet": "5nv1EDknN1iQG7DeEz4RGy3cVf8fpnm66xqzUo7RSjVq",
+                "short": "5nv1ED...SjVq",
+                "pct": 0.32,
+                "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+                "fundedByTx": "bRdCHHfy2SA1Go9p1piyu7kUbZC4b5ddE5GVTA529kveykXgFBDnW6DwWAeDsVewmZee2VWbz7zce2Qf3XA22Dm",
+                "label": null
+              },
+              {
+                "wallet": "BcUxpjKuXv4c4rd6EAEJabwpX2hA6sqYVfKwDiybUTSg",
+                "short": "BcUxpj...UTSg",
+                "pct": 0.31,
+                "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+                "fundedByTx": "4qZ2HPyNYJBt8sv4fESxsZaSDWbbdyC7E4uSuR5TCWw3goQef8o52R2yx4CXu3gSs2sVHCsGhRUvJoxPPn5byDMw",
+                "label": null
+              },
+              {
+                "wallet": "E4yWEGDfMNeZqtjPyKDMYVZpBEuN3VqwQHpWg2Jjkf3c",
+                "short": "E4yWEG...kf3c",
+                "pct": 0.31,
+                "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+                "fundedByTx": "3EJ8cer4vPNVJL7ZyynfMp4vQpEk2Qc9ion55tgX4vvqs57GQFMrQHDWwWhmgYU4c8ruSEraVF1vDmkaGX1soNbF",
+                "label": null
+              }
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "3kuT2rsyJZQxQtr5WEGMRi1dCHY5QyFJ3H6USPdSa4LG",
+            "to": "9FgUEwQVPTttU8s13Aow28dWbhjVZFskVmezeVio3tcd",
+            "type": "shared-funder"
+          },
+          {
+            "from": "731G4uSdhzHAb2LWT8Ayuj1HSsDx3GDd96o7Cj4W2gLY",
+            "to": "9FgUEwQVPTttU8s13Aow28dWbhjVZFskVmezeVio3tcd",
+            "type": "shared-funder"
+          },
+          {
+            "from": "731G4uSdhzHAb2LWT8Ayuj1HSsDx3GDd96o7Cj4W2gLY",
+            "to": "FoWnb2HmEC1DqFbynU3amgViMZk4rMEkvX9snXUVDPtr",
+            "type": "shared-funder"
+          },
+          {
+            "from": "5nv1EDknN1iQG7DeEz4RGy3cVf8fpnm66xqzUo7RSjVq",
+            "to": "FoWnb2HmEC1DqFbynU3amgViMZk4rMEkvX9snXUVDPtr",
+            "type": "shared-funder"
+          },
+          {
+            "from": "5nv1EDknN1iQG7DeEz4RGy3cVf8fpnm66xqzUo7RSjVq",
+            "to": "BcUxpjKuXv4c4rd6EAEJabwpX2hA6sqYVfKwDiybUTSg",
+            "type": "shared-funder"
+          },
+          {
+            "from": "BcUxpjKuXv4c4rd6EAEJabwpX2hA6sqYVfKwDiybUTSg",
+            "to": "E4yWEGDfMNeZqtjPyKDMYVZpBEuN3VqwQHpWg2Jjkf3c",
+            "type": "shared-funder"
           }
         ],
         "nodes": [
           {
-            "wallet": "CBev3vUQJuw4DeEKmiex98goQnzABqFBckVx6zcerTA2",
-            "short": "CBev3v...rTA2",
-            "pct": 0.38,
-            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
-            "fundedByTx": "4nUJqKgMS8BTM9kPo3UHFUfoYRybw5L9K8zZSpyyAVzusM5oge4bnxBfvDW4Hium5X12tH4EdFULmHkTqEqtddkb",
-            "ignoredFunder": null,
-            "ignoredFunderLabel": null
-          },
-          {
-            "wallet": "AYecwUJM9oeQ14kKeaHCfLAwXWjRR9QbGCF2wub8tX2R",
-            "short": "AYecwU...tX2R",
-            "pct": 0.36,
-            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
-            "fundedByTx": "bRdCHHfy2SA1Go9p1piyu7kUbZC4b5ddE5GVTA529kveykXgFBDnW6DwWAeDsVewmZee2VWbz7zce2Qf3XA22Dm",
-            "ignoredFunder": null,
-            "ignoredFunderLabel": null
-          },
-          {
-            "wallet": "Dkvz4DM437zbtr5kKUoufYq8TUYnaLps1W7aEt1n7wW4",
-            "short": "Dkvz4D...7wW4",
-            "pct": 0.36,
-            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
-            "fundedByTx": "3FyoYxhsjsdpoQrTK8AZx61JaU6uce9iN9oZUGZAqEYPZiMfwbixSuVaLFmgnkySf5hyr4gii4qS1gRcwh8JdUhM",
-            "ignoredFunder": null,
-            "ignoredFunderLabel": null
-          },
-          {
-            "wallet": "35tR1WBS9s3j2EX2goUrtVpkSGSwHysHdoBSVas8RQdA",
-            "short": "35tR1W...RQdA",
-            "pct": 0.36,
-            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
-            "fundedByTx": "4nUJqKgMS8BTM9kPo3UHFUfoYRybw5L9K8zZSpyyAVzusM5oge4bnxBfvDW4Hium5X12tH4EdFULmHkTqEqtddkb",
-            "ignoredFunder": null,
-            "ignoredFunderLabel": null
-          },
-          {
-            "wallet": "CWdNLAwVDPDn3VHuBww8AHCKZ4GLvuQjvHsqRBw9BoS5",
-            "short": "CWdNLA...BoS5",
-            "pct": 0.35,
-            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
-            "fundedByTx": "bRdCHHfy2SA1Go9p1piyu7kUbZC4b5ddE5GVTA529kveykXgFBDnW6DwWAeDsVewmZee2VWbz7zce2Qf3XA22Dm",
-            "ignoredFunder": null,
-            "ignoredFunderLabel": null
-          },
-          {
-            "wallet": "5DxEq6YjiXZLe9r3e3bzbmqLeXPz5rwon6gwrXnfxojE",
-            "short": "5DxEq6...xojE",
-            "pct": 0.34,
-            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
-            "fundedByTx": "3oDGFGUMD8GR1KSEYTywBPutWX5evjXs5gsChMXyrt99ybWmTh23YnbkfyopzDHNzh6zqjB59M41L9GJcMQtUrbn",
-            "ignoredFunder": null,
-            "ignoredFunderLabel": null
-          },
-          {
-            "wallet": "2HUU5gV53UD55VZ9thFbMEMe5Euz7dfw6BAZbWGsHmBK",
-            "short": "2HUU5g...HmBK",
-            "pct": 0.34,
-            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
-            "fundedByTx": "TqayWFkpRVqkiRvrBTAs9fw6uHrHABrrJCb6EGTDzNKUcE1qkE43miimimYb6TvtKvuSQX3b3j3eCgpaH5Uogao",
-            "ignoredFunder": null,
-            "ignoredFunderLabel": null
-          },
-          {
-            "wallet": "9mmKnySQS4vwcUtKgA3JdNzUSGueDFZJEucpTeRhUts",
-            "short": "9mmKny...hUts",
+            "wallet": "3kuT2rsyJZQxQtr5WEGMRi1dCHY5QyFJ3H6USPdSa4LG",
+            "short": "3kuT2r...a4LG",
             "pct": 0.33,
             "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
-            "fundedByTx": "3FyoYxhsjsdpoQrTK8AZx61JaU6uce9iN9oZUGZAqEYPZiMfwbixSuVaLFmgnkySf5hyr4gii4qS1gRcwh8JdUhM",
+            "fundedByTx": "4dpbWyKvMBwgiZA4CdhWKrkpdtNfSevDhrcpWQGepxiG7nx8Fz3s8RtAV5QAh81auBTN4rpPXRo5JeaAgusnzE8X",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
-            "wallet": "4ueNxDxdiA4eWUotmfNCdGQHyjbDacpuvk1kNtpvBRVD",
-            "short": "4ueNxD...BRVD",
+            "wallet": "9FgUEwQVPTttU8s13Aow28dWbhjVZFskVmezeVio3tcd",
+            "short": "9FgUEw...3tcd",
             "pct": 0.33,
+            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+            "fundedByTx": "4dpbWyKvMBwgiZA4CdhWKrkpdtNfSevDhrcpWQGepxiG7nx8Fz3s8RtAV5QAh81auBTN4rpPXRo5JeaAgusnzE8X",
+            "ignoredFunder": null,
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
+          },
+          {
+            "wallet": "731G4uSdhzHAb2LWT8Ayuj1HSsDx3GDd96o7Cj4W2gLY",
+            "short": "731G4u...2gLY",
+            "pct": 0.32,
+            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+            "fundedByTx": "4dpbWyKvMBwgiZA4CdhWKrkpdtNfSevDhrcpWQGepxiG7nx8Fz3s8RtAV5QAh81auBTN4rpPXRo5JeaAgusnzE8X",
+            "ignoredFunder": null,
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
+          },
+          {
+            "wallet": "FoWnb2HmEC1DqFbynU3amgViMZk4rMEkvX9snXUVDPtr",
+            "short": "FoWnb2...DPtr",
+            "pct": 0.32,
+            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+            "fundedByTx": "2ZALxWBTXV4aQDWGGLjiBWejHCmrdNWFEgNiMp9vLkCGKnLwxnWrQNnoBVox3gYPFvT9unq2e7bG15J8Wg5aEiBn",
+            "ignoredFunder": null,
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
+          },
+          {
+            "wallet": "5nv1EDknN1iQG7DeEz4RGy3cVf8fpnm66xqzUo7RSjVq",
+            "short": "5nv1ED...SjVq",
+            "pct": 0.32,
             "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
             "fundedByTx": "bRdCHHfy2SA1Go9p1piyu7kUbZC4b5ddE5GVTA529kveykXgFBDnW6DwWAeDsVewmZee2VWbz7zce2Qf3XA22Dm",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
+          },
+          {
+            "wallet": "GeWUm5hWjb8fbDWfvRqpFPpqdmuLTgVbuh78TZRmeLxY",
+            "short": "GeWUm5...eLxY",
+            "pct": 0.32,
+            "fundedBy": "4qwbgUAntUw6TtJPjEP7cXg5aUuQHWajhMiwduksHmLU",
+            "fundedByTx": "2GVXHV2ES11ec3iHTe4CaiW4wtsuRqZwfc4oZyswQzx4sNNF9KPxYjTCdPEYofFRyiJMTi2qfJXi6B7zdN7grxdC",
+            "ignoredFunder": null,
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
+          },
+          {
+            "wallet": "72s1qYZUzbLpZ6seuCxce7QmW5iJ8dy9etFbifHNWrZM",
+            "short": "72s1qY...WrZM",
+            "pct": 0.31,
+            "fundedBy": "EQDrqSCWJC4WEZaUSEwzP7kQnWUcCHQjjA6qYtLNpvAZ",
+            "fundedByTx": "upWG1Vk3xUiMrrgTHSs1RjBYBfykKrCbn6bnoyPG7ZFDmAt81dJ73z8A6RYd6JwVx3JjNZwqLJJWM43jX1En4QG",
+            "ignoredFunder": null,
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
+          },
+          {
+            "wallet": "BcUxpjKuXv4c4rd6EAEJabwpX2hA6sqYVfKwDiybUTSg",
+            "short": "BcUxpj...UTSg",
+            "pct": 0.31,
+            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+            "fundedByTx": "4qZ2HPyNYJBt8sv4fESxsZaSDWbbdyC7E4uSuR5TCWw3goQef8o52R2yx4CXu3gSs2sVHCsGhRUvJoxPPn5byDMw",
+            "ignoredFunder": null,
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
+          },
+          {
+            "wallet": "E4yWEGDfMNeZqtjPyKDMYVZpBEuN3VqwQHpWg2Jjkf3c",
+            "short": "E4yWEG...kf3c",
+            "pct": 0.31,
+            "fundedBy": "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis",
+            "fundedByTx": "3EJ8cer4vPNVJL7ZyynfMp4vQpEk2Qc9ion55tgX4vvqs57GQFMrQHDWwWhmgYU4c8ruSEraVF1vDmkaGX1soNbF",
+            "ignoredFunder": null,
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           }
         ]
       },
@@ -175,7 +304,7 @@
         "supplyChangePct": null,
         "priceDrawdownPct": 0,
         "historyDaysCount": 0,
-        "candleCount": 8,
+        "candleCount": 9,
         "historySeries": [],
         "priceSeries": [
           {
@@ -237,38 +366,47 @@
           {
             "time": 202612240600,
             "open": 0.00024718652,
-            "high": 0.0007422437,
+            "high": 0.0013543847,
             "low": 0.00020726494,
-            "close": 0.0007352765,
-            "volume": 197328.34164774852
+            "close": 0.00044458255,
+            "volume": 548480.6521428624
+          },
+          {
+            "time": 202612240700,
+            "open": 0.00044458255,
+            "high": 0.0005131273,
+            "low": 0.00044393857,
+            "close": 0.0004959122,
+            "volume": 8505.45698240482
           }
         ]
       },
-      "snapshotSha256": "e615a0114af0fee40b62daa8999dd83b1fe34b1fc6d78cd7c355b278f30fe6f9"
+      "snapshotSha256": "2892d7780db27faf1759cb33c57834d475f7a6d81e8c903484f095077d770875"
     },
     "CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp": {
       "key": "GTR",
       "mint": "CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp",
       "symbol": "GTR",
       "name": "GETTR Token",
-      "capturedAtUtc": "2026-12-24T06:19:17.143Z",
+      "capturedAtUtc": "2026-12-24T07:09:19.806Z",
       "dataMode": "hybrid-solscan",
+      "quoteMode": "live-jupiter",
       "endpointsCalled": [
         "solscan:/v2.0/token/statistic",
-        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/meta",
+        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/defi/activities",
         "solscan:/v2.0/token/historical-data",
         "solscan:/v2.0/account/metadata/multi",
         "solscan:/v2.0/token/price-ohlcv"
       ],
-      "riskScore": 38,
+      "riskScore": 46,
       "riskTier": "ELEVATED",
       "signalsCompleted": 14,
       "signalsTotal": 16,
       "walletClusters": {
-        "verdict": "CABAL_ALERT",
-        "headline": "CREATOR-LINKED CABAL: deployer 7cjjMg...QHtF directly funded 1 top holder(s) (87.56% combined supply)",
+        "verdict": "INDEPENDENT_PASS",
+        "headline": "8 top wallets inspected (funder 5/8, CEX-filtered 0, timing 0/8): no shared-funder or <=30-slot co-buy links detected (1 off-curve escrow/vesting PDA excluded from EOA cabal checks)",
         "hasTelemetry": true,
         "analyzedWalletCount": 8,
         "effectiveActorCount": 8,
@@ -291,6 +429,7 @@
             "token_creator"
           ],
           "isSerialCreator": false,
+          "isRegulatedIssuer": false,
           "activeAgeDays": 324,
           "creatorIsPublicInfra": false,
           "creatorFundedBy": null,
@@ -299,19 +438,23 @@
           "creatorIgnoredPublicFunderLabel": "Coinbase Hot Wallet 2",
           "creatorInTopHolders": false,
           "creatorHoldingPct": 0,
-          "directFundedHolders": [
+          "creatorFundedPdas": [
             {
               "wallet": "47dGuhznRMizGjpFVoCg87ub4EkPKZemFwLq6a37w8MM",
               "short": "47dGuh...w8MM",
               "pct": 87.56,
-              "fundedByTx": "5gY8fFLe2ULBLeCTFpg4rEJjsemmVYXeW1FZnG99vSsXzuwEqvzGErhtg6VAGKHGdknEE2Pk2d3TYWfHgo5ntPtP"
+              "ownerType": "unverified-pda",
+              "pdaKind": "self-owned-token-escrow",
+              "fundedByTx": "5gY8fFLe2ULBLeCTFpg4rEJjsemmVYXeW1FZnG99vSsXzuwEqvzGErhtg6VAGKHGdknEE2Pk2d3TYWfHgo5ntPtP",
+              "reason": "off_curve_pda_or_escrow_excluded"
             }
           ],
+          "directFundedHolders": [],
           "sharedFunderHolders": [],
-          "linkedHolderCount": 1,
-          "linkedPct": 87.56,
-          "detected": true,
-          "severity": "CRITICAL",
+          "linkedHolderCount": 0,
+          "linkedPct": 0,
+          "detected": false,
+          "severity": "NONE",
           "proofTxs": [
             "55jWNEbdp3EuweRWSSdRUvuox7zSUep6kXEPAR5MHP3fP24Ze5adaE1baWHT3RCu3bJ3FdgXsHdgnjygZAPTsuZD",
             "5LTMqDrAJcUfhpBbKz3DHyrujW6zMibhQKspwhoX7NtjMudNFF5943C23rTLAUUXbk4MiYCBLz9KQyVcXfwhUwo7",
@@ -319,6 +462,7 @@
           ]
         },
         "clusters": [],
+        "edges": [],
         "nodes": [
           {
             "wallet": "47dGuhznRMizGjpFVoCg87ub4EkPKZemFwLq6a37w8MM",
@@ -327,7 +471,11 @@
             "fundedBy": "7cjjMgKTfEp7MrLEeX2fopZwUY5wWQV5xVzQgmu6QHtF",
             "fundedByTx": "5gY8fFLe2ULBLeCTFpg4rEJjsemmVYXeW1FZnG99vSsXzuwEqvzGErhtg6VAGKHGdknEE2Pk2d3TYWfHgo5ntPtP",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": false,
+            "ownerType": "unverified-pda",
+            "pdaKind": "self-owned-token-escrow",
+            "label": null
           },
           {
             "wallet": "97cXgRj9KSnvaQ49Vnd2TA9u4jzxH6cwr6jVbfqEbDdn",
@@ -336,7 +484,11 @@
             "fundedBy": null,
             "fundedByTx": null,
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "67qdsuv6HSB4qMXweJ7DHzYjoWkJbvCUGU6vwKuQ9P3e",
@@ -345,7 +497,11 @@
             "fundedBy": "3bCf3Pa757EasnQMcnfdXDhGjv6wJdNE4hbCKJKGCwWM",
             "fundedByTx": "3h18r91g9iudaXmRiRxQ6Em7rzCBW5pcHrdzRaeZCxJkTzd9MrjRwG6zVU4AkM1bWLQe9LJVWLf87EqUuYcqMsYu",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "AH8jQbrxYozHiJwxVgsW8Bxqd8p1q2Bm23NNQoEJ6E9h",
@@ -354,7 +510,11 @@
             "fundedBy": null,
             "fundedByTx": null,
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "GJykVvYCZiAodgf5TS1bW3zoTAzNdRGSRe5EXT8EzKn9",
@@ -363,7 +523,11 @@
             "fundedBy": "Hs9vMks6oNgKw5a7NmJUBZiq2p9H3jsrwauChxzzYhVQ",
             "fundedByTx": "3rTQSB2NgUCCLizCCRPam46vHHwwGxvLENxUsNvjxV27LmNpGHTzYQAhVCqUzxHykbfjLMcjQmaWSqQiVYoeDucQ",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "8aDdLLGcfXX23qKBqLQLviGbL4U3VNxcV68RZTC1aiHo",
@@ -372,7 +536,11 @@
             "fundedBy": "3zywgibr9QefT5iY8MYjAUnp53Lvn5LiwALCTc8ewkUd",
             "fundedByTx": "2HG851HHw4VAmGuiNpdu48zAd2v6jYAjFQigZKPfYZdr9FfQF58WPp8rjWxwbMPLovu5m65HMAoZ5fZLGwJddyou",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "BvQnmEZkUJxsRE3rFm2JToEn3dos85wdbQHHn7qypmvR",
@@ -381,7 +549,11 @@
             "fundedBy": "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP",
             "fundedByTx": "5YEMUzVy38Vz7fNEtYYhb8nXftVbzicguSSTpQCmViZYpprNWDReaoLUvo3cghypUHatydaLqnxK5rZtqcC4n7iC",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "DK8pr3wkFSq2dDkNnZfLiDZjrAu5NXzxcFBtQv8hSTma",
@@ -390,7 +562,11 @@
             "fundedBy": null,
             "fundedByTx": null,
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           }
         ]
       },
@@ -400,7 +576,7 @@
         "holdersEnd": null,
         "holdersChangePct": null,
         "supplyChangePct": -7.119606832214558e-9,
-        "priceDrawdownPct": -50.917081243795714,
+        "priceDrawdownPct": -48.53560372279746,
         "historyDaysCount": 29,
         "candleCount": 107,
         "historySeries": [
@@ -594,7 +770,7 @@
             "high": 0.1636392,
             "low": 0.15867911,
             "close": 0.16046132,
-            "volume": 45950.9794279673
+            "volume": 45950.97942796731
           },
           {
             "time": 202611270000,
@@ -618,7 +794,7 @@
             "high": 0.16277063,
             "low": 0.15744406,
             "close": 0.15938623,
-            "volume": 30786.01646177951
+            "volume": 30786.016461779513
           },
           {
             "time": 202611300000,
@@ -626,7 +802,7 @@
             "high": 0.16041705,
             "low": 0.15711035,
             "close": 0.15938006,
-            "volume": 23603.816231078406
+            "volume": 23603.816231078403
           },
           {
             "time": 202612010000,
@@ -634,7 +810,7 @@
             "high": 0.15947147,
             "low": 0.15447986,
             "close": 0.15675923,
-            "volume": 33781.71458447888
+            "volume": 33781.71458447889
           },
           {
             "time": 202612020000,
@@ -642,7 +818,7 @@
             "high": 0.15831745,
             "low": 0.15071553,
             "close": 0.15538134,
-            "volume": 39529.87242513574
+            "volume": 39529.87242513575
           },
           {
             "time": 202612030000,
@@ -650,7 +826,7 @@
             "high": 0.15636112,
             "low": 0.14820844,
             "close": 0.1535255,
-            "volume": 77489.29950295095
+            "volume": 77489.29950295098
           },
           {
             "time": 202612040000,
@@ -658,7 +834,7 @@
             "high": 0.15441024,
             "low": 0.13403402,
             "close": 0.14117342,
-            "volume": 144298.43352246436
+            "volume": 144298.43352246433
           },
           {
             "time": 202612050000,
@@ -666,7 +842,7 @@
             "high": 0.14822304,
             "low": 0.14022635,
             "close": 0.1427674,
-            "volume": 95795.78015159197
+            "volume": 95795.78015159199
           },
           {
             "time": 202612060000,
@@ -682,7 +858,7 @@
             "high": 0.14228848,
             "low": 0.13988711,
             "close": 0.14065817,
-            "volume": 26366.27584341328
+            "volume": 26366.275843413285
           },
           {
             "time": 202612080000,
@@ -690,7 +866,7 @@
             "high": 0.14156666,
             "low": 0.12581049,
             "close": 0.13391078,
-            "volume": 101416.4131040697
+            "volume": 101416.41310406971
           },
           {
             "time": 202612090000,
@@ -698,7 +874,7 @@
             "high": 0.13582307,
             "low": 0.1305348,
             "close": 0.13554892,
-            "volume": 26654.86978415252
+            "volume": 26654.869784152517
           },
           {
             "time": 202612100000,
@@ -706,7 +882,7 @@
             "high": 0.13630411,
             "low": 0.1326922,
             "close": 0.1326922,
-            "volume": 21480.724906112428
+            "volume": 21480.724906112424
           },
           {
             "time": 202612110000,
@@ -714,7 +890,7 @@
             "high": 0.1334698,
             "low": 0.1235328,
             "close": 0.12687802,
-            "volume": 73860.98158623713
+            "volume": 73860.98158623712
           },
           {
             "time": 202612120000,
@@ -722,7 +898,7 @@
             "high": 0.1271148,
             "low": 0.122381285,
             "close": 0.122806676,
-            "volume": 29361.28453928109
+            "volume": 29361.284539281092
           },
           {
             "time": 202612130000,
@@ -746,7 +922,7 @@
             "high": 0.0946398,
             "low": 0.040256016,
             "close": 0.073662125,
-            "volume": 318149.8985551352
+            "volume": 318149.89855513524
           },
           {
             "time": 202612160000,
@@ -754,7 +930,7 @@
             "high": 0.07775472,
             "low": 0.07120282,
             "close": 0.0743047,
-            "volume": 48893.885601425034
+            "volume": 48893.88560142503
           },
           {
             "time": 202612170000,
@@ -762,7 +938,7 @@
             "high": 0.09125383,
             "low": 0.0743047,
             "close": 0.08357191,
-            "volume": 58029.24462573482
+            "volume": 58029.244625734835
           },
           {
             "time": 202612180000,
@@ -770,7 +946,7 @@
             "high": 0.08547509,
             "low": 0.080046535,
             "close": 0.08167557,
-            "volume": 29554.49924959997
+            "volume": 29554.499249599972
           },
           {
             "time": 202612190000,
@@ -786,7 +962,7 @@
             "high": 0.07622762,
             "low": 0.07125696,
             "close": 0.07404725,
-            "volume": 15703.531709023617
+            "volume": 15703.531709023613
           },
           {
             "time": 202612210000,
@@ -794,7 +970,7 @@
             "high": 0.07749501,
             "low": 0.070529774,
             "close": 0.075574085,
-            "volume": 46783.88720691112
+            "volume": 46783.88720691113
           },
           {
             "time": 202612220000,
@@ -810,31 +986,32 @@
             "high": 0.123940945,
             "low": 0.08566491,
             "close": 0.103616014,
-            "volume": 263951.15589393524
+            "volume": 263951.1558939353
           },
           {
             "time": 202612240000,
             "open": 0.103616014,
             "high": 0.16156046,
             "low": 0.103333175,
-            "close": 0.14344858,
-            "volume": 422708.44229489705
+            "close": 0.15040863,
+            "volume": 444724.34889746906
           }
         ]
       },
-      "snapshotSha256": "ab8547d5f7cf9fbeaced78e580bc773b492a593722419676088ca47f175b3c74"
+      "snapshotSha256": "566525def7edddf2d55044428b6ea044c3e99f93c8ea4736b73eeff6750272b7"
     },
     "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump": {
       "key": "JUNE",
       "mint": "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump",
       "symbol": "JUNE",
       "name": "JUNE",
-      "capturedAtUtc": "2026-12-24T06:19:17.143Z",
+      "capturedAtUtc": "2026-12-24T07:09:19.806Z",
       "dataMode": "hybrid-solscan",
+      "quoteMode": "live-jupiter",
       "endpointsCalled": [
-        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/meta",
         "solscan:/v2.0/token/statistic",
+        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/defi/activities",
         "solscan:/v2.0/account/metadata/multi",
         "solscan:/v2.0/token/price-ohlcv"
@@ -890,6 +1067,7 @@
             "pump.fun"
           ],
           "isSerialCreator": false,
+          "isRegulatedIssuer": false,
           "activeAgeDays": 69,
           "creatorIsPublicInfra": false,
           "creatorFundedBy": null,
@@ -898,6 +1076,7 @@
           "creatorIgnoredPublicFunderLabel": "Bitget Exchange",
           "creatorInTopHolders": false,
           "creatorHoldingPct": 0,
+          "creatorFundedPdas": [],
           "directFundedHolders": [],
           "sharedFunderHolders": [],
           "linkedHolderCount": 0,
@@ -910,6 +1089,7 @@
           ]
         },
         "clusters": [],
+        "edges": [],
         "nodes": [
           {
             "wallet": "4VRrnbtSs4yEKtsaqRXBu2evq9rhp3utXDsRgm16k5dd",
@@ -918,7 +1098,11 @@
             "fundedBy": null,
             "fundedByTx": "5gkVbjsVmZcDRLYveFKXKsuejw5YZqi5XNiWTEXTGJ6pkCbf8zhFoL4ZeN585NNhnvEL4dkrKBVHmxoXCUUErRcc",
             "ignoredFunder": "B48kNVXs4YK4amkBCH2XokQiv1SeiVQGHDR17xDeKAAn",
-            "ignoredFunderLabel": "ChangeNow: Hot Wallet 1"
+            "ignoredFunderLabel": "ChangeNow: Hot Wallet 1",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "FCm5X8pHNEqRQnJaH6oJ9DPx2H4cFWghZNk4W6Ay2Kyd",
@@ -927,7 +1111,11 @@
             "fundedBy": null,
             "fundedByTx": "4yeEh3xgfTbKouCXRpDerCwmrqWgP5nkostSPr9ZmNiCLf1MTYZQXjZe16qssd2AZLNQ4EYJkuxTTyCwmh9fTwuv",
             "ignoredFunder": "u6PJ8DtQuPFnfmwHbGFULQ4u4EgjDiyYKjVEsynXq2w",
-            "ignoredFunderLabel": "Gate Hot Wallet (u6PJ8)"
+            "ignoredFunderLabel": "Gate Hot Wallet (u6PJ8)",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "CAkSYfLgTo2q1buErdoj2PCWnd9fkhzAuZ2u5V7FgsZE",
@@ -936,7 +1124,11 @@
             "fundedBy": null,
             "fundedByTx": "2GU4FGpxi3jum1q7oKa4LNtRpftG2JzmByiaFx4KSf2noy6dnicNKQxdiC4DqfxqmWa2KNNdd3ZJSxbT7nfo3dSR",
             "ignoredFunder": "ABNL41SwMLVRaCq6okEWsWyvLwm56nazUNwMrTHgmuyf",
-            "ignoredFunderLabel": "SideShift: Hot Wallet"
+            "ignoredFunderLabel": "SideShift: Hot Wallet",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "9cDDgXYxtSsBZz6wk4j6Gx51Rxg2oEAAgwNLppqEqjya",
@@ -945,7 +1137,11 @@
             "fundedBy": null,
             "fundedByTx": "21CGigLwQsJinT7JsvwU7t1B9hE1oaDDVkpC584YDH96GDR9KjXkFxuoefiA64z5L2EfzCwQbUsAT7PmQoummUEd",
             "ignoredFunder": "u6PJ8DtQuPFnfmwHbGFULQ4u4EgjDiyYKjVEsynXq2w",
-            "ignoredFunderLabel": "Gate Hot Wallet (u6PJ8)"
+            "ignoredFunderLabel": "Gate Hot Wallet (u6PJ8)",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "H18JuzaKGDQrBfPLRxF9C2KThnRkPrWNUpWNsdbr44ef",
@@ -954,7 +1150,11 @@
             "fundedBy": "4QanDKHnjQpGpRL6UVy1TzhUKaqYZidxczpTSXXBeNCu",
             "fundedByTx": "3h5jkVVP1ReqDPNLBafRoGb4mbKgTz97HjT4NoTGNWgJUpShh9xZrbGpjj2qJRwVv5bNnoHM9bJpT2bAEPqUYjMA",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "Av9EdNMJzcC5YwpbWrX1HQ6KFCLdEgxQcbQVEeURdAYP",
@@ -963,7 +1163,11 @@
             "fundedBy": null,
             "fundedByTx": "54byw4DdhaCKyQ1fJKFDvQAezAyuqWP54gyy9CPRADgnrTbMrRUTA4pFKCxD9a1etaA9h1bRSUd4ikGd1pYB8b2g",
             "ignoredFunder": "B48kNVXs4YK4amkBCH2XokQiv1SeiVQGHDR17xDeKAAn",
-            "ignoredFunderLabel": "ChangeNow: Hot Wallet 1"
+            "ignoredFunderLabel": "ChangeNow: Hot Wallet 1",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "HbwgBfGo1tGxRobZF7BL4vKwD2JREJXYQXZC3o9XyUo6",
@@ -972,7 +1176,11 @@
             "fundedBy": null,
             "fundedByTx": "2YD3VVrsknjYnUoKdgsyQo99yXmvHgSGEu7t579stHzPSxkSpjG41tss68NAzPJGFRZW4YqHLWr7FejFCKbdmyHb",
             "ignoredFunder": "F7p3dFrjRTbtRp8FRF6qHLomXbKRBzpvBLjtQcfcgmNe",
-            "ignoredFunderLabel": "Relay: Solver"
+            "ignoredFunderLabel": "Relay: Solver",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "BTLdD6Vw9LSE3rKoRmUqkjzBpQSBxgYyjMSkLwcBMkNz",
@@ -981,7 +1189,11 @@
             "fundedBy": null,
             "fundedByTx": "3LqdAGSFA2dT8V3VDG1Afr2fYR4Ac9u1hZ6U8nvM64TmyGwuLuYb9dz5RUwt73TbJbsBb4MX9WUTTHGjoRPtTmNU",
             "ignoredFunder": "F7p3dFrjRTbtRp8FRF6qHLomXbKRBzpvBLjtQcfcgmNe",
-            "ignoredFunderLabel": "Relay: Solver"
+            "ignoredFunderLabel": "Relay: Solver",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "GVjwUqQCx4VofGTJyc2YUowfUQuSMCF9US4cdoQCTTRm",
@@ -990,7 +1202,11 @@
             "fundedBy": null,
             "fundedByTx": "4qg4qv3BDEHCDtYyptZYv8ZCHUFs9ovAKKYPDcQ51KZCv4g5TRjDEwvDbpVDGLSzTHBaYrNc7WKe1mhNTWvUXY5A",
             "ignoredFunder": "ABNL41SwMLVRaCq6okEWsWyvLwm56nazUNwMrTHgmuyf",
-            "ignoredFunderLabel": "SideShift: Hot Wallet"
+            "ignoredFunderLabel": "SideShift: Hot Wallet",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           }
         ]
       },
@@ -1000,9 +1216,9 @@
         "holdersEnd": null,
         "holdersChangePct": null,
         "supplyChangePct": null,
-        "priceDrawdownPct": 0,
+        "priceDrawdownPct": -3.798582293769505,
         "historyDaysCount": 0,
-        "candleCount": 4,
+        "candleCount": 5,
         "historySeries": [],
         "priceSeries": [
           {
@@ -1032,26 +1248,35 @@
           {
             "time": 202612240600,
             "open": 0.0012697553,
-            "high": 0.0014909151,
+            "high": 0.0015255582,
             "low": 0.0011761744,
-            "close": 0.0014620366,
-            "volume": 29603.025662561828
+            "close": 0.0012695458,
+            "volume": 73748.20877864314
+          },
+          {
+            "time": 202612240700,
+            "open": 0.0012695458,
+            "high": 0.0012909379,
+            "low": 0.0011724572,
+            "close": 0.0012215226,
+            "volume": 8246.891240393761
           }
         ]
       },
-      "snapshotSha256": "98b089c312a5bf3c058d4d92f1746f2016efaf431d824872c43c38ce39569e7b"
+      "snapshotSha256": "e97eb6d6abea7a8e31670a71439a8d1b547380f261f29882ac77ab67e1a7b374"
     },
     "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa": {
       "key": "WHOOPZEE",
       "mint": "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa",
       "symbol": "WHOOPZEE",
       "name": "WHOOPZEE!",
-      "capturedAtUtc": "2026-12-24T06:19:17.143Z",
+      "capturedAtUtc": "2026-12-24T07:09:19.806Z",
       "dataMode": "hybrid-solscan",
+      "quoteMode": "live-jupiter",
       "endpointsCalled": [
         "solscan:/v2.0/token/statistic",
-        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/meta",
+        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/defi/activities",
         "solscan:/v2.0/account/metadata/multi",
         "solscan:/v2.0/token/price-ohlcv"
@@ -1062,15 +1287,15 @@
       "signalsTotal": 16,
       "walletClusters": {
         "verdict": "CABAL_ALERT",
-        "headline": "CREATOR-LINKED CABAL: deployer 9VseZ8...13tL directly funded 2 top holder(s) (4.67% combined supply)",
+        "headline": "CREATOR-LINKED CABAL: deployer 9VseZ8...13tL directly funded 2 top EOA holder(s) (4.67% combined supply)",
         "hasTelemetry": true,
         "analyzedWalletCount": 9,
-        "effectiveActorCount": 7,
-        "atMostEffectiveActors": 7,
-        "collapseRatio": 0.22,
+        "effectiveActorCount": 5,
+        "atMostEffectiveActors": 5,
+        "collapseRatio": 0.44,
         "rawHhi": 79,
-        "effectiveHhi": 103,
-        "hhiDelta": 24,
+        "effectiveHhi": 158,
+        "hhiDelta": 79,
         "walletsWithFunder": 8,
         "walletsWithTiming": 2,
         "walletsWithPublicFunder": 1,
@@ -1092,6 +1317,7 @@
             "raydium_launchpad"
           ],
           "isSerialCreator": false,
+          "isRegulatedIssuer": false,
           "activeAgeDays": 687,
           "creatorIsPublicInfra": false,
           "creatorFundedBy": null,
@@ -1100,6 +1326,7 @@
           "creatorIgnoredPublicFunderLabel": "Coinbase Hot Wallet 2",
           "creatorInTopHolders": false,
           "creatorHoldingPct": 0,
+          "creatorFundedPdas": [],
           "directFundedHolders": [
             {
               "wallet": "9Lg1GCWrrGCnPNkdcYX1jvhKajFko2u1S4S6ViXw9Uyr",
@@ -1128,27 +1355,137 @@
         },
         "clusters": [
           {
-            "walletCount": 2,
-            "combinedPct": 5.08,
+            "actorId": "ACTOR-1",
+            "walletCount": 3,
+            "combinedPct": 9.19,
             "edgeTypes": [
-              "shared-funder"
+              "shared-funder",
+              "direct-funder-holder"
             ],
+            "slotSpan": null,
             "funders": [
+              "9bc61xemFMSZBsQZp59zQppw3sGXrPhRkxrdVBtip6om",
               "F34LNYMM7cwyNRSSwrEQmYXystB2p1dRETDGJLJFvQDm"
             ],
-            "members": []
+            "wallets": [
+              {
+                "wallet": "F34LNYMM7cwyNRSSwrEQmYXystB2p1dRETDGJLJFvQDm",
+                "short": "F34LNY...vQDm",
+                "pct": 4.11,
+                "fundedBy": "9bc61xemFMSZBsQZp59zQppw3sGXrPhRkxrdVBtip6om",
+                "fundedByTx": "2AimYU1cPzeu8NL34Y3kMzGArYhwpeZMJpveVuCXvRAxKdhUMz6hSFJUF7dGCLqQjdZHXxnUfjNrDEqBwatTfHTw",
+                "label": null
+              },
+              {
+                "wallet": "22kMqDHeUKW9wfKtY3KZUa2H49eZggYyvEiXRHJtprd1",
+                "short": "22kMqD...prd1",
+                "pct": 2.79,
+                "fundedBy": "F34LNYMM7cwyNRSSwrEQmYXystB2p1dRETDGJLJFvQDm",
+                "fundedByTx": "5vt5NfjKxN1dPvr7NpfwHQaYqw8JJJdFHuJApQ1fDqqnXZtTFuiWiC3KVAWvTVQBF3NdFLJcRTXYR88WFMVk7xhM",
+                "label": null
+              },
+              {
+                "wallet": "Awyx6XpCUgasYLryMCv9Z9eBBd1KDWJLoxFdLKz1RDPB",
+                "short": "Awyx6X...RDPB",
+                "pct": 2.29,
+                "fundedBy": "F34LNYMM7cwyNRSSwrEQmYXystB2p1dRETDGJLJFvQDm",
+                "fundedByTx": "4J2A1M97RYrnhwGhqCb6He3PhzFCGzL82LbUZte5oyCmfYvrj1aqocwMi5RwSkTx1sctQFQRFB4oEqXtuhohS2fa",
+                "label": null
+              }
+            ]
           },
           {
+            "actorId": "ACTOR-2",
+            "walletCount": 2,
+            "combinedPct": 5.3,
+            "edgeTypes": [
+              "direct-funder-holder"
+            ],
+            "slotSpan": null,
+            "funders": [
+              "AJRdsedvs77BGsoZHmvXGmd54s2c61SXZdD4yuHQf8KL"
+            ],
+            "wallets": [
+              {
+                "wallet": "AJRdsedvs77BGsoZHmvXGmd54s2c61SXZdD4yuHQf8KL",
+                "short": "AJRdse...f8KL",
+                "pct": 2.85,
+                "fundedBy": null,
+                "fundedByTx": "5W8n7fjLxiwYyDdj8ESY9btWCmVbjRzaFoxPxD45TvKoW4uUHfSzZdkhwGvKoPynkktei62AJMM4Wmy1fXsgH5SW",
+                "label": null
+              },
+              {
+                "wallet": "Gh91dBAdi1uKDn5znEnrV6yQXGD1E9Gm9WCTV8v7Ry7w",
+                "short": "Gh91dB...Ry7w",
+                "pct": 2.45,
+                "fundedBy": "AJRdsedvs77BGsoZHmvXGmd54s2c61SXZdD4yuHQf8KL",
+                "fundedByTx": "4LxhTSXSFafiDeQo2NHaVumhk7iFXEUfG7QT8qCKtvffatcS18km3tUH6Qnv1M5oZ9KGCgbAXi2Xom3KVpcpdWfa",
+                "label": null
+              }
+            ]
+          },
+          {
+            "actorId": "ACTOR-3",
             "walletCount": 2,
             "combinedPct": 4.67,
             "edgeTypes": [
               "shared-funder",
               "creator-funded-holder"
             ],
+            "slotSpan": null,
             "funders": [
               "9VseZ8Q3VsDtVAywLZENoZ1HHpZKbBFWpo29pUHH13tL"
             ],
-            "members": []
+            "wallets": [
+              {
+                "wallet": "9Lg1GCWrrGCnPNkdcYX1jvhKajFko2u1S4S6ViXw9Uyr",
+                "short": "9Lg1GC...9Uyr",
+                "pct": 2.38,
+                "fundedBy": "9VseZ8Q3VsDtVAywLZENoZ1HHpZKbBFWpo29pUHH13tL",
+                "fundedByTx": "4i7WENUqMBnCFu5tMVH51jKk4eWFGmVQocio8ZDuTGBkNMgLrbZohpxtKWHXQschQZfknSvQGuNG9FzpQwPUasiU",
+                "label": null
+              },
+              {
+                "wallet": "CW2NV3EVrRHZPADmBYVmF2PEKQAa5CDgM1NLEfR3KiPo",
+                "short": "CW2NV3...KiPo",
+                "pct": 2.29,
+                "fundedBy": "9VseZ8Q3VsDtVAywLZENoZ1HHpZKbBFWpo29pUHH13tL",
+                "fundedByTx": "4GD3bwFHgmNjVsarEkx7sGCsj4GsQB6jSYFkdgcttC6xSfuXMzNh6WEsNBeHJ9yp4Joqj1hFhMZ57d6ipTawYcdT",
+                "label": null
+              }
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "22kMqDHeUKW9wfKtY3KZUa2H49eZggYyvEiXRHJtprd1",
+            "to": "Awyx6XpCUgasYLryMCv9Z9eBBd1KDWJLoxFdLKz1RDPB",
+            "type": "shared-funder"
+          },
+          {
+            "from": "9Lg1GCWrrGCnPNkdcYX1jvhKajFko2u1S4S6ViXw9Uyr",
+            "to": "CW2NV3EVrRHZPADmBYVmF2PEKQAa5CDgM1NLEfR3KiPo",
+            "type": "shared-funder"
+          },
+          {
+            "from": "22kMqDHeUKW9wfKtY3KZUa2H49eZggYyvEiXRHJtprd1",
+            "to": "F34LNYMM7cwyNRSSwrEQmYXystB2p1dRETDGJLJFvQDm",
+            "type": "direct-funder-holder"
+          },
+          {
+            "from": "AJRdsedvs77BGsoZHmvXGmd54s2c61SXZdD4yuHQf8KL",
+            "to": "Gh91dBAdi1uKDn5znEnrV6yQXGD1E9Gm9WCTV8v7Ry7w",
+            "type": "direct-funder-holder"
+          },
+          {
+            "from": "Awyx6XpCUgasYLryMCv9Z9eBBd1KDWJLoxFdLKz1RDPB",
+            "to": "F34LNYMM7cwyNRSSwrEQmYXystB2p1dRETDGJLJFvQDm",
+            "type": "direct-funder-holder"
+          },
+          {
+            "from": "9Lg1GCWrrGCnPNkdcYX1jvhKajFko2u1S4S6ViXw9Uyr",
+            "to": "CW2NV3EVrRHZPADmBYVmF2PEKQAa5CDgM1NLEfR3KiPo",
+            "type": "creator-funded-holder"
           }
         ],
         "nodes": [
@@ -1159,7 +1496,11 @@
             "fundedBy": "9bc61xemFMSZBsQZp59zQppw3sGXrPhRkxrdVBtip6om",
             "fundedByTx": "2AimYU1cPzeu8NL34Y3kMzGArYhwpeZMJpveVuCXvRAxKdhUMz6hSFJUF7dGCLqQjdZHXxnUfjNrDEqBwatTfHTw",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "FNE6wTNwUN9VhTQpY2xiVnckMBNXw3roGPfJQvPGM1ry",
@@ -1168,7 +1509,11 @@
             "fundedBy": "BV3HFQnAjP7LU3PQeJGwYc9wgzSzpCFU8NYaeAvLoJYw",
             "fundedByTx": "4MjYuPogbjgyX9q5BRXHhN2kpr6E1mqjppq6kdxuESgF66uQX7zy6P5w5uENKUwoExaCvA9xNMmUx82Ffoh2yyyp",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "CKLZpGATuP5zeg3rwrvzD5Fm7ankitU9o3YvqgPiQH4m",
@@ -1177,7 +1522,11 @@
             "fundedBy": "E7gEhxV79qWUdhrdApWKfpJq1RRWknhxzVnR9WyG18Ep",
             "fundedByTx": "37yaPVfhRnxkKZ9tcXzA7XhoWWtknJLjwHLjTppwPSLKFn3mR2HZW3iwYYehD7GJ5w1QABemtT37MpTgGsXZ5rHa",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "AJRdsedvs77BGsoZHmvXGmd54s2c61SXZdD4yuHQf8KL",
@@ -1186,7 +1535,11 @@
             "fundedBy": null,
             "fundedByTx": "5W8n7fjLxiwYyDdj8ESY9btWCmVbjRzaFoxPxD45TvKoW4uUHfSzZdkhwGvKoPynkktei62AJMM4Wmy1fXsgH5SW",
             "ignoredFunder": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
-            "ignoredFunderLabel": "Binance 2"
+            "ignoredFunderLabel": "Binance 2",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "22kMqDHeUKW9wfKtY3KZUa2H49eZggYyvEiXRHJtprd1",
@@ -1195,7 +1548,11 @@
             "fundedBy": "F34LNYMM7cwyNRSSwrEQmYXystB2p1dRETDGJLJFvQDm",
             "fundedByTx": "5vt5NfjKxN1dPvr7NpfwHQaYqw8JJJdFHuJApQ1fDqqnXZtTFuiWiC3KVAWvTVQBF3NdFLJcRTXYR88WFMVk7xhM",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "Gh91dBAdi1uKDn5znEnrV6yQXGD1E9Gm9WCTV8v7Ry7w",
@@ -1204,7 +1561,11 @@
             "fundedBy": "AJRdsedvs77BGsoZHmvXGmd54s2c61SXZdD4yuHQf8KL",
             "fundedByTx": "4LxhTSXSFafiDeQo2NHaVumhk7iFXEUfG7QT8qCKtvffatcS18km3tUH6Qnv1M5oZ9KGCgbAXi2Xom3KVpcpdWfa",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "9Lg1GCWrrGCnPNkdcYX1jvhKajFko2u1S4S6ViXw9Uyr",
@@ -1213,7 +1574,11 @@
             "fundedBy": "9VseZ8Q3VsDtVAywLZENoZ1HHpZKbBFWpo29pUHH13tL",
             "fundedByTx": "4i7WENUqMBnCFu5tMVH51jKk4eWFGmVQocio8ZDuTGBkNMgLrbZohpxtKWHXQschQZfknSvQGuNG9FzpQwPUasiU",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "Awyx6XpCUgasYLryMCv9Z9eBBd1KDWJLoxFdLKz1RDPB",
@@ -1222,7 +1587,11 @@
             "fundedBy": "F34LNYMM7cwyNRSSwrEQmYXystB2p1dRETDGJLJFvQDm",
             "fundedByTx": "4J2A1M97RYrnhwGhqCb6He3PhzFCGzL82LbUZte5oyCmfYvrj1aqocwMi5RwSkTx1sctQFQRFB4oEqXtuhohS2fa",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "CW2NV3EVrRHZPADmBYVmF2PEKQAa5CDgM1NLEfR3KiPo",
@@ -1231,7 +1600,11 @@
             "fundedBy": "9VseZ8Q3VsDtVAywLZENoZ1HHpZKbBFWpo29pUHH13tL",
             "fundedByTx": "4GD3bwFHgmNjVsarEkx7sGCsj4GsQB6jSYFkdgcttC6xSfuXMzNh6WEsNBeHJ9yp4Joqj1hFhMZ57d6ipTawYcdT",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           }
         ]
       },
@@ -1241,7 +1614,7 @@
         "holdersEnd": null,
         "holdersChangePct": null,
         "supplyChangePct": null,
-        "priceDrawdownPct": -22.968923860888665,
+        "priceDrawdownPct": -31.329169355830523,
         "historyDaysCount": 0,
         "candleCount": 121,
         "historySeries": [],
@@ -1482,25 +1855,26 @@
             "time": 202612240600,
             "open": 0.000023315193,
             "high": 0.000023315193,
-            "low": 0.000020018075,
-            "close": 0.000020018075,
-            "volume": 557.8022127905278
+            "low": 0.000017845497,
+            "close": 0.000017845497,
+            "volume": 558.54746383962
           }
         ]
       },
-      "snapshotSha256": "0e0bab6aa90091bb97ea6f4007fea86a6c798b214c164eebab023379cbdb961d"
+      "snapshotSha256": "85ff62c5d04b65baabc1e12ecf135dcc29023016606009d931473a210e5c6301"
     },
     "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo": {
       "key": "BERN",
       "mint": "CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo",
       "symbol": "BERN",
       "name": "BonkEarn",
-      "capturedAtUtc": "2026-12-24T06:19:17.143Z",
+      "capturedAtUtc": "2026-12-24T07:09:19.806Z",
       "dataMode": "hybrid-solscan",
+      "quoteMode": "live-jupiter",
       "endpointsCalled": [
         "solscan:/v2.0/token/statistic",
-        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/meta",
+        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/defi/activities",
         "solscan:/v2.0/token/historical-data",
         "solscan:/v2.0/account/metadata/multi",
@@ -1512,15 +1886,15 @@
       "signalsTotal": 16,
       "walletClusters": {
         "verdict": "CABAL_ALERT",
-        "headline": "CREATOR-LINKED CABAL: deployer 7MyTjm...RDzD directly funded 2 top holder(s) (5.1% combined supply)",
+        "headline": "CREATOR-LINKED CABAL: deployer 7MyTjm...RDzD linked to 3 EOA holder(s) (1 directly funded + 2 via shared private funder) (8.53% combined supply)",
         "hasTelemetry": true,
         "analyzedWalletCount": 9,
-        "effectiveActorCount": 8,
-        "atMostEffectiveActors": 8,
-        "collapseRatio": 0.11,
+        "effectiveActorCount": 6,
+        "atMostEffectiveActors": 6,
+        "collapseRatio": 0.33,
         "rawHhi": 104,
-        "effectiveHhi": 137,
-        "hhiDelta": 33,
+        "effectiveHhi": 184,
+        "hhiDelta": 80,
         "walletsWithFunder": 7,
         "walletsWithTiming": 0,
         "walletsWithPublicFunder": 2,
@@ -1544,6 +1918,7 @@
           "accountLabel": null,
           "accountTags": [],
           "isSerialCreator": false,
+          "isRegulatedIssuer": false,
           "activeAgeDays": 1305,
           "creatorIsPublicInfra": false,
           "creatorFundedBy": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
@@ -1552,6 +1927,7 @@
           "creatorIgnoredPublicFunderLabel": null,
           "creatorInTopHolders": false,
           "creatorHoldingPct": 0,
+          "creatorFundedPdas": [],
           "directFundedHolders": [
             {
               "wallet": "2bQmqJ9CE3ubLKm1EHx6Mcv8wSMUTVuJBUiGg9G8qX6L",
@@ -1562,15 +1938,24 @@
           ],
           "sharedFunderHolders": [
             {
+              "wallet": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
+              "short": "AZRMSX...t1E2",
+              "pct": 3.43,
+              "role": "creator-funder-holder",
+              "fundedBy": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
+              "fundedByTx": "qyVuko6nx4w9HxqRWEsHb61n8pu5Ls9Xfn3gHZiGLDrrQpXvs6puBiRsjoUc5jFYjBEciy5jHtrddfqSgxn2j7n"
+            },
+            {
               "wallet": "D1WNEVJPq3DB73MJ7ZmdruCyEHVgkMHJFjpNMhZhUJTR",
               "short": "D1WNEV...UJTR",
               "pct": 3.14,
+              "role": "shared-funder-sibling",
               "fundedBy": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
               "fundedByTx": "5JmUZSy328gz2rt872vvurNnRrgqTGnLuk9FyWQBU8FJuFvFypxGALfz45WPvJmuDAztKTpKnmM8pVAj1ynr6vGt"
             }
           ],
-          "linkedHolderCount": 2,
-          "linkedPct": 5.1,
+          "linkedHolderCount": 3,
+          "linkedPct": 8.53,
           "detected": true,
           "severity": "CRITICAL",
           "proofTxs": [
@@ -1582,15 +1967,96 @@
         },
         "clusters": [
           {
+            "actorId": "ACTOR-1",
+            "walletCount": 3,
+            "combinedPct": 8.53,
+            "edgeTypes": [
+              "direct-funder-holder",
+              "creator-funded-holder"
+            ],
+            "slotSpan": null,
+            "funders": [
+              "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
+              "7MyTjmRygJoCuDBUtAuSugiYZFULD2SWaoUTmtjtRDzD"
+            ],
+            "wallets": [
+              {
+                "wallet": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
+                "short": "AZRMSX...t1E2",
+                "pct": 3.43,
+                "fundedBy": null,
+                "fundedByTx": "4qVPLdw7SSN6jbg94dTQJKgLaPkaRvnf8y7yPQ6jr5cmYoZG828341BxUrXENPxGwXfVDYmobsDWZuh4HVrjoh9i",
+                "label": null
+              },
+              {
+                "wallet": "D1WNEVJPq3DB73MJ7ZmdruCyEHVgkMHJFjpNMhZhUJTR",
+                "short": "D1WNEV...UJTR",
+                "pct": 3.14,
+                "fundedBy": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
+                "fundedByTx": "5JmUZSy328gz2rt872vvurNnRrgqTGnLuk9FyWQBU8FJuFvFypxGALfz45WPvJmuDAztKTpKnmM8pVAj1ynr6vGt",
+                "label": null
+              },
+              {
+                "wallet": "2bQmqJ9CE3ubLKm1EHx6Mcv8wSMUTVuJBUiGg9G8qX6L",
+                "short": "2bQmqJ...qX6L",
+                "pct": 1.96,
+                "fundedBy": "7MyTjmRygJoCuDBUtAuSugiYZFULD2SWaoUTmtjtRDzD",
+                "fundedByTx": "N5t9D9sA6DSK7WjeyiaGBAQCbqTCEEVceEFJrN5FUcq42QEPjgkKZJr3uBd7HbmphS3urbCnxohWHa4FhkNSQMi",
+                "label": null
+              }
+            ]
+          },
+          {
+            "actorId": "ACTOR-2",
             "walletCount": 2,
             "combinedPct": 8.14,
             "edgeTypes": [
               "shared-funder"
             ],
+            "slotSpan": null,
             "funders": [
               "8Czzjeh2igeE7gSsbuuXVZUmZZ42yZTCNUZoZcCGRKdr"
             ],
-            "members": []
+            "wallets": [
+              {
+                "wallet": "8wUEF4ewdQfhZRFY1D4e4MhdMcaHHNhA2Yt8cFxJYhYa",
+                "short": "8wUEF4...YhYa",
+                "pct": 4.24,
+                "fundedBy": "8Czzjeh2igeE7gSsbuuXVZUmZZ42yZTCNUZoZcCGRKdr",
+                "fundedByTx": "5auHEBRk17cX9VKCW19LNhn2FZjnngqyHymJvFjtrfuwmJREmwGCmdKMNcsEF3fHxCZ2axJEKdz9RsVNuJvhtWmf",
+                "label": null
+              },
+              {
+                "wallet": "FJLTsxv8PrkwLboZv3PxneDcEzyhqYkcd6w2SyWAgofV",
+                "short": "FJLTsx...gofV",
+                "pct": 3.9,
+                "fundedBy": "8Czzjeh2igeE7gSsbuuXVZUmZZ42yZTCNUZoZcCGRKdr",
+                "fundedByTx": "htM4VsaRFdmrnYr8fvdbp8YG6qZZW6ZWZoFA6zFRDQpbHj2LbEeoyBRWycxv9q1NMozyofsftoJRkPLFDAgw73w",
+                "label": null
+              }
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "8wUEF4ewdQfhZRFY1D4e4MhdMcaHHNhA2Yt8cFxJYhYa",
+            "to": "FJLTsxv8PrkwLboZv3PxneDcEzyhqYkcd6w2SyWAgofV",
+            "type": "shared-funder"
+          },
+          {
+            "from": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
+            "to": "D1WNEVJPq3DB73MJ7ZmdruCyEHVgkMHJFjpNMhZhUJTR",
+            "type": "direct-funder-holder"
+          },
+          {
+            "from": "2bQmqJ9CE3ubLKm1EHx6Mcv8wSMUTVuJBUiGg9G8qX6L",
+            "to": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
+            "type": "creator-funded-holder"
+          },
+          {
+            "from": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
+            "to": "D1WNEVJPq3DB73MJ7ZmdruCyEHVgkMHJFjpNMhZhUJTR",
+            "type": "creator-funded-holder"
           }
         ],
         "nodes": [
@@ -1601,7 +2067,11 @@
             "fundedBy": null,
             "fundedByTx": "47Ack83PRWrvjH7UBVph232me9p9vTPupDEivyW4UrBwwUtF8hUYhCCzBka4PeaLnvVtxQgDfvGg5rgUv54u5t83",
             "ignoredFunder": "AobVSwdW9BbpMdJvTqeCN4hPAmh4rHm7vwLnQ5ATSyrS",
-            "ignoredFunderLabel": "Crypto.com Hot Wallet 2"
+            "ignoredFunderLabel": "Crypto.com Hot Wallet 2",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "8wUEF4ewdQfhZRFY1D4e4MhdMcaHHNhA2Yt8cFxJYhYa",
@@ -1610,7 +2080,11 @@
             "fundedBy": "8Czzjeh2igeE7gSsbuuXVZUmZZ42yZTCNUZoZcCGRKdr",
             "fundedByTx": "5auHEBRk17cX9VKCW19LNhn2FZjnngqyHymJvFjtrfuwmJREmwGCmdKMNcsEF3fHxCZ2axJEKdz9RsVNuJvhtWmf",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "FJLTsxv8PrkwLboZv3PxneDcEzyhqYkcd6w2SyWAgofV",
@@ -1619,7 +2093,11 @@
             "fundedBy": "8Czzjeh2igeE7gSsbuuXVZUmZZ42yZTCNUZoZcCGRKdr",
             "fundedByTx": "htM4VsaRFdmrnYr8fvdbp8YG6qZZW6ZWZoFA6zFRDQpbHj2LbEeoyBRWycxv9q1NMozyofsftoJRkPLFDAgw73w",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
@@ -1628,7 +2106,11 @@
             "fundedBy": null,
             "fundedByTx": "4qVPLdw7SSN6jbg94dTQJKgLaPkaRvnf8y7yPQ6jr5cmYoZG828341BxUrXENPxGwXfVDYmobsDWZuh4HVrjoh9i",
             "ignoredFunder": "u6PJ8DtQuPFnfmwHbGFULQ4u4EgjDiyYKjVEsynXq2w",
-            "ignoredFunderLabel": "Gate Hot Wallet (u6PJ8)"
+            "ignoredFunderLabel": "Gate Hot Wallet (u6PJ8)",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "D1WNEVJPq3DB73MJ7ZmdruCyEHVgkMHJFjpNMhZhUJTR",
@@ -1637,7 +2119,11 @@
             "fundedBy": "AZRMSXfBrGwpWHLC2ZPnbs4YdGD5ezvS1eAyDyRWt1E2",
             "fundedByTx": "5JmUZSy328gz2rt872vvurNnRrgqTGnLuk9FyWQBU8FJuFvFypxGALfz45WPvJmuDAztKTpKnmM8pVAj1ynr6vGt",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "2bQmqJ9CE3ubLKm1EHx6Mcv8wSMUTVuJBUiGg9G8qX6L",
@@ -1646,7 +2132,11 @@
             "fundedBy": "7MyTjmRygJoCuDBUtAuSugiYZFULD2SWaoUTmtjtRDzD",
             "fundedByTx": "N5t9D9sA6DSK7WjeyiaGBAQCbqTCEEVceEFJrN5FUcq42QEPjgkKZJr3uBd7HbmphS3urbCnxohWHa4FhkNSQMi",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "7cUR5VSsKffPEyrh4SsRoZRWRmwseepcpqZf9ZvZdVTA",
@@ -1655,7 +2145,11 @@
             "fundedBy": "DDdxcAmfFWLs79vYC1WUuwBVM1XUfxmAgbYgccL5bgZg",
             "fundedByTx": "5wRcET7H2R9sdyZG4xahuUSuwLeDTVM4hxsgN1UUzKTAn7DQ4ZiyGMw23vWAysb2shF3pJ3P3K1Dubd9LpVfqSXJ",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "BJHmPNWypFajUSiYUoAySc83aAUbJRrJQUFcqiXk2kbc",
@@ -1664,7 +2158,11 @@
             "fundedBy": "GYSiEVmKWTtZ8LPj2d5Kcc9pi8GP8MVFs63rYCXNWMsb",
             "fundedByTx": "5iQEHUvLBjN4ov3hkNBABjnjdUWPYCqAb8rJbkVLZqh9U6Z4QU8QuPXgN6TP5WVqSv52iRbyEpqthoF8tyL8QABP",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "B4FbM6p5N2UmijMjuFZsAGAYspQn1u8zddeddumzgRyy",
@@ -1673,7 +2171,11 @@
             "fundedBy": "4PktsUAYMGsu5hC7PmAnKgBsf8ZUeysu52SL3ZnBKW91",
             "fundedByTx": "52svULRX8UWWtyoSiLvt48tGN4TGJm9uRW4C3zCbczpk6q7cP8C9pScrxnk53C8pqxjagevyGgnC4JxLxoGBVYFZ",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           }
         ]
       },
@@ -1683,7 +2185,7 @@
         "holdersEnd": 58042,
         "holdersChangePct": -0.22175998349693143,
         "supplyChangePct": -0.029195625790846592,
-        "priceDrawdownPct": -62.6163519633585,
+        "priceDrawdownPct": -65.31383961452065,
         "historyDaysCount": 29,
         "candleCount": 297,
         "historySeries": [
@@ -2100,24 +2602,25 @@
             "open": 0.0006312133,
             "high": 0.00069181394,
             "low": 0.0006312133,
-            "close": 0.00069181394,
-            "volume": 0.2937017250998384
+            "close": 0.0006418948,
+            "volume": 0.5588803296487779
           }
         ]
       },
-      "snapshotSha256": "5acc1d68eaf43a34e1e3905024a53b73e153973c2a297f7b76fe786efc689434"
+      "snapshotSha256": "964bdbea8f1c168a3e053ed479197708b17ed9949c84b61333421558714192d4"
     },
     "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH": {
       "key": "USDG",
       "mint": "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH",
       "symbol": "USDG",
       "name": "Global Dollar",
-      "capturedAtUtc": "2026-12-24T06:19:17.143Z",
+      "capturedAtUtc": "2026-12-24T07:09:19.806Z",
       "dataMode": "hybrid-solscan",
+      "quoteMode": "live-jupiter",
       "endpointsCalled": [
         "solscan:/v2.0/token/statistic",
-        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/meta",
+        "solscan:/v2.0/token/holders",
         "solscan:/v2.0/token/defi/activities",
         "solscan:/v2.0/token/historical-data",
         "solscan:/v2.0/account/metadata/multi",
@@ -2128,15 +2631,15 @@
       "signalsCompleted": 15,
       "signalsTotal": 16,
       "walletClusters": {
-        "verdict": "UNAVAILABLE",
-        "headline": "Insufficient funder telemetry (funder 2/5, timing 0/5 — fail-closed)",
+        "verdict": "INDEPENDENT_PASS",
+        "headline": "5 top wallets inspected (funder 2/5, CEX-filtered 2, timing 0/5): no shared-funder or <=30-slot co-buy links detected",
         "hasTelemetry": true,
         "analyzedWalletCount": 5,
         "effectiveActorCount": 5,
         "atMostEffectiveActors": 5,
         "collapseRatio": 0,
-        "rawHhi": 748,
-        "effectiveHhi": 748,
+        "rawHhi": 743,
+        "effectiveHhi": 743,
         "hhiDelta": 0,
         "walletsWithFunder": 2,
         "walletsWithTiming": 0,
@@ -2163,6 +2666,7 @@
             "token_creator"
           ],
           "isSerialCreator": false,
+          "isRegulatedIssuer": true,
           "activeAgeDays": 718,
           "creatorIsPublicInfra": false,
           "creatorFundedBy": null,
@@ -2171,6 +2675,7 @@
           "creatorIgnoredPublicFunderLabel": "Paxos Hot Wallet (fr6yQ)",
           "creatorInTopHolders": false,
           "creatorHoldingPct": 0,
+          "creatorFundedPdas": [],
           "directFundedHolders": [],
           "sharedFunderHolders": [],
           "linkedHolderCount": 0,
@@ -2183,51 +2688,72 @@
           ]
         },
         "clusters": [],
+        "edges": [],
         "nodes": [
           {
             "wallet": "6427KSfRCUURDHsNir5GBJhdSYPLi1nfxAtTv4PVpJxF",
             "short": "6427KS...pJxF",
-            "pct": 22.83,
+            "pct": 22.75,
             "fundedBy": null,
             "fundedByTx": "3ohqJUdxW9m7mf1pJn8ivXZT5rvhJ3Aykhejsnsxjayh5ox9m9GFieTqzpxsHe3SoE19gbrFr56k5BNcEfKUd4TZ",
             "ignoredFunder": "4xLpwxgYuPwPvtQjE94RLS4WZ4aD8NJYYKr2AJk99Qdg",
-            "ignoredFunderLabel": "Robinhood Hot Wallet (4xLpw)"
+            "ignoredFunderLabel": "Robinhood Hot Wallet (4xLpw)",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "CNjSpQtg8qY6JDfPscbq5obbMgMG2NbumFQxEMESbp91",
             "short": "CNjSpQ...bp91",
-            "pct": 12.12,
+            "pct": 12.07,
             "fundedBy": "4FbZPuzVQNy9rSXtxJf3eoMRtXCfU8By5DT8yB4tQMpU",
             "fundedByTx": "3nJpLk6DmyiA3SCL6iwm2qywCDtuMz1T76LernU3odXRY2GLbVWt9rXQ55gGKMm3zdTE8DdawsvNH7EsXfac5pC1",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "BUiDjJqdPHSzCneZdXRnM3HpZf59Q7f5qcuPk8UnBtaV",
             "short": "BUiDjJ...BtaV",
-            "pct": 8.24,
+            "pct": 8.21,
             "fundedBy": null,
             "fundedByTx": "Vb43sZewzJbUHMUtp114eu74wcrQooRDrRXxWi7K8dbmbzdYPLRizgzEvMXYTCpZHNzSVc54f9wrpuzHht5nWty",
             "ignoredFunder": "6LY1JzAFVZsP2a2xKrtU6znQMQ5h4i7tocWdgrkZzkzF",
-            "ignoredFunderLabel": "Kraken Hot Wallet (6LY1J)"
+            "ignoredFunderLabel": "Kraken Hot Wallet (6LY1J)",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "8anxfyoftY9hPwxdvReet2beFS2HXjcXraPEamo4nGyB",
             "short": "8anxfy...nGyB",
-            "pct": 3.1,
+            "pct": 3.09,
             "fundedBy": null,
             "fundedByTx": null,
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": false,
+            "ownerType": "unverified-pda",
+            "pdaKind": "signer-only",
+            "label": null
           },
           {
             "wallet": "CGjS5HnfZcLZDA9ZU3TAqqgjt2xceE8Xr7PXoHmeGrdk",
             "short": "CGjS5H...Grdk",
-            "pct": 1.66,
+            "pct": 1.65,
             "fundedBy": "9P4fsCbHUExAaS2qC8oVYqfg6Y9oWFcX7YpCw2tiaXiz",
             "fundedByTx": "3Bp4JtuFtCuq1Rhi5rxQfpm5VeecCmavT526CoAjm92eSQ4MnNtAFfiAzS2Lg8RYFG4v2EVZ3mzHqvXbjKFMRXCS",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           }
         ]
       },
@@ -2237,7 +2763,7 @@
         "holdersEnd": 32326,
         "holdersChangePct": 10.060944469034082,
         "supplyChangePct": -35.496204428146946,
-        "priceDrawdownPct": -0.16009667691087523,
+        "priceDrawdownPct": -0.16386999926231866,
         "historyDaysCount": 29,
         "candleCount": 358,
         "historySeries": [
@@ -2423,7 +2949,7 @@
             "high": 1.0017177,
             "low": 0.9992915,
             "close": 1.00014,
-            "volume": 68851383.73709747
+            "volume": 68851383.73709744
           },
           {
             "time": 202611260000,
@@ -2431,7 +2957,7 @@
             "high": 1.0089107,
             "low": 0.99928427,
             "close": 1.0001057,
-            "volume": 12118116.751075808
+            "volume": 12118116.751075812
           },
           {
             "time": 202611270000,
@@ -2447,7 +2973,7 @@
             "high": 1.0010434,
             "low": 0.99812514,
             "close": 1.0000802,
-            "volume": 6909482.052720878
+            "volume": 6909482.0527208755
           },
           {
             "time": 202611290000,
@@ -2455,7 +2981,7 @@
             "high": 1.0021998,
             "low": 0.99913615,
             "close": 1.0000906,
-            "volume": 11488311.504913526
+            "volume": 11488311.50491353
           },
           {
             "time": 202611300000,
@@ -2471,7 +2997,7 @@
             "high": 1.0078818,
             "low": 0.9982774,
             "close": 1.0003098,
-            "volume": 18593254.5624643
+            "volume": 18593254.562464297
           },
           {
             "time": 202612020000,
@@ -2479,7 +3005,7 @@
             "high": 1.0010395,
             "low": 0.99578226,
             "close": 1.0003102,
-            "volume": 22861260.536056116
+            "volume": 22861260.53605612
           },
           {
             "time": 202612030000,
@@ -2503,7 +3029,7 @@
             "high": 1.0023218,
             "low": 0.9798878,
             "close": 1.0003102,
-            "volume": 78164569.82528156
+            "volume": 78164569.82528159
           },
           {
             "time": 202612060000,
@@ -2527,7 +3053,7 @@
             "high": 1.0035415,
             "low": 0.99843603,
             "close": 1.0001646,
-            "volume": 15262387.279770672
+            "volume": 15262387.279770669
           },
           {
             "time": 202612090000,
@@ -2535,7 +3061,7 @@
             "high": 1.0016056,
             "low": 0.99716663,
             "close": 1.0004205,
-            "volume": 21857682.568870258
+            "volume": 21857682.568870254
           },
           {
             "time": 202612100000,
@@ -2551,7 +3077,7 @@
             "high": 1.001322,
             "low": 0.9968272,
             "close": 1.0004025,
-            "volume": 13217658.097297397
+            "volume": 13217658.097297393
           },
           {
             "time": 202612120000,
@@ -2559,7 +3085,7 @@
             "high": 1.0033742,
             "low": 0.9981617,
             "close": 1.000115,
-            "volume": 12138968.46368226
+            "volume": 12138968.463682262
           },
           {
             "time": 202612130000,
@@ -2583,7 +3109,7 @@
             "high": 1.0014379,
             "low": 0.9991761,
             "close": 1.0001506,
-            "volume": 27831418.028855506
+            "volume": 27831418.028855503
           },
           {
             "time": 202612160000,
@@ -2591,7 +3117,7 @@
             "high": 1.0118364,
             "low": 0.9981248,
             "close": 1.000844,
-            "volume": 19364232.66416584
+            "volume": 19364232.664165843
           },
           {
             "time": 202612170000,
@@ -2599,7 +3125,7 @@
             "high": 1.0018312,
             "low": 0.99810284,
             "close": 1.0002083,
-            "volume": 15066669.885164736
+            "volume": 15066669.885164732
           },
           {
             "time": 202612180000,
@@ -2615,7 +3141,7 @@
             "high": 1.0130981,
             "low": 0.9984617,
             "close": 1.0000801,
-            "volume": 16095536.633868432
+            "volume": 16095536.63386843
           },
           {
             "time": 202612200000,
@@ -2631,7 +3157,7 @@
             "high": 1.0025079,
             "low": 0.99946815,
             "close": 1.0001808,
-            "volume": 31024789.77515222
+            "volume": 31024789.775152214
           },
           {
             "time": 202612220000,
@@ -2654,36 +3180,37 @@
             "open": 1.0001876,
             "high": 1.0085405,
             "low": 0.9908447,
-            "close": 1.0001659,
-            "volume": 8291317.8828812875
+            "close": 1.0001281,
+            "volume": 10643833.458694573
           }
         ]
       },
-      "snapshotSha256": "a618c9f75a99ced497c22ecdd7d6fa348a079d8568a1f8234280840c3074f8e9"
+      "snapshotSha256": "ae3c5ed0612527959309353901155fd0461830b7d08b56dbb6508ce196373a7e"
     },
     "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh": {
       "key": "NVDAX",
       "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
       "symbol": "NVDAx",
       "name": "NVIDIA xStock",
-      "capturedAtUtc": "2026-12-24T06:19:17.143Z",
+      "capturedAtUtc": "2026-12-24T07:09:19.806Z",
       "dataMode": "hybrid-solscan",
+      "quoteMode": "live-jupiter",
       "endpointsCalled": [
+        "solscan:/v2.0/token/meta",
         "solscan:/v2.0/token/statistic",
         "solscan:/v2.0/token/holders",
-        "solscan:/v2.0/token/meta",
         "solscan:/v2.0/token/defi/activities",
         "solscan:/v2.0/token/historical-data",
         "solscan:/v2.0/account/metadata/multi",
         "solscan:/v2.0/token/price-ohlcv"
       ],
-      "riskScore": 53,
-      "riskTier": "HIGH",
+      "riskScore": 48,
+      "riskTier": "ELEVATED",
       "signalsCompleted": 15,
       "signalsTotal": 16,
       "walletClusters": {
         "verdict": "INDEPENDENT_PASS",
-        "headline": "4 top wallets inspected (funder 2/4, timing 0/4): no shared-funder or <=30-slot co-buy links detected",
+        "headline": "4 top wallets inspected (funder 2/4, CEX-filtered 2, timing 0/4): no shared-funder or <=30-slot co-buy links detected",
         "hasTelemetry": true,
         "analyzedWalletCount": 4,
         "effectiveActorCount": 4,
@@ -2717,6 +3244,7 @@
             "serial_token_creator"
           ],
           "isSerialCreator": true,
+          "isRegulatedIssuer": true,
           "activeAgeDays": 578,
           "creatorIsPublicInfra": false,
           "creatorFundedBy": null,
@@ -2725,18 +3253,20 @@
           "creatorIgnoredPublicFunderLabel": "Coinbase Hot Wallet 3",
           "creatorInTopHolders": true,
           "creatorHoldingPct": 13.36,
+          "creatorFundedPdas": [],
           "directFundedHolders": [],
           "sharedFunderHolders": [],
           "linkedHolderCount": 0,
-          "linkedPct": 13.36,
+          "linkedPct": 0,
           "detected": false,
-          "severity": "WARN",
+          "severity": "NONE",
           "proofTxs": [
             "5CULVqvsANQNjmDGwLRGonD4cbFK9FL92Euat4wuorXVRCAL8qdLfZgPATuLwaaxq4hXrpc2kpi43693Smfic2H1",
             "2ceHkjg52C6q2PxpHyUHM6D4zaL9sq3jUuUHR3WzeDdMedWqm1ndtZKq7LKUR3PZRphkVPEPyY7D2tMKyU2AjYPn"
           ]
         },
         "clusters": [],
+        "edges": [],
         "nodes": [
           {
             "wallet": "3x86a8mi6ryFNYjAr822YSh6KRGq1YGBJLxoUjx2VUYh",
@@ -2745,7 +3275,11 @@
             "fundedBy": "5PX1SGx4RN9Bb5qA3jTpE1RbZNEwV2cgQjcfxnFoc2uV",
             "fundedByTx": "4s3MFDzunuUvEnKAMK8oJXMXeHS6Dy9cwh19NLbMUw3PVWCCyrBhkwpGJ5C3fLqXDv8ALREoYUe2g9Tw9KD2PrtV",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "S7vYFFWH6BjJyEsdrPQpqpYTqLTrPRK6KW3VwsJuRaS",
@@ -2754,7 +3288,11 @@
             "fundedBy": null,
             "fundedByTx": "2ceHkjg52C6q2PxpHyUHM6D4zaL9sq3jUuUHR3WzeDdMedWqm1ndtZKq7LKUR3PZRphkVPEPyY7D2tMKyU2AjYPn",
             "ignoredFunder": "D89hHJT5Aqyx1trP6EnGY9jJUB3whgnq3aUvvCqedvzf",
-            "ignoredFunderLabel": "Coinbase Hot Wallet 3"
+            "ignoredFunderLabel": "Coinbase Hot Wallet 3",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "9U76mo3WuP28s4kYJ9CMH1CiQh6Ph3r5Zg5awZM5vMQd",
@@ -2763,7 +3301,11 @@
             "fundedBy": "C2bZeWYEXDmHpsV723TY8xyNcj533DLukeSirH7Gd6Rb",
             "fundedByTx": "4kqHpdcydSZf9yuw7NPN4mpGTrsSD6HyVV8Tja2ToQdE6ejKnojJSjZBtyxhcLEiodMsfJyCTrwfLyk85RMqSJhr",
             "ignoredFunder": null,
-            "ignoredFunderLabel": null
+            "ignoredFunderLabel": null,
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           },
           {
             "wallet": "77ZFQ2xN6Ykfs163NiP5NhiBieH1DM3PGxNDS73ynqLB",
@@ -2772,7 +3314,11 @@
             "fundedBy": null,
             "fundedByTx": "4XNFNdtpoqv2KvwrjFgBuqWPSanBTyxsJehRvkEqzJnxRTBnnsnAeqAomyT6Bw4metF8X2A4SSyZJUuGjqWkhDZG",
             "ignoredFunder": "iGdFcQoyR2MwbXMHQskhmNsqddZ6rinsipHc4TNSdwu",
-            "ignoredFunderLabel": "Bybit Wallet 10"
+            "ignoredFunderLabel": "Bybit Wallet 10",
+            "ownerOnCurve": true,
+            "ownerType": "eoa-wallet",
+            "pdaKind": null,
+            "label": null
           }
         ]
       },
@@ -2782,7 +3328,7 @@
         "holdersEnd": 251437,
         "holdersChangePct": 4.782007151132263,
         "supplyChangePct": 47.77553008365399,
-        "priceDrawdownPct": -41.57654442672394,
+        "priceDrawdownPct": -41.55767636255654,
         "historyDaysCount": 29,
         "candleCount": 358,
         "historySeries": [
@@ -2976,7 +3522,7 @@
             "high": 153.81499,
             "low": 148.25882,
             "close": 150.72943,
-            "volume": 10504233.514349742
+            "volume": 10504233.514349744
           },
           {
             "time": 202611270000,
@@ -2984,7 +3530,7 @@
             "high": 157.98712,
             "low": 145.73207,
             "close": 149.18237,
-            "volume": 19378913.31497545
+            "volume": 19378913.314975448
           },
           {
             "time": 202611280000,
@@ -2992,7 +3538,7 @@
             "high": 149.91687,
             "low": 146.76004,
             "close": 148.22525,
-            "volume": 5437737.40428051
+            "volume": 5437737.404280508
           },
           {
             "time": 202611290000,
@@ -3008,7 +3554,7 @@
             "high": 153.58345,
             "low": 146.49332,
             "close": 152.90753,
-            "volume": 16131260.916757839
+            "volume": 16131260.916757843
           },
           {
             "time": 202612010000,
@@ -3024,7 +3570,7 @@
             "high": 157.26387,
             "low": 149.87848,
             "close": 150.37247,
-            "volume": 13137496.827743048
+            "volume": 13137496.827743046
           },
           {
             "time": 202612030000,
@@ -3032,7 +3578,7 @@
             "high": 153.39008,
             "low": 145.35823,
             "close": 150.00308,
-            "volume": 21213482.044241983
+            "volume": 21213482.044241987
           },
           {
             "time": 202612040000,
@@ -3040,7 +3586,7 @@
             "high": 151.38235,
             "low": 133.50105,
             "close": 134.3128,
-            "volume": 18832561.12773828
+            "volume": 18832561.127738275
           },
           {
             "time": 202612050000,
@@ -3048,7 +3594,7 @@
             "high": 135.31947,
             "low": 130.78574,
             "close": 133.77605,
-            "volume": 9844168.098956522
+            "volume": 9844168.098956518
           },
           {
             "time": 202612060000,
@@ -3064,7 +3610,7 @@
             "high": 141.84642,
             "low": 127.016205,
             "close": 130.53177,
-            "volume": 9940130.691111691
+            "volume": 9940130.691111695
           },
           {
             "time": 202612080000,
@@ -3072,7 +3618,7 @@
             "high": 134.98697,
             "low": 129.13626,
             "close": 130.17738,
-            "volume": 9591955.708053987
+            "volume": 9591955.708053986
           },
           {
             "time": 202612090000,
@@ -3080,7 +3626,7 @@
             "high": 137.85222,
             "low": 126.031334,
             "close": 137.18123,
-            "volume": 21212921.661700204
+            "volume": 21212921.661700208
           },
           {
             "time": 202612100000,
@@ -3088,7 +3634,7 @@
             "high": 137.34747,
             "low": 124.973854,
             "close": 125.06853,
-            "volume": 12431997.01474485
+            "volume": 12431997.014744844
           },
           {
             "time": 202612110000,
@@ -3096,7 +3642,7 @@
             "high": 129.26973,
             "low": 123.15499,
             "close": 128.15651,
-            "volume": 8884568.079881182
+            "volume": 8884568.079881184
           },
           {
             "time": 202612120000,
@@ -3104,7 +3650,7 @@
             "high": 130.49521,
             "low": 126.51237,
             "close": 127.96995,
-            "volume": 2828387.5532807508
+            "volume": 2828387.5532807517
           },
           {
             "time": 202612130000,
@@ -3112,7 +3658,7 @@
             "high": 129.76933,
             "low": 127.29674,
             "close": 128.14577,
-            "volume": 2997555.3762946557
+            "volume": 2997555.376294655
           },
           {
             "time": 202612140000,
@@ -3120,7 +3666,7 @@
             "high": 129.90822,
             "low": 123.53047,
             "close": 124.31711,
-            "volume": 7972178.851751793
+            "volume": 7972178.851751795
           },
           {
             "time": 202612150000,
@@ -3128,7 +3674,7 @@
             "high": 125.161575,
             "low": 118.664856,
             "close": 119.0129,
-            "volume": 7019600.870639713
+            "volume": 7019600.870639714
           },
           {
             "time": 202612160000,
@@ -3160,7 +3706,7 @@
             "high": 143.76456,
             "low": 140.58443,
             "close": 140.99666,
-            "volume": 3766141.6497888616
+            "volume": 3766141.649788861
           },
           {
             "time": 202612200000,
@@ -3176,7 +3722,7 @@
             "high": 146.64807,
             "low": 139.39986,
             "close": 142.44524,
-            "volume": 9269977.527453404
+            "volume": 9269977.527453402
           },
           {
             "time": 202612220000,
@@ -3192,23 +3738,23 @@
             "high": 141.84418,
             "low": 133.05339,
             "close": 141.17987,
-            "volume": 8330921.728945834
+            "volume": 8330921.728945835
           },
           {
             "time": 202612240000,
             "open": 141.17987,
             "high": 141.29837,
             "low": 139.57764,
-            "close": 140.51555,
-            "volume": 1171160.3369897509
+            "close": 140.56093,
+            "volume": 1253430.7213900886
           }
         ]
       },
-      "snapshotSha256": "781d08b20353f8633c16d89b095b5fe8a198102a4bf6168cc3685efde3b05026"
+      "snapshotSha256": "eadc46f9ba0348e03db3fcc7ad298a3db27141dd5c76805f32ba0fd7ff76d54e"
     }
   },
   "radar": {
-    "scannedAt": "2026-12-24T06:19:33.708Z",
+    "scannedAt": "2026-12-24T07:09:37.739Z",
     "sourceMode": "live-solscan-l2",
     "endpointsCalled": [
       "solscan:/v2.0/token/trending",
@@ -3218,55 +3764,28 @@
       "raydium:/pools/info/mint",
       "jupiter:/tokens/v2/search",
       "rugcheck:/v1/tokens/:mint/report",
+      "solscan:/v2.0/token/meta",
       "solscan:/v2.0/token/statistic",
       "solscan:/v2.0/token/holders",
-      "solscan:/v2.0/token/meta",
       "solscan:/v2.0/token/defi/activities",
+      "solscan:/v2.0/token/historical-data",
       "solscan:/v2.0/account/metadata/multi",
       "solscan:/v2.0/token/price-ohlcv",
-      "solscan:/v2.0/token/historical-data"
+      "jupiter:/swap/v1/quote"
     ],
     "summary": {
       "scannedCount": 8,
       "failedCount": 0,
-      "cabalAlerts": 2,
-      "creatorLinkedCount": 1,
+      "cabalAlerts": 1,
+      "creatorLinkedCount": 0,
       "serialCreatorCount": 1,
       "taxTrapCount": 0,
-      "cexFalsePositivesFiltered": 9,
-      "criticalOrBlockCount": 3
+      "cexFalsePositivesFiltered": 6,
+      "criticalOrBlockCount": 2
     },
     "items": [
       {
         "rank": 1,
-        "mint": "CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp",
-        "symbol": "GTR",
-        "name": "GETTR Token",
-        "platform": null,
-        "riskScore": 38,
-        "riskTier": "ELEVATED",
-        "verdict": "BLOCK",
-        "isToken2022": false,
-        "activeFeeBps": 0,
-        "cabalVerdict": "CABAL_ALERT",
-        "collapsePct": 0,
-        "effectiveActorCount": 8,
-        "analyzedWalletCount": 8,
-        "excludedPublicFunderCount": 0,
-        "excludedPublicWalletCount": 0,
-        "excludedPublicFunders": [],
-        "creatorLinked": true,
-        "isSerialCreator": false,
-        "creator": "7cjjMgKTfEp7MrLEeX2fopZwUY5wWQV5xVzQgmu6QHtF",
-        "createTx": "55jWNEbdp3EuweRWSSdRUvuox7zSUep6kXEPAR5MHP3fP24Ze5adaE1baWHT3RCu3bJ3FdgXsHdgnjygZAPTsuZD",
-        "liquidityUsd": 1933403,
-        "volume24hUsd": 672751,
-        "price24hChangePct": 64.47,
-        "topProofTx": "55jWNEbdp3EuweRWSSdRUvuox7zSUep6kXEPAR5MHP3fP24Ze5adaE1baWHT3RCu3bJ3FdgXsHdgnjygZAPTsuZD",
-        "headline": "CREATOR-LINKED CABAL: deployer 7cjjMg...QHtF directly funded 1 top holder(s) (87.56% combined supply)"
-      },
-      {
-        "rank": 2,
         "mint": "3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump",
         "symbol": "KolMas",
         "name": "KolMas",
@@ -3277,8 +3796,8 @@
         "isToken2022": true,
         "activeFeeBps": 0,
         "cabalVerdict": "CABAL_ALERT",
-        "collapsePct": 89,
-        "effectiveActorCount": 1,
+        "collapsePct": 67,
+        "effectiveActorCount": 3,
         "analyzedWalletCount": 9,
         "excludedPublicFunderCount": 0,
         "excludedPublicWalletCount": 0,
@@ -3287,19 +3806,54 @@
         "isSerialCreator": true,
         "creator": "Gn6NbX4dTyXrVLjSkd2Virq4iNfxtqz2JBG8iDNWdf8G",
         "createTx": "WxP5JMxXwXzmW4fsSDFePTGpUziJMyR79B2HpPFtcDVi51TNDWarckBvz5UU4bzcE8FELaPt9JkCqTQid5vdnWj",
-        "liquidityUsd": 63339,
-        "volume24hUsd": 1273141,
-        "price24hChangePct": 26646.18,
+        "liquidityUsd": 50030,
+        "volume24hUsd": 1672618,
+        "price24hChangePct": 18629.64,
+        "quoteMode": "live-jupiter",
+        "creatorFundedPdaCount": 0,
         "topProofTx": "WxP5JMxXwXzmW4fsSDFePTGpUziJMyR79B2HpPFtcDVi51TNDWarckBvz5UU4bzcE8FELaPt9JkCqTQid5vdnWj",
-        "headline": "9 top wallets collapse into 1 independent actors (9 wallets = 3.15% supply)"
+        "headline": "9 top wallets collapse into 3 independent actors (7 wallets = 2.24% supply)"
+      },
+      {
+        "rank": 2,
+        "mint": "AZsHEMXd36Bj1EMNXhowJajpUXzrKcK57wW4ZGXVa7yR",
+        "symbol": "GUAC",
+        "name": "Guacamole",
+        "platform": null,
+        "riskScore": 31,
+        "riskTier": "ELEVATED",
+        "verdict": "LIMIT",
+        "isToken2022": false,
+        "activeFeeBps": 0,
+        "cabalVerdict": "COORDINATED_OBSERVATION",
+        "collapsePct": 13,
+        "effectiveActorCount": 7,
+        "analyzedWalletCount": 8,
+        "excludedPublicFunderCount": 2,
+        "excludedPublicWalletCount": 2,
+        "excludedPublicFunders": [
+          "Binance.us Hot Wallet",
+          "MEXC"
+        ],
+        "creatorLinked": false,
+        "isSerialCreator": false,
+        "creator": "EjJxmSmbBdYu8Qu2PcpK8UUnBAmFtGEJpWFPrQqHgUNC",
+        "createTx": "5D6Jy1g73diDkRJx6iY7V29pNgbFcGoxxvAHmSTUny6rsBWuLLBu3qgbNDSpG7EQgShi8ef1CNCz7PnSidxvKzXq",
+        "liquidityUsd": 253398,
+        "volume24hUsd": 1033939,
+        "price24hChangePct": 110.19,
+        "quoteMode": "live-jupiter",
+        "creatorFundedPdaCount": 0,
+        "topProofTx": "5D6Jy1g73diDkRJx6iY7V29pNgbFcGoxxvAHmSTUny6rsBWuLLBu3qgbNDSpG7EQgShi8ef1CNCz7PnSidxvKzXq",
+        "headline": "2 coordinated wallets detected (3.67% supply; 8 wallets -> 7 independent actors)"
       },
       {
         "rank": 3,
-        "mint": "2NxoNMWcxjCq7bbj3QyF2gCSB9EUyhewXuUHvbH7DNrd",
+        "mint": "9KBNjWVQHwagugZdMvVGhxeQv7DZ7e2Us3oKJK7n8ZQP",
         "symbol": "TODOZZY",
         "name": "TODOZZY",
         "platform": "pumpfun",
-        "riskScore": 52,
+        "riskScore": 60,
         "riskTier": "HIGH",
         "verdict": "BLOCK",
         "isToken2022": true,
@@ -3314,45 +3868,46 @@
         "creatorLinked": false,
         "isSerialCreator": false,
         "creator": "5ceUX9XvKPw22cSvBwQshr53PsuAMm5b8odZ1wPoNzmD",
-        "createTx": "4KL7V2SUqcvC54CysqyyYC7o2hntrUZMYzziFNtPS5rZhoMVMLPHVpqR6jvrLvJ4mqmMmeBSUQ1JbW5hFpGoy9Yg",
-        "liquidityUsd": 40799,
-        "volume24hUsd": 194356,
-        "price24hChangePct": 1001.46,
-        "topProofTx": "4KL7V2SUqcvC54CysqyyYC7o2hntrUZMYzziFNtPS5rZhoMVMLPHVpqR6jvrLvJ4mqmMmeBSUQ1JbW5hFpGoy9Yg",
-        "headline": "9 top wallets inspected (funder 9/9, timing 2/9): no shared-funder or <=30-slot co-buy links detected"
+        "createTx": "2d1cEPnNxnwXYhQdyxoHM8XDpaar646ksZEQzQk3JHffQta6y6PhYYPaqH1zeibGP49BTtJuJaB2fkjU2kcdrkgc",
+        "liquidityUsd": 30419,
+        "volume24hUsd": 113684,
+        "price24hChangePct": 468.07,
+        "quoteMode": "live-jupiter",
+        "creatorFundedPdaCount": 0,
+        "topProofTx": "2d1cEPnNxnwXYhQdyxoHM8XDpaar646ksZEQzQk3JHffQta6y6PhYYPaqH1zeibGP49BTtJuJaB2fkjU2kcdrkgc",
+        "headline": "9 top wallets inspected (funder 9/9, CEX-filtered 0, timing 1/9): no shared-funder or <=30-slot co-buy links detected"
       },
       {
         "rank": 4,
-        "mint": "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump",
-        "symbol": "JUNE",
-        "name": "JUNE",
-        "platform": "pumpfun",
-        "riskScore": 42,
+        "mint": "METAwkXcqyXKy1AtsSgJ8JiUHwGCafnZL38n3vYmeta",
+        "symbol": "META",
+        "name": "MetaDAO",
+        "platform": null,
+        "riskScore": 44,
         "riskTier": "ELEVATED",
         "verdict": "LIMIT",
-        "isToken2022": true,
+        "isToken2022": false,
         "activeFeeBps": 0,
-        "cabalVerdict": "UNAVAILABLE",
+        "cabalVerdict": "INDEPENDENT_PASS",
         "collapsePct": 0,
-        "effectiveActorCount": 9,
-        "analyzedWalletCount": 9,
-        "excludedPublicFunderCount": 4,
-        "excludedPublicWalletCount": 8,
+        "effectiveActorCount": 7,
+        "analyzedWalletCount": 7,
+        "excludedPublicFunderCount": 1,
+        "excludedPublicWalletCount": 1,
         "excludedPublicFunders": [
-          "ChangeNow: Hot Wallet 1",
-          "Gate Hot Wallet (u6PJ8)",
-          "SideShift: Hot Wallet",
-          "Relay: Solver"
+          "Coinbase 1"
         ],
         "creatorLinked": false,
         "isSerialCreator": false,
-        "creator": "CznPgJz4AzXm64D3seXvHUHymkFZzK4HkDhNivfbUMRV",
-        "createTx": "3VBYixLBGBuc5SsM22wBwnYhP5EHtepjiQ2NeUhkijVAurbgqWmL2NjnPmjLRSFVuWjFo56JFeCo2cxktCTdUCa6",
-        "liquidityUsd": 81449,
-        "volume24hUsd": 1149498,
-        "price24hChangePct": 928.86,
-        "topProofTx": "3VBYixLBGBuc5SsM22wBwnYhP5EHtepjiQ2NeUhkijVAurbgqWmL2NjnPmjLRSFVuWjFo56JFeCo2cxktCTdUCa6",
-        "headline": "Wallet-cluster forensics inconclusive (8/9 funded via public CEX/bridge hot wallets: ChangeNow: Hot Wallet 1, Gate Hot Wallet (u6PJ8), SideShift: Hot Wallet, Relay: Solver — 0 false Sybil merges)"
+        "creator": "613BRiXuAEn7vibs2oAYzpGW9fXgjzDNuFMM4wPzLdY",
+        "createTx": "cdrJcWC37k9UEVHBoUGQ1JGcqHBiRnKPAxPZLLyiG9dQUEdSmWNXLBNvnpemLT3WuxoiwRPEPkysKJyCdq3pZxU",
+        "liquidityUsd": 1916904,
+        "volume24hUsd": 1414670,
+        "price24hChangePct": 80.23,
+        "quoteMode": "live-jupiter",
+        "creatorFundedPdaCount": 0,
+        "topProofTx": "cdrJcWC37k9UEVHBoUGQ1JGcqHBiRnKPAxPZLLyiG9dQUEdSmWNXLBNvnpemLT3WuxoiwRPEPkysKJyCdq3pZxU",
+        "headline": "7 top wallets inspected (funder 6/7, CEX-filtered 1, timing 0/7): no shared-funder or <=30-slot co-buy links detected"
       },
       {
         "rank": 5,
@@ -3380,19 +3935,21 @@
         "isSerialCreator": false,
         "creator": "8VujHGHzNXcV5yGUvCZwgxEAdFHKfttYbKHqNTxUBZoj",
         "createTx": "3YGKtbHnqS1oXxzfa1aUsZ3ZLyh5BojsLRCsJap5fknVpk1DBkonryA8F3ehui3aZyL1NazhG7XRjXd9vrtkea2K",
-        "liquidityUsd": 89526,
-        "volume24hUsd": 1210530,
-        "price24hChangePct": 364.86,
+        "liquidityUsd": 88684,
+        "volume24hUsd": 1233762,
+        "price24hChangePct": 387.24,
+        "quoteMode": "live-jupiter",
+        "creatorFundedPdaCount": 0,
         "topProofTx": "3YGKtbHnqS1oXxzfa1aUsZ3ZLyh5BojsLRCsJap5fknVpk1DBkonryA8F3ehui3aZyL1NazhG7XRjXd9vrtkea2K",
-        "headline": "8 top wallets inspected (funder 4/8, timing 0/8): no shared-funder or <=30-slot co-buy links detected"
+        "headline": "8 top wallets inspected (funder 4/8, CEX-filtered 3, timing 0/8): no shared-funder or <=30-slot co-buy links detected"
       },
       {
         "rank": 6,
-        "mint": "QTXLHxHwcNq2DEJ1FVvoTatuajZAisdg6oYDCzypump",
-        "symbol": "E",
-        "name": "Challng Accptd",
+        "mint": "jyvwyccgffV4eEJfh8guspNe3kjJ2npi1Ta42y1pump",
+        "symbol": "WHATX",
+        "name": "You Lost Me at X",
         "platform": "pumpfun",
-        "riskScore": 42,
+        "riskScore": 34,
         "riskTier": "ELEVATED",
         "verdict": "LIMIT",
         "isToken2022": true,
@@ -3407,12 +3964,14 @@
         "creatorLinked": false,
         "isSerialCreator": false,
         "creator": "AmuAa1DmzUdrRf7L95iC1CW1oojPhWzsUkxSN4JeYXPT",
-        "createTx": "2Hqdm7gP4buR9zX86r9xpqukXzMfVMTtSC82paydmvf8yK8DZqy4JVSDsg9r1pxaxmxgDU7PW4FtuHUb7SoWJbpZ",
-        "liquidityUsd": 50190,
-        "volume24hUsd": 597295,
-        "price24hChangePct": 26.32,
-        "topProofTx": "2Hqdm7gP4buR9zX86r9xpqukXzMfVMTtSC82paydmvf8yK8DZqy4JVSDsg9r1pxaxmxgDU7PW4FtuHUb7SoWJbpZ",
-        "headline": "9 top wallets inspected (funder 9/9, timing 1/9): no shared-funder or <=30-slot co-buy links detected"
+        "createTx": "hje1GzaVfefRGvLGZEj1e7cgJQciE5mv1r3Yu4gVPVxWX4sL6Qmv4bkLusLhpgQACcrPZWknWQLkbMDmD6WEMhp",
+        "liquidityUsd": 39176,
+        "volume24hUsd": 317559,
+        "price24hChangePct": 23.4,
+        "quoteMode": "live-jupiter",
+        "creatorFundedPdaCount": 0,
+        "topProofTx": "hje1GzaVfefRGvLGZEj1e7cgJQciE5mv1r3Yu4gVPVxWX4sL6Qmv4bkLusLhpgQACcrPZWknWQLkbMDmD6WEMhp",
+        "headline": "9 top wallets inspected (funder 9/9, CEX-filtered 0, timing 0/9): no shared-funder or <=30-slot co-buy links detected"
       },
       {
         "rank": 7,
@@ -3436,45 +3995,46 @@
         "isSerialCreator": false,
         "creator": "9PHxhMGarif8k8xsecw3ibRTD3gLqAjr5r87UBuo1k8v",
         "createTx": "2MniPMceppVHp2xastwZSupvZRVzLbKcXiiBvSq6uT452sZ1BqU614zNZQKXiSeyj9sWrvYwfMStVdsgqEgG6zWP",
-        "liquidityUsd": 110350,
-        "volume24hUsd": 598539,
-        "price24hChangePct": 263.27,
+        "liquidityUsd": 114264,
+        "volume24hUsd": 644916,
+        "price24hChangePct": 311.04,
+        "quoteMode": "live-jupiter",
+        "creatorFundedPdaCount": 0,
         "topProofTx": "2MniPMceppVHp2xastwZSupvZRVzLbKcXiiBvSq6uT452sZ1BqU614zNZQKXiSeyj9sWrvYwfMStVdsgqEgG6zWP",
-        "headline": "9 top wallets inspected (funder 9/9, timing 0/9): no shared-funder or <=30-slot co-buy links detected"
+        "headline": "9 top wallets inspected (funder 9/9, CEX-filtered 0, timing 0/9): no shared-funder or <=30-slot co-buy links detected"
       },
       {
         "rank": 8,
-        "mint": "AZsHEMXd36Bj1EMNXhowJajpUXzrKcK57wW4ZGXVa7yR",
-        "symbol": "GUAC",
-        "name": "Guacamole",
-        "platform": null,
-        "riskScore": 31,
+        "mint": "svd6AfM6VTQdQWvF81YXBGy1cSNYunPwdpxdUA9pump",
+        "symbol": "PRECIOUS",
+        "name": "The Lord of the Chips",
+        "platform": "pumpfun",
+        "riskScore": 34,
         "riskTier": "ELEVATED",
         "verdict": "LIMIT",
-        "isToken2022": false,
+        "isToken2022": true,
         "activeFeeBps": 0,
         "cabalVerdict": "INDEPENDENT_PASS",
         "collapsePct": 0,
-        "effectiveActorCount": 8,
-        "analyzedWalletCount": 8,
-        "excludedPublicFunderCount": 2,
-        "excludedPublicWalletCount": 2,
-        "excludedPublicFunders": [
-          "Binance.us Hot Wallet",
-          "MEXC"
-        ],
+        "effectiveActorCount": 9,
+        "analyzedWalletCount": 9,
+        "excludedPublicFunderCount": 0,
+        "excludedPublicWalletCount": 0,
+        "excludedPublicFunders": [],
         "creatorLinked": false,
         "isSerialCreator": false,
-        "creator": "EjJxmSmbBdYu8Qu2PcpK8UUnBAmFtGEJpWFPrQqHgUNC",
-        "createTx": "5D6Jy1g73diDkRJx6iY7V29pNgbFcGoxxvAHmSTUny6rsBWuLLBu3qgbNDSpG7EQgShi8ef1CNCz7PnSidxvKzXq",
-        "liquidityUsd": 250796,
-        "volume24hUsd": 1025528,
-        "price24hChangePct": 106.71,
-        "topProofTx": "5D6Jy1g73diDkRJx6iY7V29pNgbFcGoxxvAHmSTUny6rsBWuLLBu3qgbNDSpG7EQgShi8ef1CNCz7PnSidxvKzXq",
-        "headline": "8 top wallets inspected (funder 5/8, timing 0/8): no shared-funder or <=30-slot co-buy links detected"
+        "creator": "AmuAa1DmzUdrRf7L95iC1CW1oojPhWzsUkxSN4JeYXPT",
+        "createTx": "33VzXqZitkAXdFQ6LG3YXJPEdjjxsnqSU9MFZKU11DxYYHyRNmwFuxVPdX5gFC1ys7bA8NNqL4LZtHkHGnofsv4w",
+        "liquidityUsd": 77875,
+        "volume24hUsd": 727007,
+        "price24hChangePct": 10.38,
+        "quoteMode": "live-jupiter",
+        "creatorFundedPdaCount": 0,
+        "topProofTx": "33VzXqZitkAXdFQ6LG3YXJPEdjjxsnqSU9MFZKU11DxYYHyRNmwFuxVPdX5gFC1ys7bA8NNqL4LZtHkHGnofsv4w",
+        "headline": "9 top wallets inspected (funder 9/9, CEX-filtered 0, timing 1/9): no shared-funder or <=30-slot co-buy links detected"
       }
     ],
-    "radarSha256": "9e2d8fb4c7f2e895f460fe30be84d0912432557d180dad67d5b6056b0165166a"
+    "radarSha256": "c9553bab3de83b09dbd74556496266449d2ee82d1dd4cf026d3a0a596cadb67b"
   },
-  "packSha256": "4ab836116316a7b6f3ebb796e28388fac2eb321d1dd4fa6103f9e507b76381d0"
+  "packSha256": "b87fce7b2f2486acc79815594f2da7bdd785a47d4fa8f4e1bf39fe45749e8411"
 }

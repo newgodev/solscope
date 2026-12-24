@@ -11,9 +11,9 @@ import { canonicalJson, sha256Hex } from "./canonical.js";
 const MOCK_RADAR_ITEMS = Object.freeze([
   {
     rank: 1,
-    mint: "7xWashBotDemo11111111111111111111111111pump",
-    symbol: "SOLC",
-    name: "Solana WashBot Demo (Synthetic Fixture)",
+    mint: "7xTaxTrapDemo11111111111111111111111111pump",
+    symbol: "TAXC",
+    name: "Token-2022 TaxTrap Demo (Synthetic Fixture)",
     riskScore: 86,
     riskTier: "CRITICAL",
     verdict: "BLOCK",
@@ -78,7 +78,7 @@ function summarizeReportForRadar(trendItem, report) {
   const topCluster = clu.largestCluster || null;
   const topProofTx =
     (clu.creatorLink?.proofTxs && clu.creatorLink.proofTxs[0]) ||
-    (topCluster?.members || []).find((m) => m.fundedByTx)?.fundedByTx ||
+    (topCluster?.wallets || topCluster?.members || []).find((m) => m.fundedByTx)?.fundedByTx ||
     (clu.nodes || []).find((n) => n.fundedByTx)?.fundedByTx ||
     clu.creatorLink?.createTx ||
     null;
@@ -107,6 +107,8 @@ function summarizeReportForRadar(trendItem, report) {
     liquidityUsd: round2(report?.pools?.topPoolLiquidityUsd ?? trendItem.liquidityUsd),
     volume24hUsd: round2(report?.pools?.totalVolume24hUsd ?? trendItem.volume24hUsd),
     price24hChangePct: round2(trendItem.price24hChangePct),
+    quoteMode: (report?.slippage?.rows || []).some((r) => r.jupiterLive?.available) ? "live-jupiter" : "x*y=k-model",
+    creatorFundedPdaCount: (clu.creatorLink?.creatorFundedPdas || []).length,
     topProofTx,
     headline: clu.headline || report?.marketInsights?.plainSummary || verdict.verdict
   };
@@ -134,7 +136,8 @@ export async function runTrendingRadar({
   fetchTrending = fetchSolscanTrendingTokens,
   inspectFn = inspectToken
 } = {}) {
-  const safeLimit = Math.max(1, Math.min(15, Math.floor(Number(limit) || 8)));
+  const rawLimit = limit === undefined || limit === null || limit === "" ? 8 : Number(limit);
+  const safeLimit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(15, Math.floor(rawLimit))) : 8;
   const scannedAt = new Date().toISOString();
 
   if (mock) {
@@ -192,7 +195,14 @@ export async function runTrendingRadar({
     };
   }
 
-  const targets = (trending.items || []).slice(0, safeLimit);
+  const seenMints = new Set();
+  const targets = [];
+  for (const item of trending.items || []) {
+    if (!item?.mint || seenMints.has(item.mint)) continue;
+    seenMints.add(item.mint);
+    targets.push(item);
+    if (targets.length >= safeLimit) break;
+  }
   const results = [];
   const failures = [];
   const endpoints = new Set(trending.endpointsCalled || ["solscan:/v2.0/token/trending"]);
@@ -203,7 +213,10 @@ export async function runTrendingRadar({
       const idx = cursor++;
       const t = targets[idx];
       try {
-        const rep = await inspectFn(t.mint, { enableLiveQuotes, rpcUrl });
+        const rep = await Promise.race([
+          inspectFn(t.mint, { enableLiveQuotes, rpcUrl }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("Radar per-token timeout (12s)")), 12000))
+        ]);
         for (const ep of rep?.telemetry?.endpointsCalled || []) endpoints.add(ep);
         results.push(summarizeReportForRadar(t, rep));
       } catch (err) {
