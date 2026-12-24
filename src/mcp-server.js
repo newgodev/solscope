@@ -255,9 +255,11 @@ export function compactReportForMcp(report, tradeUsd = 1000) {
   };
 }
 
-export async function handleMcpRequest(msg, deps = {}) {
-  // v1.4.7 P1-6: Full JSON-RPC 2.0 batch support (suppressing response when all entries are notifications)
+export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
   if (Array.isArray(msg)) {
+    if (inBatch) {
+      return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Nested JSON-RPC 2.0 batches are not allowed" } };
+    }
     if (msg.length === 0) {
       return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 empty batch" } };
     }
@@ -266,7 +268,7 @@ export async function handleMcpRequest(msg, deps = {}) {
     }
     const results = [];
     for (const item of msg) {
-      const r = await handleMcpRequest(item, deps);
+      const r = await handleMcpRequest(item, deps, true);
       if (r !== null) results.push(r);
     }
     return results.length > 0 ? results : null;
@@ -310,7 +312,11 @@ export async function handleMcpRequest(msg, deps = {}) {
       case "tools/call": {
         const requestedName = msg.params?.name;
         const name = Object.hasOwn(MCP_TOOL_ALIASES, String(requestedName)) ? MCP_TOOL_ALIASES[requestedName] : requestedName;
-        const args = msg.params?.arguments || {};
+        const rawArgs = msg.params?.arguments;
+        if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
+          return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Invalid params: arguments must be a JSON object" } };
+        }
+        const args = rawArgs || {};
 
         if (name === "solscope_check_token") {
           if (!args.mint) throw new Error("Missing required argument: mint");
@@ -652,12 +658,22 @@ export function startMcpStdioServer(deps = {}) {
       if (buf.length === 0) return;
 
       if (looksLikeHeaderFrame(buf)) {
-        const sep = buf.indexOf("\r\n\r\n");
+        const crlfSep = buf.indexOf("\r\n\r\n");
+        const lfSep = buf.indexOf("\n\n");
+        let sep = -1;
+        let sepLen = 4;
+        if (crlfSep !== -1 && (lfSep === -1 || crlfSep < lfSep)) { sep = crlfSep; sepLen = 4; }
+        else if (lfSep !== -1) { sep = lfSep; sepLen = 2; }
         if (sep === -1) {
           if (buf.length > MCP_MAX_HEADER_BYTES) {
             buf = Buffer.alloc(0);
             writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "MCP header block exceeds 8 KiB limit" } }, true);
           }
+          return;
+        }
+        if (sep > MCP_MAX_HEADER_BYTES) {
+          buf = Buffer.alloc(0);
+          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "MCP header block exceeds 8 KiB limit" } }, true);
           return;
         }
         const headerStr = buf.subarray(0, sep).toString("utf8");
@@ -671,15 +687,30 @@ export function startMcpStdioServer(deps = {}) {
           const v = hl.slice(colon + 1).trim();
           if (k === "content-length") clValues.push(v);
         }
-        const bodyStart = sep + 4;
+        const bodyStart = sep + sepLen;
+        const discardRejectedFrameBody = () => {
+          let rest = buf.subarray(bodyStart);
+          let ws = 0;
+          while (ws < rest.length && (rest[ws] === 0x0d || rest[ws] === 0x0a)) ws++;
+          rest = rest.subarray(ws);
+          if (rest.length === 0) { buf = Buffer.alloc(0); return; }
+          if (looksLikeHeaderFrame(rest)) { buf = rest; return; }
+          const text = rest.toString("latin1");
+          const m = text.match(/\r?\n(?=[A-Za-z][A-Za-z0-9-]*\s*:)/);
+          if (m && m.index !== undefined) {
+            buf = rest.subarray(m.index + m[0].length);
+          } else {
+            buf = Buffer.alloc(0);
+          }
+        };
         if (malformedHeader || clValues.length !== 1 || !/^\d+$/.test(clValues[0])) {
-          buf = buf.subarray(bodyStart);
+          discardRejectedFrameBody();
           writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid or missing Content-Length header" } }, true);
           continue;
         }
         const len = Number(clValues[0]);
         if (!Number.isSafeInteger(len) || len <= 0 || len > MCP_MAX_FRAME_BYTES) {
-          buf = buf.subarray(bodyStart);
+          discardRejectedFrameBody();
           writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Content-Length ${clValues[0]} out of allowed range (1..${MCP_MAX_FRAME_BYTES})` } }, true);
           continue;
         }

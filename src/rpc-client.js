@@ -72,6 +72,16 @@ function redactSecretsInText(text, endpoint) {
   let out = String(text ?? "");
   const red = redactRpcUrl(endpoint);
   if (endpoint && red !== endpoint) out = out.split(endpoint).join(red);
+  try {
+    const u = new URL(String(endpoint || ""));
+    if (u.password && u.password.length >= 4) out = out.split(u.password).join("REDACTED");
+    for (const [, val] of u.searchParams.entries()) {
+      if (val && val.length >= 6) out = out.split(val).join("REDACTED");
+    }
+    for (const seg of u.pathname.split("/").filter(Boolean)) {
+      if (seg.length >= 16 && /[0-9]/.test(seg) && /[a-zA-Z]/.test(seg)) out = out.split(seg).join("REDACTED");
+    }
+  } catch {}
   return out;
 }
 
@@ -99,15 +109,31 @@ export function getRpcEndpoints(customRpcUrl, { allowPublicFallback = false } = 
  * @param {{ rpcUrl?: string, timeoutMs?: number, maxRetriesPerEndpoint?: number, skipBlockedMethods?: boolean }} [opts]
  */
 function isBlockedPrivateHost(hostname) {
-  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
-  if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true;
-  if (h === "::1" || h === "::" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("::ffff:")) return true;
+  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h === "metadata" || h === "metadata.google.internal" || h.endsWith(".internal")) return true;
+  if (h.includes(":")) {
+    if (
+      h === "::" || h === "::1" || h.startsWith("::ffff:") ||
+      /^::[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(h) ||
+      /^64:ff9b:/.test(h) || /^100::/.test(h) ||
+      /^fe[89ab][0-9a-f]:/.test(h) || /^f[cd][0-9a-f]{2}:/.test(h) || /^ff[0-9a-f]{2}:/.test(h) ||
+      /^0+:0+:0+:0+:0+:0+:0+:[01]$/.test(h)
+    ) return true;
+    return false;
+  }
   if (/^(0x[0-9a-f]+|0[0-7]+|\d+)$/.test(h)) return true;
   const parts = h.split(".");
   if (parts.length === 4 && parts.every((p) => /^(0x[0-9a-f]+|0[0-7]*|\d+)$/.test(p))) {
     const nums = parts.map((p) => (p.startsWith("0x") ? parseInt(p, 16) : p.length > 1 && p.startsWith("0") ? parseInt(p, 8) : parseInt(p, 10)));
-    const [a, b] = nums;
-    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) return true;
+    const [a, b, c] = nums;
+    if (
+      a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+      (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)
+    ) return true;
   }
   return false;
 }

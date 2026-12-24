@@ -472,9 +472,9 @@ export function verifyAuditBundle(bundle) {
   const errors = [];
   const layers = [];
   if (!bundle || typeof bundle !== "object") return { ok: false, bundleSha256Matches: false, brokenAt: "bundle", layers, errors: ["Bundle is not an object"] };
-  if (bundle.schema !== AUDIT_BUNDLE_SCHEMA) errors.push(`Unexpected schema "${bundle.schema}"`);
-  let prev = GENESIS_HASH;
   let brokenAt = null;
+  if (bundle.schema !== AUDIT_BUNDLE_SCHEMA) { errors.push(`Unexpected schema "${bundle.schema}"`); brokenAt = "schema"; }
+  let prev = GENESIS_HASH;
   const recomputed = [];
   AUDIT_LAYER_ORDER.forEach((name, index) => {
     let body;

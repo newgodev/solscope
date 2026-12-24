@@ -155,9 +155,25 @@ export function extractDecodedOutflow(decoded) {
           const counted = Boolean(to && from !== to);
           if (counted) solOut += lamports;
           solTransfers.push({ kind: "System::TransferWithSeed", from, to, lamports: lamports.toString(), countedAsOutflow: counted });
-        } else if (!KNOWN_SYSTEM_OPCODES.has(disc) || (disc === 0 && data.length < 52) || ((disc === 2 || disc === 5 || disc === 11) && data.length < 12)) {
+        } else if (
+          !KNOWN_SYSTEM_OPCODES.has(disc) ||
+          (disc === 0 && data.length < 52) ||
+          ((disc === 1 || disc === 6 || disc === 7) && data.length < 36) ||
+          ((disc === 2 || disc === 5 || disc === 11) && data.length < 12)
+        ) {
           unparsedSystemOpcodes.push(disc);
         }
+      }
+    } else if (ix.programId === STAKE_PROGRAM && data.length >= 4) {
+      const disc = readU32LE(data, 0);
+      if ((disc === 4 || disc === 3 || disc === 16 || disc === 17) && data.length >= 12) {
+        const lamports = readU64LE(data, 4);
+        const from = ix.accounts[0] || null;
+        const to = ix.accounts[1] || null;
+        const counted = Boolean(to && from !== to);
+        if (counted) solOut += lamports;
+        const kindMap = { 3: "Stake::Split", 4: "Stake::Withdraw", 16: "Stake::MoveStake", 17: "Stake::MoveLamports" };
+        solTransfers.push({ kind: kindMap[disc], from, to, lamports: lamports.toString(), countedAsOutflow: counted });
       }
     } else if (TOKEN_PROGRAMS.has(ix.programId) && data.length >= 9 && (data[0] === 3 || data[0] === 12)) {
       const checked = data[0] === 12;
@@ -172,7 +188,6 @@ export function extractDecodedOutflow(decoded) {
         decimals: checked && data.length >= 10 ? data[9] : null
       });
     } else if (ix.programId === TOKEN_2022_PROGRAM && data.length >= 19 && data[0] === 26 && data[1] === 1) {
-      // Token-2022 TransferFeeExtension::TransferCheckedWithFee (outer opcode 26, sub-opcode 1)
       const amount = readU64LE(data, 2);
       tokenTransfers.push({
         kind: "TransferCheckedWithFee",
@@ -181,7 +196,37 @@ export function extractDecodedOutflow(decoded) {
         destination: ix.accounts[2] || null,
         authority: ix.accounts[3] || null,
         amountRaw: amount.toString(),
-        decimals: data[10]
+        decimals: data[18]
+      });
+    } else if (ix.programId === TOKEN_2022_PROGRAM && data.length >= 2 && data[0] === 26 && (data[1] === 2 || data[1] === 3)) {
+      tokenTransfers.push({
+        kind: data[1] === 2 ? "WithdrawWithheldTokensFromMint" : "WithdrawWithheldTokensFromAccounts",
+        source: ix.accounts[0] || null,
+        mint: ix.accounts[0] || null,
+        destination: ix.accounts[1] || null,
+        authority: ix.accounts[2] || null,
+        amountRaw: "0",
+        decimals: null
+      });
+    } else if (ix.programId === TOKEN_2022_PROGRAM && data.length >= 1 && data[0] === 38) {
+      tokenTransfers.push({
+        kind: "WithdrawExcessLamports",
+        source: ix.accounts[0] || null,
+        mint: null,
+        destination: ix.accounts[1] || null,
+        authority: ix.accounts[2] || null,
+        amountRaw: "0",
+        decimals: null
+      });
+    } else if (ix.programId === TOKEN_2022_PROGRAM && data.length >= 2 && (data[0] === 27 || data[0] === 37 || data[0] === 42)) {
+      tokenTransfers.push({
+        kind: `Token2022::ConfidentialExt(${data[0]}/${data[1]})`,
+        source: ix.accounts[0] || null,
+        mint: ix.accounts[1] || null,
+        destination: ix.accounts[2] || ix.accounts[1] || null,
+        authority: ix.accounts[3] || null,
+        amountRaw: "0",
+        decimals: null
       });
     }
   }
@@ -416,7 +461,7 @@ export function decodeSolanaTransactionBytes(inputBytes) {
   const sigCountRes = readCompactU16(buf, pos);
   const sigCount = sigCountRes.value;
   pos = sigCountRes.offset;
-  if (sigCount > 64 || pos + sigCount * 64 >= buf.length) {
+  if (sigCount < 1 || sigCount > 64 || pos + sigCount * 64 >= buf.length) {
     throw new Error(`Invalid signature count (${sigCount}) for ${buf.length}-byte transaction`);
   }
 
@@ -459,8 +504,11 @@ export function decodeSolanaTransactionBytes(inputBytes) {
   const keyCountRes = readCompactU16(buf, pos);
   const keyCount = keyCountRes.value;
   pos = keyCountRes.offset;
-  if (keyCount > 256 || pos + keyCount * 32 + 32 > buf.length) {
+  if (keyCount < 1 || keyCount > 128 || pos + keyCount * 32 + 32 > buf.length) {
     throw new Error(`Invalid static account key count (${keyCount})`);
+  }
+  if (header.numRequiredSignatures < 1 || header.numRequiredSignatures !== sigCount || header.numRequiredSignatures > keyCount) {
+    throw new Error(`Invalid header.numRequiredSignatures (${header.numRequiredSignatures}) vs sigCount (${sigCount}) / keyCount (${keyCount})`);
   }
 
   const accountKeys = [];
@@ -475,7 +523,7 @@ export function decodeSolanaTransactionBytes(inputBytes) {
   const ixCountRes = readCompactU16(buf, pos);
   const ixCount = ixCountRes.value;
   pos = ixCountRes.offset;
-  if (ixCount > 128) throw new Error(`Invalid instruction count (${ixCount})`);
+  if (ixCount < 1 || ixCount > 64) throw new Error(`Invalid instruction count (${ixCount})`);
 
   const instructions = [];
   for (let i = 0; i < ixCount; i++) {
@@ -501,7 +549,8 @@ export function decodeSolanaTransactionBytes(inputBytes) {
   }
 
   const addressTableLookups = [];
-  if (version !== "legacy" && pos < buf.length) {
+  if (version !== "legacy") {
+    if (pos >= buf.length) throw new Error("Missing mandatory v0 addressTableLookups compact-u16 count");
     const lutCountRes = readCompactU16(buf, pos);
     const lutCount = lutCountRes.value;
     pos = lutCountRes.offset;
@@ -511,10 +560,12 @@ export function decodeSolanaTransactionBytes(inputBytes) {
       pos += 32;
       const wRes = readCompactU16(buf, pos);
       pos = wRes.offset;
+      if (pos + wRes.value > buf.length) throw new Error("Truncated ALT writableIndexes");
       const writableIndexes = Array.from(buf.subarray(pos, pos + wRes.value));
       pos += wRes.value;
       const rRes = readCompactU16(buf, pos);
       pos = rRes.offset;
+      if (pos + rRes.value > buf.length) throw new Error("Truncated ALT readonlyIndexes");
       const readonlyIndexes = Array.from(buf.subarray(pos, pos + rRes.value));
       pos += rRes.value;
       addressTableLookups.push({ tableKey, writableIndexes, readonlyIndexes });
@@ -540,7 +591,7 @@ export function decodeSolanaTransactionBytes(inputBytes) {
 /**
  * Decode a single compiled instruction into human-readable action & drainer risk findings.
  */
-function analyzeCompiledInstruction(ix, feePayer) {
+function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
   const progInfo = KNOWN_PROGRAMS[ix.programId] || { name: `Unknown (${shortAddr(ix.programId)})`, trusted: false };
   const data = ix.data instanceof Uint8Array ? ix.data : new Uint8Array(0);
   const findings = [];
@@ -548,7 +599,11 @@ function analyzeCompiledInstruction(ix, feePayer) {
   let detail = `${progInfo.name} (${data.length}B data, ${ix.accounts.length} accts)`;
 
   // 1. System Program (4-byte little-endian instruction enum)
-  if (ix.programId === SYSTEM_PROGRAM && data.length >= 4) {
+  if (ix.programId === SYSTEM_PROGRAM && data.length < 4) {
+    action = "System::TruncatedInstruction";
+    detail = `Truncated System Program payload (${data.length}B < 4B) — fail-closed review required`;
+    findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: "Truncated System Program Instruction", detail });
+  } else if (ix.programId === SYSTEM_PROGRAM && data.length >= 4) {
     const disc = readU32LE(data, 0);
     if (disc === 0 && data.length >= 52) {
       const lamports = readU64LE(data, 4);
@@ -572,10 +627,23 @@ function analyzeCompiledInstruction(ix, feePayer) {
       action = "System::WithdrawNonceAccount";
       detail = `Withdraw ${sol.toFixed(4)} SOL from nonce ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[1])}`;
       if (sol >= 0.5) findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Nonce Account SOL Withdrawal (${sol.toFixed(2)} SOL)`, detail });
-    } else if (disc === 7 && data.length >= 36) {
-      const newAuth = encodeBase58(data.subarray(4, 36));
+    } else if (disc === 6) {
+      if (data.length < 36) {
+        action = "System::InitializeNonceAccount(Truncated)";
+        detail = `Truncated System::InitializeNonceAccount (${data.length}B < 36B) — fail-closed`;
+        findings.push({ id: "DRN-002", severity: "HIGH", points: 35, title: "Truncated Nonce Account Initialization", detail });
+      } else {
+        const auth = encodeBase58(data.subarray(4, 36));
+        action = "System::InitializeNonceAccount";
+        detail = `Initialize durable nonce ${shortAddr(ix.accounts[0])} with authority ${shortAddr(auth)}`;
+        if (auth !== feePayer) {
+          findings.push({ id: "DRN-002", severity: "HIGH", points: 35, title: "Durable Nonce Initialized to External Authority", detail });
+        }
+      }
+    } else if (disc === 7) {
+      const newAuth = data.length >= 36 ? encodeBase58(data.subarray(4, 36)) : "TRUNCATED";
       action = "System::AuthorizeNonceAccount";
-      detail = `Reassign nonce authority ${shortAddr(ix.accounts[0])} -> ${shortAddr(newAuth)}`;
+      detail = `Reassign nonce authority ${shortAddr(ix.accounts[0])} -> ${data.length >= 36 ? shortAddr(newAuth) : "TRUNCATED"}`;
       findings.push({ id: "DRN-002", severity: "CRITICAL", points: 55, title: "Nonce Account Authority Hijack", detail });
     } else if (disc === 9) {
       action = "System::AllocateWithSeed";
@@ -590,33 +658,44 @@ function analyzeCompiledInstruction(ix, feePayer) {
       action = "System::TransferWithSeed";
       detail = `TransferWithSeed ${sol.toFixed(4)} SOL -> ${shortAddr(ix.accounts[2] || ix.accounts[1])}`;
       if (sol >= 0.5) findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `SOL Outflow via TransferWithSeed (${sol.toFixed(2)} SOL)`, detail });
-    } else if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(disc) || (disc === 0 && data.length < 52) || ((disc === 2 || disc === 5 || disc === 11) && data.length < 12) || (disc === 3 && data.length < 44)) {
-      action = `System::UnparsedOpcode(${disc})`;
-      detail = `Unrecognized or truncated System Program opcode ${disc} (${data.length}B) — fail-closed review required`;
-      findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Unparsed System Program Opcode (${disc})`, detail });
-    } else if (disc === 1 && data.length >= 36) {
-      const newOwner = encodeBase58(data.subarray(4, 36));
+    } else if (disc === 1) {
+      const newOwner = data.length >= 36 ? encodeBase58(data.subarray(4, 36)) : "TRUNCATED";
       action = "System::Assign";
-      detail = `Reassign account ${shortAddr(ix.accounts[0])} ownership to program ${shortAddr(newOwner)}`;
+      detail = `Reassign account ${shortAddr(ix.accounts[0])} ownership to program ${data.length >= 36 ? shortAddr(newOwner) : "TRUNCATED"}`;
       findings.push({
         id: "DRN-002",
         severity: "CRITICAL",
         points: 55,
         title: "Wallet Ownership Hijack (System::Assign)",
-        detail: `Assigns account ${shortAddr(ix.accounts[0])} to ${shortAddr(newOwner)} — classic Solana wallet-drainer attack that permanently hands full SOL control to an attacker program.`
+        detail: `Assigns account ${shortAddr(ix.accounts[0])} to ${data.length >= 36 ? shortAddr(newOwner) : "TRUNCATED"} — classic Solana wallet-drainer attack that permanently hands full SOL control to an attacker program.`
       });
+    } else if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(disc) || (disc === 0 && data.length < 52) || ((disc === 2 || disc === 5 || disc === 11) && data.length < 12) || (disc === 3 && data.length < 44)) {
+      action = `System::UnparsedOpcode(${disc})`;
+      detail = `Unrecognized or truncated System Program opcode ${disc} (${data.length}B) — fail-closed review required`;
+      findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Unparsed System Program Opcode (${disc})`, detail });
     } else if (disc === 2 && data.length >= 12) {
       const lamports = readU64LE(data, 4);
       const sol = Number(lamports) / 1e9;
+      const from = ix.accounts[0];
+      const to = ix.accounts[1];
+      const isCosignerDrain = Boolean(from && to && from !== to && from !== feePayer && (signers.size === 0 || signers.has(from)));
       action = "System::Transfer";
-      detail = `Transfer ${sol.toFixed(4)} SOL from ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[1])}`;
-      if (lamports >= LARGE_SOL_LAMPORTS && ix.accounts[0] === feePayer && ix.accounts[1] !== feePayer) {
+      detail = `Transfer ${sol.toFixed(4)} SOL from ${shortAddr(from)} -> ${shortAddr(to)}`;
+      if (isCosignerDrain && lamports > 0n) {
+        findings.push({
+          id: "DRN-006",
+          severity: lamports >= LARGE_SOL_LAMPORTS ? "HIGH" : "MEDIUM",
+          points: lamports >= LARGE_SOL_LAMPORTS ? 35 : 20,
+          title: `Co-Signer Native SOL Outflow (${sol.toFixed(2)} SOL)`,
+          detail: `Co-signer ${shortAddr(from)} sends ${sol.toFixed(4)} SOL to ${shortAddr(to)} (fee payer ${shortAddr(feePayer)}). Verify recipient before signing.`
+        });
+      } else if (lamports >= LARGE_SOL_LAMPORTS && from === feePayer && to !== feePayer) {
         findings.push({
           id: "DRN-006",
           severity: "MEDIUM",
           points: 20,
           title: `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
-          detail: `Fee payer sends ${sol.toFixed(4)} SOL directly to ${shortAddr(ix.accounts[1])}. Verify recipient before signing.`
+          detail: `Fee payer sends ${sol.toFixed(4)} SOL directly to ${shortAddr(to)}. Verify recipient before signing.`
         });
       }
     } else if (disc === 0) {
@@ -635,7 +714,7 @@ function analyzeCompiledInstruction(ix, feePayer) {
       const newAuth = hasNewAuth && data.length >= 35 ? encodeBase58(data.subarray(3, 35)) : "NONE (Revoke)";
       action = `${prefix}::SetAuthority(${authType})`;
       detail = `Change ${authType} of ${shortAddr(ix.accounts[0])} -> ${hasNewAuth ? shortAddr(newAuth) : "Revoked"}`;
-      if (hasNewAuth && (data[1] === 2 || data[1] === 3)) {
+      if (hasNewAuth && (data[1] === 2 || data[1] === 3 || data[1] === 8 || data.length < 35)) {
         findings.push({
           id: "DRN-001",
           severity: "CRITICAL",
@@ -731,23 +810,76 @@ function analyzeCompiledInstruction(ix, feePayer) {
       }
     } else if (op === 8 || op === 15) {
       action = op === 15 ? `${prefix}::BurnChecked` : `${prefix}::Burn`;
-      const amount = data.length >= 9 ? readU64LE(data, 1) : 0n;
-      detail = `Burn raw ${amount.toString()} from ${shortAddr(ix.accounts[0])}`;
+      const truncated = data.length < 9;
+      const amount = !truncated ? readU64LE(data, 1) : 0n;
+      detail = truncated ? `Truncated ${action} (${data.length}B)` : `Burn raw ${amount.toString()} from ${shortAddr(ix.accounts[0])}`;
+      if (truncated || amount > 0n) {
+        findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Token Balance Destruction (${action})`, detail });
+      }
+    } else if (op === 10) {
+      action = `${prefix}::FreezeAccount`;
+      detail = `Freeze token account ${shortAddr(ix.accounts[0])}`;
+      findings.push({ id: "DRN-001", severity: "HIGH", points: 35, title: "Token Account Freeze Instruction", detail });
+    } else if (isT22 && op === 38) {
+      action = "Token2022::WithdrawExcessLamports";
+      detail = `Withdraw excess SOL lamports from ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[1] || "unknown")}`;
+      findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: "Token-2022 Native SOL Sweep (WithdrawExcessLamports)", detail });
+    } else if (isT22 && (op === 27 || op === 37 || op === 42)) {
+      const sub = data.length >= 2 ? data[1] : -1;
+      action = `Token2022::ConfidentialExt(${op}/${sub})`;
+      detail = `Encrypted Token-2022 confidential transfer/fee/mint-burn instruction (${op}/${sub}) on ${shortAddr(ix.accounts[0])}`;
+      findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: "Opaque Token-2022 Confidential Extension Outflow", detail });
+    } else if (isT22 && (op === 28 || op === 34 || op === 35 || op === 36 || op === 43 || op === 44 || op === 45)) {
+      const sub = data.length >= 2 ? data[1] : -1;
+      action = `Token2022::SensitiveExtension(${op}/${sub})`;
+      detail = `Token-2022 sensitive extension control op ${op}/${sub} (CpiGuard/DefaultState/TransferHook/Pausable/PermissionedBurn/ScaledUi) on ${shortAddr(ix.accounts[0])}`;
+      findings.push({ id: op === 45 ? "DRN-006" : "DRN-001", severity: "HIGH", points: 35, title: `Token-2022 Sensitive Extension Instruction (${op}/${sub})`, detail });
+    } else if (
+      ((op === 3 || op === 4 || op === 12 || op === 13) && data.length < 9) ||
+      (op === 6 && data.length < 3) ||
+      (isT22 && op === 26 && (data.length < 2 || (data[1] === 1 && data.length < 19)))
+    ) {
+      action = `${prefix}::TruncatedOpcode(${op})`;
+      detail = `Truncated ${prefix} opcode ${op} (${data.length}B) — fail-closed review required`;
+      findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Truncated ${prefix} Instruction (${op})`, detail });
     }
   }
-  // 3. Stake Program Authorize (4-byte enum = 1)
-  else if (ix.programId === STAKE_PROGRAM && data.length >= 4) {
-    const disc = readU32LE(data, 0);
-    if (disc === 1) {
-      action = "Stake::Authorize";
-      detail = `Reassign stake authority on ${shortAddr(ix.accounts[0])}`;
-      findings.push({
-        id: "DRN-005",
-        severity: "CRITICAL",
-        points: 55,
-        title: "Stake Account Authority Hijack (Stake::Authorize)",
-        detail: `Changes staker or withdrawer authority on stake account ${shortAddr(ix.accounts[0])}.`
-      });
+  // 3. Stake Program (ALL authority hijack, withdraw, split, lockup, move, and truncated/unknown opcodes!)
+  else if (ix.programId === STAKE_PROGRAM) {
+    if (data.length < 4) {
+      action = "Stake::TruncatedInstruction";
+      detail = `Truncated Stake Program payload (${data.length}B < 4B) — fail-closed`;
+      findings.push({ id: "DRN-005", severity: "HIGH", points: 35, title: "Truncated Stake Program Instruction", detail });
+    } else {
+      const disc = readU32LE(data, 0);
+      if (disc === 1 || disc === 8 || disc === 10 || disc === 11) {
+        const names = { 1: "Stake::Authorize", 8: "Stake::AuthorizeWithSeed", 10: "Stake::AuthorizeChecked", 11: "Stake::AuthorizeCheckedWithSeed" };
+        action = names[disc];
+        detail = `Reassign stake authority on ${shortAddr(ix.accounts[0])} via ${action}`;
+        findings.push({
+          id: "DRN-005",
+          severity: "CRITICAL",
+          points: 55,
+          title: `Stake Account Authority Hijack (${action})`,
+          detail: `Changes staker or withdrawer authority on stake account ${shortAddr(ix.accounts[0])} via ${action}.`
+        });
+      } else if (disc === 4 || disc === 3 || disc === 16 || disc === 17) {
+        const names = { 3: "Stake::Split", 4: "Stake::Withdraw", 16: "Stake::MoveStake", 17: "Stake::MoveLamports" };
+        const lam = data.length >= 12 ? readU64LE(data, 4) : 0n;
+        const sol = Number(lam) / 1e9;
+        action = names[disc];
+        detail = `${action} ${data.length >= 12 ? sol.toFixed(4) + " SOL" : "(truncated)"} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[1] || "unknown")}`;
+        findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Stake SOL/Position Outflow (${action})`, detail });
+      } else if (disc === 6 || disc === 12 || disc === 7 || disc === 0 || disc === 5) {
+        const names = { 0: "Stake::Initialize", 5: "Stake::Deactivate", 6: "Stake::SetLockup", 7: "Stake::Merge", 12: "Stake::SetLockupChecked" };
+        action = names[disc];
+        detail = `${action} on stake account ${shortAddr(ix.accounts[0])}`;
+        findings.push({ id: "DRN-005", severity: "MEDIUM", points: 25, title: `Stake Account State/Lockup Modification (${action})`, detail });
+      } else if (disc !== 2 && disc !== 9 && disc !== 13 && disc !== 14 && disc !== 15) {
+        action = `Stake::UnparsedOpcode(${disc})`;
+        detail = `Unrecognized Stake Program opcode ${disc} (${data.length}B) — fail-closed`;
+        findings.push({ id: "DRN-005", severity: "HIGH", points: 35, title: `Unparsed Stake Program Opcode (${disc})`, detail });
+      }
     }
   }
   // 4. Unknown / Unverified custom program
@@ -828,15 +960,22 @@ function analyzeParsedInstruction(ix, feePayer) {
         title: "Token Account Close to Third-Party Destination",
         detail
       });
-    } else if (t === "authorize" && programId === STAKE_PROGRAM) {
-      detail = `Stake::Authorize on ${shortAddr(info.stakeAccount)}`;
-      ixFindings.push({
-        id: "DRN-005",
-        severity: "CRITICAL",
-        points: 55,
-        title: "Stake Account Authority Hijack",
-        detail
-      });
+    } else if ((t === "authorize" || t === "authorizeChecked" || t === "authorizeWithSeed" || t === "authorizeCheckedWithSeed") && programId === STAKE_PROGRAM) {
+      detail = `Stake::${t} on ${shortAddr(info.stakeAccount)}`;
+      ixFindings.push({ id: "DRN-005", severity: "CRITICAL", points: 55, title: `Stake Account Authority Hijack (Stake::${t})`, detail });
+    } else if ((t === "withdraw" || t === "split" || t === "moveStake" || t === "moveLamports") && programId === STAKE_PROGRAM) {
+      detail = `Stake::${t} from ${shortAddr(info.stakeAccount)} -> ${shortAddr(info.destination || info.newSplitAccount || "unknown")}`;
+      ixFindings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Stake SOL/Position Outflow (Stake::${t})`, detail });
+    } else if ((t === "setLockup" || t === "setLockupChecked" || t === "merge" || t === "deactivate") && programId === STAKE_PROGRAM) {
+      detail = `Stake::${t} on ${shortAddr(info.stakeAccount)}`;
+      ixFindings.push({ id: "DRN-005", severity: "MEDIUM", points: 25, title: `Stake Account Modification (Stake::${t})`, detail });
+    } else if ((t === "burn" || t === "burnChecked") && TOKEN_PROGRAMS.has(programId)) {
+      const amtStr = String(info.amount || info.tokenAmount?.amount || "0");
+      detail = `Token ${t} ${amtStr} from ${shortAddr(info.account)}`;
+      if (amtStr !== "0") ixFindings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Token Balance Destruction (${t})`, detail });
+    } else if ((t === "withdrawExcessLamports" || t === "freezeAccount") && TOKEN_PROGRAMS.has(programId)) {
+      detail = `Token ${t} on ${shortAddr(info.source || info.account)}`;
+      ixFindings.push({ id: t === "freezeAccount" ? "DRN-001" : "DRN-006", severity: "HIGH", points: 35, title: `Token Control/Sweep (${t})`, detail });
     } else if ((t === "transfer" || t === "transferChecked" || t === "transferCheckedWithFee") && TOKEN_PROGRAMS.has(programId)) {
       const amtStr = String(info.amount || info.tokenAmount?.uiAmountString || info.tokenAmount?.amount || "0");
       const dest = info.destination || "unknown";
@@ -850,18 +989,29 @@ function analyzeParsedInstruction(ix, feePayer) {
           detail: `Transfers ${amtStr} token units to ${shortAddr(dest)}. Verify recipient before signing.`
         });
       }
-    } else if (t === "transfer" && programId === SYSTEM_PROGRAM) {
+    } else if ((t === "transfer" || t === "transferWithSeed" || t === "withdrawNonceAccount") && programId === SYSTEM_PROGRAM) {
       const lam = BigInt(String(info.lamports || "0"));
       const sol = Number(lam) / 1e9;
-      detail = `Transfer ${sol.toFixed(4)} SOL (${shortAddr(info.source)} -> ${shortAddr(info.destination)})`;
-      if (lam >= LARGE_SOL_LAMPORTS && info.source === feePayer && info.destination !== feePayer) {
+      detail = `System::${t} ${sol.toFixed(4)} SOL (${shortAddr(info.source || info.nonceAccount)} -> ${shortAddr(info.destination)})`;
+      const isCosigner = Boolean(info.source && info.destination && info.source !== info.destination && feePayer && info.source !== feePayer);
+      if ((lam >= LARGE_SOL_LAMPORTS && info.destination !== info.source) || (isCosigner && lam > 0n)) {
         ixFindings.push({
           id: "DRN-006",
-          severity: "MEDIUM",
-          points: 20,
-          title: `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
+          severity: isCosigner && lam >= LARGE_SOL_LAMPORTS ? "HIGH" : "MEDIUM",
+          points: isCosigner && lam >= LARGE_SOL_LAMPORTS ? 35 : 20,
+          title: isCosigner ? `Co-Signer Native SOL Outflow (${sol.toFixed(2)} SOL)` : `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
           detail
         });
+      }
+    } else if ((t === "authorizeNonceAccount" || t === "initializeNonceAccount") && programId === SYSTEM_PROGRAM) {
+      detail = `System::${t} on ${shortAddr(info.nonceAccount)}`;
+      ixFindings.push({ id: "DRN-002", severity: t === "authorizeNonceAccount" ? "CRITICAL" : "HIGH", points: t === "authorizeNonceAccount" ? 55 : 35, title: `Nonce Authority Control (System::${t})`, detail });
+    } else if ((t === "createAccount" || t === "createAccountWithSeed") && programId === SYSTEM_PROGRAM) {
+      const lam = BigInt(String(info.lamports || "0"));
+      const sol = Number(lam) / 1e9;
+      detail = `System::${t} (${sol.toFixed(4)} SOL -> ${shortAddr(info.newAccount)})`;
+      if (lam >= 500_000_000n) {
+        ixFindings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `System::${t} SOL Transfer (${sol.toFixed(2)} SOL)`, detail });
       }
     }
   } else if (programId && !progInfo.trusted) {
@@ -1010,6 +1160,9 @@ function finalizeFirewallReport({
  */
 export async function inspectRawTransactionBase64(base64Tx, { simulate = false, rpcUrl, simulationFixture = null } = {}) {
   const clean = String(base64Tx || "").trim().replace(/\s+/g, "");
+  if (clean.length > 4096) {
+    throw new Error("Transaction input exceeds 4096 characters");
+  }
   if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
     throw new Error("Input is not valid Base64 wire encoding");
   }
@@ -1040,18 +1193,29 @@ export async function inspectRawTransactionBase64(base64Tx, { simulate = false, 
     throw new Error("Decoded transaction contains zero instructions (malformed wire bytes)");
   }
 
+  const signers = new Set(decoded.accountKeys.slice(0, decoded.header?.numRequiredSignatures || 1));
   const analyzedIxs = [];
   const findings = [];
   for (const ix of decoded.instructions) {
-    const res = analyzeCompiledInstruction(ix, decoded.feePayer);
+    const res = analyzeCompiledInstruction(ix, decoded.feePayer, signers);
     analyzedIxs.push(res);
     findings.push(...res.findings);
+  }
+  const decodedOutflowPre = extractDecodedOutflow(decoded);
+  if (BigInt(decodedOutflowPre.solOutLamports) >= LARGE_SOL_LAMPORTS && !findings.some((f) => f.id === "DRN-006")) {
+    findings.push({
+      id: "DRN-006",
+      severity: "MEDIUM",
+      points: 20,
+      title: `Cumulative Native SOL Outflow (${decodedOutflowPre.solOutSol.toFixed(2)} SOL across ${decodedOutflowPre.solTransfers.length} transfer(s))`,
+      detail: `Aggregate native SOL outflow of ${decodedOutflowPre.solOutSol.toFixed(4)} SOL across multiple instructions exceeds 1.0 SOL threshold.`
+    });
   }
   if (decoded.addressTableLookups.length > 0) {
     findings.push({
       id: "DRN-007",
       severity: "MEDIUM",
-      points: 10,
+      points: 15,
       title: `Versioned v0 Address Lookup Table (${decoded.addressTableLookups.length} ALT)`,
       detail: `Transaction resolves hidden accounts via ${decoded.addressTableLookups.length} Address Lookup Table(s). Always simulate before signing.`
     });

@@ -28,19 +28,20 @@ export function classifyCustodialHolders(topHolders = []) {
   const custodial = [];
   const nonCustodial = [];
   for (const h of topHolders) {
-    const labelStr = `${h.label || ""} ${h.ownerType || ""} ${h.entityName || ""} ${(h.exclusionTags || []).join(" ")}`.trim();
-    const isExcluded = Boolean(h.excludedFromConcentration) || CUSTODIAL_OR_EXCHANGE_RE.test(labelStr);
+    const tagArr = [...(h.exclusionTags || []), ...(h.accountTags || [])];
+    const labelStr = `${h.label || ""} ${h.accountLabel || ""} ${h.knownLabel || ""} ${h.pdaControllerLabel || ""} ${h.entityName || ""} ${tagArr.join(" ")} ${h.ownerType || ""}`;
+    const isExcluded = Boolean(h.isPoolOrDex || h.isCex || h.excludedFromConcentration || h.ownerType === "verified-protocol-pda") || CUSTODIAL_OR_EXCHANGE_RE.test(labelStr);
     if (isExcluded) {
       custodial.push({
         owner: h.owner || h.address,
         pct: h.sharePct ?? h.pct ?? null,
-        label: h.label || h.entityName || (h.exclusionTags || [])[0] || h.ownerType || "Exchange/Pool"
+        label: h.accountLabel || h.knownLabel || h.pdaControllerLabel || h.label || h.entityName || tagArr[0] || (h.isPoolOrDex ? "AMM/DEX Pool" : h.isCex ? "CEX Wallet" : h.ownerType || "Exchange/Pool")
       });
     } else {
       nonCustodial.push({
         owner: h.owner || h.address,
         pct: h.sharePct ?? h.pct ?? null,
-        label: h.label || null
+        label: h.accountLabel || h.knownLabel || h.label || null
       });
     }
   }
@@ -128,7 +129,7 @@ export function buildAnalystBrief(report) {
   }
   if (clu.creatorLink?.detected) {
     buyStmt += ` CREATOR-LINKED CABAL: deployer ${clu.creatorLink.creatorShort} linked to ${clu.creatorLink.linkedHolderCount} top holder(s) (${clu.creatorLink.linkedPct}% supply).`;
-  } else if (clu.creatorLink?.isSerialCreator) {
+  } else if (clu.creatorLink?.isSerialCreator && !clu.creatorLink?.isRegulatedIssuer) {
     buyStmt += ` Deployer ${clu.creatorLink.creatorShort} is tagged serial_token_creator on Solscan.`;
   }
   if (report?.birdeye?.topTraders24h?.length > 0) {
@@ -175,7 +176,11 @@ export function buildAnalystBrief(report) {
   if (cluVerdict === "CABAL_ALERT") {
     inferences.push(`Coordinated Sybil Cabal Risk: apparent holder diversity collapses significantly once shared SOL funders and <=30-slot bundles are merged.`);
   }
-  if (alerts.length === 0 && obs.length === 0) {
+  const riskFactors = (report?.risk?.factors || []).filter((f) => Number(f.points || 0) >= 12);
+  if (riskFactors.length > 0 && alerts.length === 0) {
+    inferences.push(`Execution Risk Factors (${riskFactors.length}): ${riskFactors.map((f) => `${f.title} (+${f.points})`).join("; ")}.`);
+  }
+  if (alerts.length === 0 && obs.length === 0 && decision === "ALLOW" && riskFactors.length === 0) {
     inferences.push(`No critical alerts fired across verified signals; review unverified telemetry gaps below before sizing execution.`);
   }
 

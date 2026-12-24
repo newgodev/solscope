@@ -16,6 +16,21 @@ export const REGULATED_RWA_MINTS = new Set([
   "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN"  // GOOGLx (Backed Finance xStocks)
 ]);
 
+export const KNOWN_CANONICAL_VERIFIED = new Set([
+  "So11111111111111111111111111111111111111112",
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH",
+  "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+  "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+  "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+  "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
+  "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+]);
+
 const KNOWN_LST_MINTS = new Set([
   "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
   "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
@@ -74,7 +89,7 @@ export const RISK_FACTOR_IDS = Object.freeze(Object.keys(RISK_FACTOR_CATALOG).so
  * `transferHookProgram` (v0.2.0, optional) is the result of `inspectProgram()` for the mint's TransferHook program.
  */
 
-function effectiveScaledMultiplier(scaled) {
+function effectiveScaledMultiplier(scaled, nowUnixSec) {
   if (!scaled) return null;
   const ts = Number(scaled.newMultiplierEffectiveTimestamp || 0);
   if (Number.isFinite(ts) && ts > 0 && Math.floor(Date.now() / 1000) >= ts && scaled.newMultiplier != null) {
@@ -303,25 +318,25 @@ export function computeExecutionRisk({
           isRegulatedRwa ? "low" : "medium",
           isRegulatedRwa ? 4 : 10,
           isRegulatedRwa
-            ? `Token-2022 Scaled UI Amount (${effectiveScaledMultiplier(scaled)}× · Regulated RWA Corporate Actions)`
-            : `Token-2022 Scaled UI Amount (multiplier ${effectiveScaledMultiplier(scaled)}×, live authority)`,
+            ? `Token-2022 Scaled UI Amount (${effectiveScaledMultiplier(scaled, nowUnixSec)}× · Regulated RWA Corporate Actions)`
+            : `Token-2022 Scaled UI Amount (multiplier ${effectiveScaledMultiplier(scaled, nowUnixSec)}×, live authority)`,
           `Authority ${String(scaled.authority).slice(0, 8)}... can change the UI multiplier — displayed balances and per-token prices can be rescaled without any transfer (used for splits/dividends on tokenized equities).`
         );
-      } else if (effectiveScaledMultiplier(scaled) !== 1) {
+      } else if (effectiveScaledMultiplier(scaled, nowUnixSec) !== 1) {
         addFactor(
           "t22-scaled-ui-amount",
           "low",
           4,
-          `Token-2022 Scaled UI Amount (fixed multiplier ${effectiveScaledMultiplier(scaled)}×)`,
+          `Token-2022 Scaled UI Amount (fixed multiplier ${effectiveScaledMultiplier(scaled, nowUnixSec)}×)`,
           "Displayed balances differ from raw amounts by a fixed multiplier; integrations that ignore it will misprice the token."
         );
       }
       if (
-        typeof effectiveScaledMultiplier(scaled) === "number" &&
-        Number.isFinite(effectiveScaledMultiplier(scaled)) &&
+        typeof effectiveScaledMultiplier(scaled, nowUnixSec) === "number" &&
+        Number.isFinite(effectiveScaledMultiplier(scaled, nowUnixSec)) &&
         typeof scaled.newMultiplier === "number" &&
         Number.isFinite(scaled.newMultiplier) &&
-        scaled.newMultiplier !== effectiveScaledMultiplier(scaled) &&
+        scaled.newMultiplier !== effectiveScaledMultiplier(scaled, nowUnixSec) &&
         scaled.newMultiplierEffectiveTimestamp != null &&
         /^-?\d+$/.test(String(scaled.newMultiplierEffectiveTimestamp)) &&
         BigInt(scaled.newMultiplierEffectiveTimestamp) > BigInt(nowUnixSec)
@@ -330,7 +345,7 @@ export function computeExecutionRisk({
           "t22-scaled-ui-pending-change",
           "high",
           12,
-          `Pending Scaled UI Multiplier Change (${effectiveScaledMultiplier(scaled)}× → ${scaled.newMultiplier}×)`,
+          `Pending Scaled UI Multiplier Change (${effectiveScaledMultiplier(scaled, nowUnixSec)}× → ${scaled.newMultiplier}×)`,
           `Scheduled UI multiplier change takes effect at Unix timestamp ${scaled.newMultiplierEffectiveTimestamp}; integrations pricing UI amounts face sudden re-denomination.`
         );
       }
@@ -530,17 +545,9 @@ export function computeExecutionRisk({
     }
   }
 
-  // 7. Jupiter Verification signal (v1.4.7 P1-1: monotonic fail-closed on HTTP 429 / unavailable!)
-  const KNOWN_CANONICAL_VERIFIED = new Set([
-    ...REGULATED_STABLECOIN_MINTS,
-    ...REGULATED_RWA_MINTS,
-    ...KNOWN_LST_MINTS,
-    "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", // RAY
-    "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", // BONK
-    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"  // JUP
-  ]);
-  const jupUnavailable = Boolean(jupiterMeta && jupiterMeta.unavailable === true);
-  if (jupiterMeta && !jupiterMeta.isVerified && !mintInfo.isNativeWrappedSol) {
+  // 7. Jupiter Verification signal (v1.4.7.1 P1-1/P1-7: monotonic fail-closed on HTTP 429 / explicit null!)
+  const jupUnavailable = jupiterMeta === null || Boolean(jupiterMeta && jupiterMeta.unavailable === true);
+  if ((jupiterMeta === null || (jupiterMeta && !jupiterMeta.isVerified)) && !mintInfo.isNativeWrappedSol) {
     if (jupUnavailable && KNOWN_CANONICAL_VERIFIED.has(mintInfo.mint)) {
       // Canonical known mint: do not penalize rate-limit on already-canonical mint
     } else {

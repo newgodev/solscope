@@ -331,8 +331,9 @@ export function createSolScopeServer(overrides = {}) {
       requireMethod(req, ["GET", "HEAD"]);
       assertNoClientRpc(url.searchParams);
       const mint = url.searchParams.get("mint") || "";
+      const isMockBrief = url.searchParams.get("mock") === "1" || url.searchParams.get("mock") === "true";
       if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
-      if (!isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
+      if (!isMockBrief && !isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
       const rawAmt = url.searchParams.get("amountUsd");
       const tradeUsd = rawAmt === null || rawAmt === "" ? 1000 : Number(rawAmt);
       if (!Number.isFinite(tradeUsd) || tradeUsd <= 0) throw new HttpError(400, "Invalid amountUsd");
@@ -440,7 +441,10 @@ export function createSolScopeServer(overrides = {}) {
         simulate = url.searchParams.get("simulate") === "1";
       } else {
         const body = await readJsonBody(req, BODY_LIMITS.policy);
-        input = String(body.tx || body.base64 || body.signature || "").trim();
+        assertNoClientRpc(body);
+        const rawTx = body.tx ?? body.base64 ?? body.signature ?? "";
+        if (typeof rawTx !== "string") throw new HttpError(400, "tx must be a string");
+        input = rawTx.trim();
         mock = Boolean(body.mock);
         simulate = Boolean(body.simulate);
       }
@@ -522,7 +526,9 @@ export function createSolScopeServer(overrides = {}) {
       assertNoClientRpc(url.searchParams);
       const body = await readJsonBody(req, BODY_LIMITS.policy);
       assertNoClientRpc(body);
-      const input = String(body.tx || body.base64 || "").trim();
+      const rawGateTx = body.tx ?? body.base64 ?? "";
+      if (typeof rawGateTx !== "string") throw new HttpError(400, "tx must be a string");
+      const input = rawGateTx.trim();
       const mock = Boolean(body.mock);
       if (!mock && !input) throw new HttpError(400, "Body must include tx: '<base64>' (or mock: true with a fixture preset)");
       if (input.length > MAX_TX_INPUT_CHARS) throw new HttpError(400, `tx exceeds ${MAX_TX_INPUT_CHARS} characters`);
@@ -734,12 +740,12 @@ export function createSolScopeServer(overrides = {}) {
           rawMint = decodeURIComponent(pathname.slice("/api/badge/".length, -".svg".length)).trim();
         } catch {
           const errSvg = renderRiskBadgeSvg({ symbol: "INVALID", score: 100, band: "ERROR", version: VERSION });
-          res.writeHead(400, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          res.writeHead(400, { "Content-Type": "image/svg+xml; charset=utf-8", "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
           return res.end(req.method === "HEAD" ? "" : errSvg);
         }
         if (!isValidMintInput(rawMint)) {
           const errSvg = renderRiskBadgeSvg({ symbol: "INVALID", score: 100, band: "ERROR", version: VERSION });
-          res.writeHead(400, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          res.writeHead(400, { "Content-Type": "image/svg+xml; charset=utf-8", "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
           return res.end(req.method === "HEAD" ? "" : errSvg);
         }
         try {
@@ -748,11 +754,11 @@ export function createSolScopeServer(overrides = {}) {
           const score = report.risk?.score ?? 0;
           const band = report.risk?.tier || report.risk?.band || "UNKNOWN";
           const svg = renderRiskBadgeSvg({ symbol, score, band, version: VERSION });
-          res.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=120", "X-Content-Type-Options": "nosniff" });
+          res.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8", "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "public, max-age=120", "X-Content-Type-Options": "nosniff" });
           return res.end(req.method === "HEAD" ? "" : svg);
         } catch {
           const errSvg = renderRiskBadgeSvg({ symbol: rawMint.slice(0, 8), score: 0, band: "UNAVAILABLE", version: VERSION });
-          res.writeHead(502, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          res.writeHead(502, { "Content-Type": "image/svg+xml; charset=utf-8", "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
           return res.end(req.method === "HEAD" ? "" : errSvg);
         }
       }

@@ -132,6 +132,7 @@ export const POLICY_PRESETS = Object.freeze({
     failOnFlags: Object.freeze([
       "t22-non-transferable",
       "t22-paused",
+      "t22-default-frozen",
       "t22-transfer-hook-upgradeable",
       "t22-transfer-fee-pending-increase",
       "liquidity-none"

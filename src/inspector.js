@@ -21,7 +21,9 @@ import {
 import { decodeMintAccount, evaluateTransferFeeSchedule } from "./mint-decoder.js";
 import { resolveMintInput, WSOL_MINT } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
-import { computeExecutionRisk } from "./risk-engine.js";
+import { computeExecutionRisk,
+  KNOWN_CANONICAL_VERIFIED
+} from "./risk-engine.js";
 import {
   detectRpcProvider,
   fetchAccountRaw,
@@ -934,7 +936,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
       preset?.name ||
       "Unknown Solana Token",
     icon: jupMetaRes.token?.icon || solscanBundle.meta?.icon || null,
-    isVerified: jupMetaRes.token?.isVerified ?? (preset ? true : false),
+    isVerified: jupMetaRes.token?.isVerified ?? KNOWN_CANONICAL_VERIFIED.has(mint),
     organicScore: jupMetaRes.token?.organicScore ?? null,
     priceUsd: resolvedPrice,
     mcapUsd: jupMetaRes.token?.mcapUsd ?? solscanBundle.statistic?.marketCapUsd ?? onChainFdv ?? topPool?.marketCapUsd ?? null,
@@ -1004,7 +1006,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
         sourceMode: "verified-solscan-l2-capture",
         snapshotSha256: l2Proof.token.snapshotSha256,
         packSha256: l2Proof.packSha256,
-        solscanSourceLabel: `VERIFIED SOLSCAN PRO L2 CAPTURE (${ts} UTC 繚 SHA-256 verified)`
+        solscanSourceLabel: `VERIFIED SOLSCAN PRO L2 CAPTURE (${ts} UTC · SHA-256 verified)`
       };
       endpointsCalled.push("solscan-l2-verified-capture");
     }

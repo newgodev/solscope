@@ -215,8 +215,8 @@ export async function enrichHoldersViaRpc(topHolders, opts = {}) {
       const entry = {
         owner,
         fundedBy: existingFunder,
-        firstSeenSlot: existingSlot ?? slot,
-        firstSeenTime: existingTime ?? blockTime,
+        firstSeenSlot: existingSlot ?? (isGenesisWindow ? slot : null),
+        firstSeenTime: existingTime ?? (isGenesisWindow ? blockTime : null),
         txCountSampled: sigs.length,
         isGenesisWindow,
         source: existingFunder ? "solscan+rpc" : "solana-rpc"
@@ -324,21 +324,34 @@ export function buildWalletClusterGraph({
       markUnresolved(wAddr, "amm_pool_excluded");
       continue;
     }
-    if (excludeCex && tags.isCex) {
-      markUnresolved(h.owner || h.address, "exchange_wallet_excluded");
-      continue;
-    }
     const wallet = h.owner || h.address;
     if (!wallet) continue;
+    if (excludeCex && (tags.isCex || isPublicInfrastructureFunder(wallet, h).excluded)) {
+      markUnresolved(wallet, "exchange_wallet_excluded");
+      continue;
+    }
     if (isBadTiming(h.firstSeenSlot) || isBadTiming(h.firstSeenTime)) rawTimingInvalid.add(wallet);
     const prev = byOwner.get(wallet);
+    const posMin = (a, b) => {
+      const na = a != null && a !== "" && Number.isFinite(Number(a)) && Number(a) > 0 ? Number(a) : null;
+      const nb = b != null && b !== "" && Number.isFinite(Number(b)) && Number(b) > 0 ? Number(b) : null;
+      if (na !== null && nb !== null) return Math.min(na, nb);
+      return na ?? nb;
+    };
     if (prev) {
       prev.pct = round2(Number(prev.pct || 0) + Number(h.pct || 0));
-      prev.fundedBy = prev.fundedBy || h.fundedBy || null;
-      prev.firstSeenSlot = prev.firstSeenSlot ?? h.firstSeenSlot ?? null;
-      prev.firstSeenTime = prev.firstSeenTime ?? h.firstSeenTime ?? null;
-      prev.isInsider = Boolean(prev.isInsider || h.isInsider);
-      prev.label = prev.label || h.label || null;
+      if (!prev.fundedBy && h.fundedBy) {
+        prev.fundedBy = h.fundedBy;
+        prev.fundedByMeta = h.fundedByMeta || prev.fundedByMeta || null;
+        prev.fundedByTx = h.fundedByTx || prev.fundedByTx || null;
+      } else {
+        prev.fundedByMeta = prev.fundedByMeta || h.fundedByMeta || null;
+        prev.fundedByTx = prev.fundedByTx || h.fundedByTx || null;
+      }
+      prev.firstSeenSlot = posMin(prev.firstSeenSlot, h.firstSeenSlot);
+      prev.firstSeenTime = posMin(prev.firstSeenTime, h.firstSeenTime);
+      prev.isInsider = Boolean(prev.isInsider || h.isInsider || h.insider);
+      prev.label = prev.label || h.label || h.accountLabel || h.knownLabel || null;
     } else {
       byOwner.set(wallet, { ...h, pct: round2(Number(h.pct || 0)) });
     }
@@ -347,7 +360,8 @@ export function buildWalletClusterGraph({
 
     const extra = enrichedMap.get(wallet) || {};
     const rawFunder = h.fundedBy || extra.fundedBy || null;
-    const pubFunder = rawFunder ? isPublicInfrastructureFunder(rawFunder, h.fundedByMeta) : { excluded: false, label: null };
+    const funderMeta = h.fundedByMeta || byOwner.get(rawFunder) || null;
+    const pubFunder = rawFunder ? isPublicInfrastructureFunder(rawFunder, funderMeta) : { excluded: false, label: null };
     const isIgnored = Boolean(rawFunder && (IGNORED_FUNDER_ADDRESSES.has(rawFunder) || pubFunder.excluded));
     const fundedBy = rawFunder && !isIgnored ? rawFunder : null;
     const ignoredFunder = isIgnored ? rawFunder : null;
@@ -506,7 +520,7 @@ export function buildWalletClusterGraph({
       // v1.4.7 P0-4: NEVER trust a bare ownerType string alone ??require a verified registry program ID or known signer PDA!
       if (n.wallet && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, n.wallet)) return true;
       const pid = n.pdaControllerProgram;
-      if (pid && (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pid) || Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms, pid))) {
+      if (pid && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pid)) {
         return true;
       }
       return false;
@@ -579,8 +593,10 @@ export function buildWalletClusterGraph({
       const frontier = [...seenLinkedWallets];
       while (frontier.length > 0) {
         const parentW = frontier.shift();
+        if (IGNORED_FUNDER_ADDRESSES.has(parentW) || isPublicInfrastructureFunder(parentW, null).excluded) continue;
         for (const n of nodes) {
           if (!n.ownerOnCurve || n.wallet === cAddr || seenLinkedWallets.has(n.wallet)) continue;
+          if (IGNORED_FUNDER_ADDRESSES.has(n.wallet) || isPublicInfrastructureFunder(n.wallet, null).excluded) continue;
           if (n.fundedBy === parentW) {
             seenLinkedWallets.add(n.wallet);
             frontier.push(n.wallet);
@@ -727,18 +743,27 @@ export function buildWalletClusterGraph({
     : "Wallet-cluster forensics unavailable (no funder or timing telemetry)";
   const actorWord = (n) => (n === 1 ? "independent actor" : "independent actors");
   const resolvedFunderCount = walletsWithFunder + walletsWithPublicFunder;
+  const hasClusterOrTelemetry = hasAnyTelemetry || multiWalletClusters.length > 0;
   if (creatorLink?.detected) {
     verdict = "CABAL_ALERT";
     const nDirect = creatorLink.directFundedHolders.length;
     const nShared = creatorLink.sharedFunderHolders.length;
+    const nTrans = (creatorLink.transitiveFundedHolders || []).length;
+    const parts = [];
+    if (nDirect > 0) parts.push(`${nDirect} directly funded`);
+    if (nShared > 0) parts.push(`${nShared} via shared private funder`);
+    if (nTrans > 0) parts.push(`${nTrans} via transitive chain`);
     const linkDesc =
-      nDirect > 0 && nShared > 0
-        ? `linked to ${creatorLink.linkedHolderCount} EOA holder(s) (${nDirect} directly funded + ${nShared} via shared private funder)`
+      parts.length > 1 || nTrans > 0
+        ? `linked to ${creatorLink.linkedHolderCount} top EOA holder(s) (${parts.join(" + ")})`
         : nDirect > 0
           ? `directly funded ${nDirect} top EOA holder(s)`
           : `shares a private EOA funder with ${nShared} top holder(s)`;
     headline = `CREATOR-LINKED CABAL: deployer ${creatorLink.creatorShort} ${linkDesc} (${creatorLink.linkedPct}% combined supply)`;
-  } else if (hasAnyTelemetry && analyzedWalletCount >= 2) {
+  } else if (creatorLink?.unverifiedPdaWarning && creatorLink.unverifiedPdaPct >= 10 && !largestCluster) {
+    verdict = "COORDINATED_OBSERVATION";
+    headline = `UNVERIFIED OFF-CURVE PDA: deployer ${creatorLink.creatorShort} initialized ${creatorLink.unverifiedPdas.length} unverified off-curve PDA(s) (${creatorLink.unverifiedPdaPct}% supply) — controlling program NOT verified as immutable vesting lock (custom withdraw authority not ruled out)`;
+  } else if (hasClusterOrTelemetry && analyzedWalletCount >= 2) {
     if (
       largestCluster &&
       (largestCluster.combinedPct >= CLUSTER_THRESHOLDS.alertCombinedPct ||
@@ -868,11 +893,14 @@ export function parseCsvRecords(csvText) {
 
 function parseTimestampSec(val) {
   if (val === undefined || val === null || val === "") return null;
-  const num = Number(val);
-  if (Number.isFinite(num) && num > 1_000_000_000) {
+  const s = String(val).trim();
+  if (!s) return null;
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(s)) {
+    const num = Number(s);
+    if (!Number.isFinite(num) || num <= 1_000_000_000) return null;
     return num > 10_000_000_000 ? Math.floor(num / 1000) : Math.floor(num);
   }
-  const ms = Date.parse(String(val));
+  const ms = Date.parse(s);
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
@@ -947,6 +975,7 @@ export function auditAlertSignalsCsv({
     const token = tr.token || tr.mint;
     if (!wallet || !token) continue;
     walletRowCount.set(wallet, (walletRowCount.get(wallet) || 0) + 1);
+    if (walletRowCount.size > 1500) throw new Error("CSV exceeds Node safety cap (1,500 unique wallets).");
     if (tr.funder) walletFunder.set(wallet, tr.funder);
     const ts = parseTimestampSec(tr.timestamp || tr.block_time || tr.time);
     if (ts === null) {

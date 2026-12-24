@@ -70,18 +70,16 @@ export function evaluateLazorKitGuard(report, opts = {}) {
   // unless regulated-issuer custody is explicitly handled as LIMIT (parity with deriveExecutionVerdict).
   const extSum = report?.mint?.extensionSummary || {};
   const hasPermDel = extSum.permanentDelegate !== undefined ? Boolean(extSum.permanentDelegate) : extNames.includes("PermanentDelegate");
-  if (presetName !== "regulated-stable") {
-    if (hasPermDel) {
-      if (isRegulatedIssuer && presetName === "agent-wallet") {
-        warnings.push("Regulated issuer Token-2022 PermanentDelegate is active; enforce human approval or tight session cap.");
-      } else {
-        hardBlockReasons.push("Token-2022 PermanentDelegate allows issuer to debit/burn agent wallet balance at will.");
-      }
+  if (presetName !== "regulated-stable" && hasPermDel) {
+    if (isRegulatedIssuer && presetName === "agent-wallet") {
+      warnings.push("Regulated issuer Token-2022 PermanentDelegate is active; enforce human approval or tight session cap.");
+    } else {
+      hardBlockReasons.push("Token-2022 PermanentDelegate allows issuer to debit/burn agent wallet balance at will.");
     }
-    if (extNames.includes("NonTransferable") || extSum.isNonTransferable) hardBlockReasons.push("Token-2022 NonTransferable prevents the agent from exiting the position.");
-    if (extSum.isPaused === true) hardBlockReasons.push("Token-2022 Pausable mint is currently paused (transfers halted).");
-    if (extSum.defaultAccountState === "Frozen") hardBlockReasons.push("Token-2022 DefaultAccountState=Frozen freezes newly created agent token accounts.");
   }
+  if (extNames.includes("NonTransferable") || extSum.isNonTransferable) hardBlockReasons.push("Token-2022 NonTransferable prevents the agent from exiting the position.");
+  if (extSum.isPaused === true) hardBlockReasons.push("Token-2022 Pausable mint is currently paused (transfers halted).");
+  if (extSum.defaultAccountState === "Frozen") hardBlockReasons.push("Token-2022 DefaultAccountState=Frozen freezes newly created agent token accounts.");
 
   // Unified v1.4.6 parity hard-blocks: CABAL_ALERT and malformed Token-2022 TLV fail closed everywhere.
   if (execVerdict.hardBlocks.includes("cabal-alert")) {

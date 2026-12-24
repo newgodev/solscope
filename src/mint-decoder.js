@@ -157,6 +157,12 @@ function decodeTlvExtension(typeId, payload) {
   const base = { typeId, name, byteLength: payload.length, data: {} };
 
   try {
+    const ACCOUNT_ONLY_T22_TYPES = new Set([2, 5, 7, 8, 11, 13, 15, 17, 27]);
+    if (ACCOUNT_ONLY_T22_TYPES.has(typeId)) {
+      base.decodeError = `Account-only extension ${base.name} (type ${typeId}) present on Mint account`;
+      base.data = { rawByteLength: payload.length, malformed: true };
+      return base;
+    }
     switch (typeId) {
       case 1: { // TransferFeeConfig (108 bytes canonical)
         if (payload.length === 108) {
@@ -169,6 +175,9 @@ function decodeTlvExtension(typeId, payload) {
           const newerEpoch = payload.readBigUInt64LE(90);
           const newerMaxFee = payload.readBigUInt64LE(98);
           const newerBps = payload.readUInt16LE(106);
+          if (olderBps > 10000 || newerBps > 10000) {
+            base.decodeError = `Malformed TransferFeeConfig basis points (older=${olderBps}, newer=${newerBps} > 10000)`;
+          }
           base.data = {
             transferFeeConfigAuthority,
             withdrawWithheldAuthority,
@@ -192,8 +201,11 @@ function decodeTlvExtension(typeId, payload) {
         break;
       }
       case 3: { // MintCloseAuthority (32 bytes)
-        if (payload.length >= 32) {
+        if (payload.length === 32) {
           base.data = { closeAuthority: readOptionalPubkey32(payload, 0) };
+        } else {
+          base.decodeError = `Malformed MintCloseAuthority payload (${payload.length}B != 32B)`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }
@@ -230,9 +242,7 @@ function decodeTlvExtension(typeId, payload) {
         break;
       }
       case 10: { // InterestBearingConfig (52 bytes)
-        if (payload.length >= 52) {
-          // rateAuthority(32) | initializationTimestamp i64 @32 | preUpdateAverageRate i16 @40 |
-          // lastUpdateTimestamp i64 @42 | currentRate i16 @50
+        if (payload.length === 52) {
           base.data = {
             rateAuthority: readOptionalPubkey32(payload, 0),
             initializationTimestamp: payload.readBigInt64LE(32).toString(),
@@ -240,21 +250,30 @@ function decodeTlvExtension(typeId, payload) {
             lastUpdateTimestamp: payload.readBigInt64LE(42).toString(),
             currentRateBps: payload.readInt16LE(50)
           };
+        } else {
+          base.decodeError = `Malformed InterestBearingConfig payload (${payload.length}B != 52B)`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }
       case 12: { // PermanentDelegate (32 bytes)
-        if (payload.length >= 32) {
+        if (payload.length === 32) {
           base.data = { delegate: readOptionalPubkey32(payload, 0) };
+        } else {
+          base.decodeError = `Malformed PermanentDelegate payload (${payload.length}B != 32B)`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }
       case 14: { // TransferHook (64 bytes)
-        if (payload.length >= 64) {
+        if (payload.length === 64) {
           base.data = {
             authority: readOptionalPubkey32(payload, 0),
             programId: readOptionalPubkey32(payload, 32)
           };
+        } else {
+          base.decodeError = `Malformed TransferHook payload (${payload.length}B != 64B)`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }
@@ -360,15 +379,21 @@ function decodeTlvExtension(typeId, payload) {
         break;
       }
       case 25: { // ScaledUiAmount (56 bytes: authority 32 | f64 | i64 | f64)
-        if (payload.length >= 56) {
+        if (payload.length === 56) {
+          const mult = finiteOrNull(payload.readDoubleLE(32));
+          const newMult = finiteOrNull(payload.readDoubleLE(48));
+          if (mult === null || newMult === null || mult <= 0 || newMult <= 0) {
+            base.decodeError = `Malformed ScaledUiAmount non-finite/non-positive multiplier (${mult}, ${newMult})`;
+          }
           base.data = {
             authority: readOptionalPubkey32(payload, 0),
-            multiplier: finiteOrNull(payload.readDoubleLE(32)),
+            multiplier: mult,
             newMultiplierEffectiveTimestamp: payload.readBigInt64LE(40).toString(),
-            newMultiplier: finiteOrNull(payload.readDoubleLE(48))
+            newMultiplier: newMult
           };
         } else {
-          base.data = { rawByteLength: payload.length };
+          base.decodeError = `Malformed ScaledUiAmount payload (${payload.length}B != 56B)`;
+          base.data = { rawByteLength: payload.length, malformed: true };
         }
         break;
       }
@@ -452,26 +477,51 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram, opts = 
 
   const extensions = [];
   let accountType = null;
+  if (!isInitialized && buf.length >= 82 && !isNativeWrappedSol) {
+    extensions.push({ typeId: -1, name: "MintHeader", rawLength: buf.length, decodeError: "Mint account isInitialized=0 (uninitialized mint)" });
+  }
   if (isToken2022 && buf.length > 165) {
     accountType = buf.readUInt8(165); // 1 = Mint
-    let offset = 166;
-    while (offset + 4 <= buf.length) {
-      const typeId = buf.readUInt16LE(offset);
-      const length = buf.readUInt16LE(offset + 2);
-      offset += 4;
-      if (typeId === 0 && length === 0) break; // Uninitialized trailing TLV padding
-      if (offset + length > buf.length) {
-        extensions.push({
-          typeId,
-          name: EXTENSION_NAMES[typeId] || `Extension#${typeId}`,
-          rawLength: length,
-          decodeError: `Truncated TLV payload (declared ${length}B, only ${buf.length - offset}B remain)`
-        });
-        break;
+    if (accountType !== 1) {
+      extensions.push({ typeId: -2, name: "AccountType", rawLength: 1, decodeError: `Invalid Token-2022 mint accountType=${accountType} (expected 1 = Mint)` });
+    } else {
+      let offset = 166;
+      const seenTypes = new Set();
+      let hitZeroPad = false;
+      while (offset + 4 <= buf.length) {
+        const typeId = buf.readUInt16LE(offset);
+        const length = buf.readUInt16LE(offset + 2);
+        offset += 4;
+        if (typeId === 0 && length === 0) { hitZeroPad = true; break; }
+        if (typeId === 0 && length > 0) {
+          extensions.push({ typeId: 0, name: "Uninitialized", rawLength: length, decodeError: `Non-zero length (${length}B) on Uninitialized TLV type 0` });
+          break;
+        }
+        if (offset + length > buf.length) {
+          extensions.push({
+            typeId,
+            name: EXTENSION_NAMES[typeId] || `Extension#${typeId}`,
+            rawLength: length,
+            decodeError: `Truncated TLV payload (declared ${length}B, only ${buf.length - offset}B remain)`
+          });
+          break;
+        }
+        const payload = buf.subarray(offset, offset + length);
+        const decoded = decodeTlvExtension(typeId, payload);
+        if (seenTypes.has(typeId)) {
+          decoded.decodeError = `Duplicate TLV extension typeId=${typeId} (${decoded.name}) — shadowing rejected fail-closed`;
+        }
+        seenTypes.add(typeId);
+        extensions.push(decoded);
+        offset += length;
       }
-      const payload = buf.subarray(offset, offset + length);
-      extensions.push(decodeTlvExtension(typeId, payload));
-      offset += length;
+      if (!hitZeroPad && offset < buf.length) {
+        let hasNonZero = false;
+        for (let i = offset; i < buf.length; i++) if (buf[i] !== 0) { hasNonZero = true; break; }
+        if (hasNonZero) {
+          extensions.push({ typeId: -3, name: "TrailingTLV", rawLength: buf.length - offset, decodeError: `Truncated trailing TLV header (${buf.length - offset}B non-zero remainder)` });
+        }
+      }
     }
   }
 

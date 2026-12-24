@@ -67,7 +67,8 @@ export const KNOWN_CEX_OWNERS = new Map([
   ["GJRs4FwHtemZ5ZE9x3FNvJ8TMwitKTh21yxdRPqn7npE", "Coinbase Hot Wallet 2"],
   ["2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm", "Coinbase Hot Wallet 3"],
   ["5VCwKtCXgCJ6kit5FybXjvriW3xELsFDhYrPSqtJNmcD", "OKX Hot Wallet"],
-  ["AC5RDfQFmDS1deWZos921JfqscXdByf8BKHs5ACWjtW2", "Bybit Hot Wallet"],
+  ["AC5RDfQFmDS1deWZos921JfqscXdByf8BKHs5ACWjtW2",
+  "G2YxRa6wt1qePMwfJzdXZG62ej4qaTC7YURzuh2Lwd3t", "Bybit Hot Wallet"],
   ["FWznbcNXWQuHTawe9RxvQ2LdCENssh12dsznf4RiouN5", "Kraken Hot Wallet"],
   ["BmFdpraQhkiDQE6SnfG5omcA1VwzqfXrwtNYBwWTymy6", "KuCoin Hot Wallet"],
   ["u6PJ8DtQuPFnfmwHbGFULQ4u4EgjDiyYKjVEsynXq2w", "Gate.io Hot Wallet"]
@@ -77,6 +78,8 @@ export const IGNORED_FUNDER_ADDRESSES = new Set([
   "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
   ...KNOWN_CEX_OWNERS.keys()
+,
+  "G2YxRa6wt1qePMwfJzdXZG62ej4qaTC7YURzuh2Lwd3t" // ChangeNow Hot Wallet
 ]);
 const TEAM_BLOCK_RE = /\b(team|founder|dev|creator|insider|marketing)\b/i;
 
@@ -974,7 +977,7 @@ export function evaluateTokenSignals({
         : walletClusters.verdict === "COORDINATED_OBSERVATION"
           ? "observation"
           : "pass";
-    const serialNote = walletClusters.creatorLink?.isSerialCreator ? ` [Solscan tag: serial_token_creator (${walletClusters.creatorLink.creatorShort})]` : "";
+    const serialNote = (walletClusters.creatorLink?.isSerialCreator && !walletClusters.creatorLink?.isRegulatedIssuer) ? ` [Solscan tag: serial_token_creator (${walletClusters.creatorLink.creatorShort})]` : "";
     push(
       "effective-actor-collapse",
       "ownership",

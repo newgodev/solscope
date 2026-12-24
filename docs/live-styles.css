@@ -178,7 +178,7 @@ footer.foot { margin-top: 28px; text-align: center; color: var(--dim); font-size
 }
 
 /* v1.3.0 trade ticket & sandbox */
-.partner-strip { margin: -8px 0 14px; padding: 8px 13px; border-radius: 10px; font-size: 12px; color: #cbd5e1; background: rgba(153, 69, 255, 0.09); border: 1px solid rgba(153, 69, 255, 0.28); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.partner-strip { margin: -8px 0 14px; padding: 8px 13px; border-radius: 10px; font-size: 12px; color: #cbd5e1; background: rgba(153, 69, 255, 0.09); border: 1px solid rgba(153, 69, 255, 0.28); display: block; line-height: 1.5; }
 .partner-strip strong { color: #e9d5ff; }
 .ticket-card { border-color: rgba(20, 241, 149, 0.34); background: linear-gradient(135deg, rgba(10, 20, 38, 0.96), rgba(6, 12, 24, 0.96)); }
 .ticket-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -321,7 +321,9 @@ body.results-active #tokenSearchCard .card-head { display: none; }
   body.results-active .main-tabs { margin-bottom: 6px; gap: 4px; }
   body.results-active .main-tab { padding: 6px 8px; font-size: 11px; }
   body.results-active #tokenSearchCard { padding: 8px 10px; margin-bottom: 8px; }
-  body.results-active #tokenSearchCard .chip-bar { display: none; }
+  body.results-active #tokenSearchCard .chip-bar { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; gap: 5px; margin-top: 5px; padding-bottom: 2px; }
+  body.results-active #tokenSearchCard .chip-bar .chip-label { display: none; }
+  body.results-active #tokenSearchCard .chip-bar .chip { flex: 0 0 auto; white-space: nowrap; min-height: 30px; padding: 3px 9px; font-size: 11px; }
   body.results-active #tokenStatus { padding: 6px 9px; font-size: 11px; margin-bottom: 8px; }
   body.results-active .ticket-card { padding: 10px 10px; margin-bottom: 10px; }
   body.results-active .ticket-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
@@ -354,6 +356,7 @@ body.results-active #tokenSearchCard .card-head { display: none; }
 .table-wrap td, .table-wrap th { overflow-wrap: normal; word-break: normal; }
 .trend-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 @media (max-width: 640px) {
+  .card-head .badge { white-space: normal; max-width: 100%; line-height: 1.35; border-radius: 10px; }
   #l2RadarKpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .trend-scroll svg { min-width: 560px; }
   body.results-active #tokenSearchCard { padding: 8px 10px; margin-bottom: 8px; }

@@ -592,13 +592,13 @@
   function computeBundleSha256(o) {
     return sha256Hex(canonicalJson({ schema: o.schema, toolVersion: o.toolVersion, generatedAt: o.generatedAt, subject: o.subject, layerHashes: o.layerHashes }));
   }
-  var FORBIDDEN_PROTO = { "__proto__": 1, "constructor": 1, "prototype": 1 };
+  function isForbiddenProtoKey(k) { return k === "__proto__" || k === "constructor" || k === "prototype"; }
   function hasForbiddenProtoKey(obj) {
     if (!obj || typeof obj !== "object") return false;
     if (Array.isArray(obj)) return obj.some(hasForbiddenProtoKey);
     var ks = Object.keys(obj);
     for (var i = 0; i < ks.length; i++) {
-      if (FORBIDDEN_PROTO[ks[i]]) return true;
+      if (isForbiddenProtoKey(ks[i])) return true;
       if (hasForbiddenProtoKey(obj[ks[i]])) return true;
     }
     return false;
@@ -606,7 +606,7 @@
   function layerBody(layer) {
     var body = Object.create(null);
     Object.keys(layer).forEach(function (k) {
-      if (FORBIDDEN_PROTO[k]) throw new Error('Forbidden prototype key "' + k + '" in bundle layer');
+      if (isForbiddenProtoKey(k)) throw new Error('Forbidden prototype key "' + k + '" in bundle layer');
       if (k !== "prevLayerHash" && k !== "layerHash") body[k] = layer[k];
     });
     return body;
@@ -645,9 +645,9 @@
     var errors = [];
     var layers = [];
     if (!bundle || typeof bundle !== "object") return { ok: false, bundleSha256Matches: false, brokenAt: "bundle", layers: layers, errors: ["Bundle is not an object"] };
-    if (bundle.schema !== AUDIT_BUNDLE_SCHEMA) errors.push('Unexpected schema "' + bundle.schema + '"');
-    var prev = GENESIS_HASH;
     var brokenAt = null;
+    if (bundle.schema !== AUDIT_BUNDLE_SCHEMA) { errors.push('Unexpected schema "' + bundle.schema + '"'); brokenAt = "schema"; }
+    var prev = GENESIS_HASH;
     var recomputed = [];
     AUDIT_LAYER_ORDER.forEach(function (name, index) {
       var body, stored, storedPrev;

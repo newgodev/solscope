@@ -36,8 +36,33 @@ export class AgentPolicyInputError extends Error {
   }
 }
 
+const MAX_POLICY_SOL = 9_000_000; // safe BigInt lamports cap (9e15 < Number.MAX_SAFE_INTEGER)
+
+function isValidCalendarUtcDay(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function parseTodayUtcFromIso(nowIso) {
+  if (nowIso === null || nowIso === undefined) return new Date().toISOString().slice(0, 10);
+  if (typeof nowIso !== "string") throw new AgentPolicyInputError("nowIso must be a valid ISO-8601 UTC timestamp");
+  const d = new Date(nowIso);
+  if (Number.isNaN(d.getTime())) throw new AgentPolicyInputError(`Invalid nowIso "${nowIso}"`);
+  return d.toISOString().slice(0, 10);
+}
+
 function solToLamports(sol) {
-  return BigInt(Math.round(Number(sol) * 1e9));
+  const n = Number(sol);
+  if (!Number.isFinite(n) || n < 0 || n > MAX_POLICY_SOL) {
+    throw new AgentPolicyInputError(`SOL amount "${sol}" out of safe range (0..${MAX_POLICY_SOL})`);
+  }
+  const scaled = Math.round(n * 1e9);
+  if (!Number.isSafeInteger(scaled) || scaled < 0) {
+    throw new AgentPolicyInputError(`SOL amount "${sol}" exceeds safe integer lamports`);
+  }
+  return BigInt(scaled);
 }
 
 function lamportsToSol(lamports) {
@@ -48,10 +73,17 @@ function lamportsToSol(lamports) {
   return neg ? -n : n;
 }
 
-function readNonNegative(obj, key, fallback) {
-  if (obj[key] === undefined || obj[key] === null || obj[key] === "") return fallback;
-  const n = Number(obj[key]);
-  if (!Number.isFinite(n) || n < 0) throw new AgentPolicyInputError(`Invalid ${key} "${obj[key]}": must be a number >= 0`);
+function readNonNegative(obj, key, fallback, { maxVal = MAX_POLICY_SOL } = {}) {
+  const raw = obj[key];
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === "string" && raw.trim() === "") return fallback;
+  if (typeof raw === "boolean" || Array.isArray(raw) || typeof raw === "object") {
+    throw new AgentPolicyInputError(`Invalid ${key} "${raw}": must be a finite number >= 0`);
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > maxVal) {
+    throw new AgentPolicyInputError(`Invalid ${key} "${raw}": must be a finite number in [0, ${maxVal}]`);
+  }
   return n;
 }
 
@@ -105,25 +137,38 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState) {
   const deny = (code, rule, message, limit, actual) => violations.push({ code, rule, message, limit, actual });
 
   const session = sessionState === undefined || sessionState === null ? {} : (typeof sessionState === "object" && !Array.isArray(sessionState) ? sessionState : null);
+  const todayUtc = new Date().toISOString().slice(0, 10);
   let spentLam = 0n;
   let balanceLam = null;
   if (session === null) {
     deny("MALFORMED_SESSION", "session", "Session state must be a plain object (fail-closed).", "object", typeof sessionState);
   } else {
+    let rolledOver = false;
+    if (session.utcDay !== undefined && session.utcDay !== null && session.utcDay !== "") {
+      if (!isValidCalendarUtcDay(session.utcDay)) {
+        deny("MALFORMED_SESSION", "dailySolCap", `Invalid session.utcDay "${session.utcDay}" (expected valid YYYY-MM-DD).`, "YYYY-MM-DD", String(session.utcDay));
+      } else if (session.utcDay > todayUtc) {
+        deny("MALFORMED_SESSION", "dailySolCap", `Future session.utcDay "${session.utcDay}" > "${todayUtc}" rejected fail-closed (never resets daily budget).`, `<= ${todayUtc}`, session.utcDay);
+      } else if (session.utcDay < todayUtc) {
+        rolledOver = true;
+      }
+    }
     const spentRaw = session.spentTodaySol;
     if (spentRaw !== undefined && spentRaw !== null && spentRaw !== "") {
-      const n = Number(spentRaw);
-      if (typeof spentRaw === "boolean" || !Number.isFinite(n) || n < 0) {
-        deny("MALFORMED_SESSION", "dailySolCap", `Invalid spentTodaySol "${spentRaw}" (must be a finite number >= 0 — never coerced to 0).`, ">= 0", String(spentRaw));
+      const isBadType = typeof spentRaw === "boolean" || Array.isArray(spentRaw) || typeof spentRaw === "object" || (typeof spentRaw === "string" && spentRaw.trim() === "");
+      const n = isBadType ? NaN : Number(spentRaw);
+      if (isBadType || !Number.isFinite(n) || n < 0 || n > MAX_POLICY_SOL) {
+        deny("MALFORMED_SESSION", "dailySolCap", `Invalid spentTodaySol "${spentRaw}" (must be a finite number in [0, ${MAX_POLICY_SOL}]).`, `0..${MAX_POLICY_SOL}`, String(spentRaw));
       } else {
-        spentLam = solToLamports(n);
+        spentLam = rolledOver ? 0n : solToLamports(n);
       }
     }
     const balRaw = session.walletSolBalance;
     if (balRaw !== undefined && balRaw !== null && balRaw !== "") {
-      const b = Number(balRaw);
-      if (typeof balRaw === "boolean" || !Number.isFinite(b) || b < 0) {
-        deny("MALFORMED_SESSION", "minReserveFloorSol", `Invalid walletSolBalance "${balRaw}" (must be a finite number >= 0 — never skipped).`, ">= 0", String(balRaw));
+      const isBadType = typeof balRaw === "boolean" || Array.isArray(balRaw) || typeof balRaw === "object" || (typeof balRaw === "string" && balRaw.trim() === "");
+      const b = isBadType ? NaN : Number(balRaw);
+      if (isBadType || !Number.isFinite(b) || b < 0 || b > MAX_POLICY_SOL) {
+        deny("MALFORMED_SESSION", "minReserveFloorSol", `Invalid walletSolBalance "${balRaw}" (must be a finite number in [0, ${MAX_POLICY_SOL}]).`, `0..${MAX_POLICY_SOL}`, String(balRaw));
       } else {
         balanceLam = solToLamports(b);
       }
@@ -277,24 +322,37 @@ export function evaluateAgentPolicyGate(txReport, policyConfig = {}, sessionStat
 
 /** Advance a session after a decision: only an ALLOWed (signed) transaction consumes daily budget. */
 export function applyGateToSession(sessionState = {}, gate, nowIso = null) {
-  if (sessionState !== null && sessionState !== undefined && typeof sessionState !== "object") {
-    throw new AgentPolicyInputError("sessionState must be an object");
+  if (sessionState !== undefined && (sessionState === null || typeof sessionState !== "object" || Array.isArray(sessionState))) {
+    throw new AgentPolicyInputError("sessionState must be a plain object");
+  }
+  if (sessionState !== null && sessionState !== undefined && (typeof sessionState !== "object" || Array.isArray(sessionState))) {
+    throw new AgentPolicyInputError("sessionState must be a plain object");
   }
   const st = sessionState || {};
-  const todayUtc = String(nowIso || new Date().toISOString()).slice(0, 10);
-  const rolledOver = Boolean(st.utcDay && st.utcDay !== todayUtc);
+  const todayUtc = parseTodayUtcFromIso(nowIso);
+  let rolledOver = false;
+  if (st.utcDay !== undefined && st.utcDay !== null && st.utcDay !== "") {
+    if (!isValidCalendarUtcDay(st.utcDay)) {
+      throw new AgentPolicyInputError(`Invalid sessionState.utcDay "${st.utcDay}" (expected valid YYYY-MM-DD)`);
+    }
+    if (st.utcDay > todayUtc) {
+      throw new AgentPolicyInputError(`Future sessionState.utcDay "${st.utcDay}" > "${todayUtc}" rejected`);
+    }
+    rolledOver = st.utcDay < todayUtc;
+  }
   if (st.spentTodaySol !== undefined && st.spentTodaySol !== null && st.spentTodaySol !== "") {
-    const checkSpent = Number(st.spentTodaySol);
-    if (typeof st.spentTodaySol === "boolean" || !Number.isFinite(checkSpent) || checkSpent < 0) {
+    const isBad = typeof st.spentTodaySol === "boolean" || Array.isArray(st.spentTodaySol) || typeof st.spentTodaySol === "object" || (typeof st.spentTodaySol === "string" && st.spentTodaySol.trim() === "");
+    const checkSpent = isBad ? NaN : Number(st.spentTodaySol);
+    if (isBad || !Number.isFinite(checkSpent) || checkSpent < 0 || checkSpent > MAX_POLICY_SOL) {
       throw new AgentPolicyInputError("sessionState.spentTodaySol must be a finite non-negative number");
     }
   }
   const rawSpent = rolledOver ? 0 : Number(st.spentTodaySol ?? 0);
   const spentLam = solToLamports(rawSpent);
-  const bal = sessionState.walletSolBalance;
-  if (!gate || gate.allowSign !== true) return { ...sessionState, utcDay: todayUtc, spentTodaySol: lamportsToSol(spentLam) };
+  const bal = st.walletSolBalance;
+  if (!gate || gate.allowSign !== true) return { ...st, utcDay: todayUtc, spentTodaySol: lamportsToSol(spentLam) };
   const addLam = solToLamports(Number(gate.txSolOut || 0));
-  const next = { ...sessionState, utcDay: todayUtc, spentTodaySol: lamportsToSol(spentLam + addLam) };
+  const next = { ...st, utcDay: todayUtc, spentTodaySol: lamportsToSol(spentLam + addLam) };
   if (bal !== undefined && bal !== null && gate.projectedWalletBalanceSol !== null) next.walletSolBalance = gate.projectedWalletBalanceSol;
   return next;
 }

@@ -214,25 +214,18 @@ export function decodeTokenAccount(address, base64Data, ownerProgram = TOKEN_PRO
  * verified DeFi/vesting/multisig protocol in VERIFIED_PROTOCOL_REGISTRY (e.g. Streamflow)
  * was actually invoked as a program in top-level or inner instructions.
  */
-const ESCROW_INIT_IX_TYPES = new Set([
-  "createAccount",
-  "createAccountWithSeed",
-  "initializeAccount",
-  "initializeAccount2",
-  "initializeAccount3",
-  "create",
-  "createIdempotent"
-]);
+const DIRECT_PDA_CREATE_TYPES = new Set(["createAccount", "createAccountWithSeed"]);
+const TOKEN_INIT_TYPES = new Set(["initializeAccount", "initializeAccount2", "initializeAccount3"]);
 
 export function extractVerifiedProtocolFromTx(tx, targetPda) {
-  // v1.4.7 P0-4 Fail-Closed Target-Aware Verification:
-  // 1. Transaction MUST have succeeded (meta.err === null).
-  // 2. targetPda MUST be a concrete Base58 address (>=32 chars).
-  // 3. A TOP-LEVEL instruction MUST invoke a VERIFIED_PROTOCOL_REGISTRY program AND explicitly list targetPda in its accounts.
-  // 4. That SAME top-level instruction's innerInstructions frame MUST execute a System/Token account creation or initialization CPI on targetPda!
   if (!tx || typeof tx !== "object") return null;
   if (!tx.meta || tx.meta.err !== null) return null;
   if (typeof targetPda !== "string" || targetPda.length < 32) return null;
+  try {
+    if (isOnEd25519Curve(targetPda)) return null;
+  } catch {
+    return null;
+  }
 
   const msg = tx.transaction?.message;
   const topIxs = Array.isArray(msg?.instructions) ? msg.instructions : [];
@@ -254,44 +247,53 @@ export function extractVerifiedProtocolFromTx(tx, targetPda) {
 
   const resolvePid = (ix) =>
     ix?.programId || (typeof ix?.programIdIndex === "number" ? keys[ix.programIdIndex] : null) || null;
-  const resolveAccounts = (ix) =>
-    (Array.isArray(ix?.accounts) ? ix.accounts : [])
+  const resolveAccounts = (ix) => {
+    const rawAccs = Array.isArray(ix?.accounts)
+      ? ix.accounts
+      : Array.isArray(ix?.accountKeyIndexes)
+        ? ix.accountKeyIndexes
+        : [];
+    return rawAccs
       .map((a) => (typeof a === "string" ? a : typeof a === "number" ? keys[a] : null))
       .filter(Boolean);
+  };
 
   for (let idx = 0; idx < topIxs.length; idx++) {
     const ix = topIxs[idx];
     const pid = resolvePid(ix);
-    if (!pid) continue;
-    const isDefi = Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pid);
-    const isMulti = Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms, pid);
-    if (!isDefi && !isMulti) continue;
+    if (!pid || !Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pid)) continue;
 
     const topAccounts = resolveAccounts(ix);
     if (!topAccounts.includes(targetPda)) continue;
 
     const frameInners = innerByIndex.get(idx) || [];
-    const initializedTarget = frameInners.some((inIx) => {
-      const inPid = resolvePid(inIx);
-      const isStdInitProg =
-        inPid === SYSTEM_PROGRAM_ID ||
-        inPid === TOKEN_PROGRAM_ID ||
-        inPid === TOKEN_2022_PROGRAM_ID ||
-        inPid === "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
-      if (!isStdInitProg) return false;
+    const directCreatedTarget = frameInners.some((inIx) => {
+      if (inIx?.stackHeight != null && inIx.stackHeight !== 2) return false;
+      if (resolvePid(inIx) !== SYSTEM_PROGRAM_ID) return false;
       const pType = inIx?.parsed?.type;
       const pInfo = inIx?.parsed?.info || {};
-      if (pType && ESCROW_INIT_IX_TYPES.has(pType)) {
-        return pInfo.newAccount === targetPda || pInfo.account === targetPda;
-      }
-      return false;
+      if (!pType || !DIRECT_PDA_CREATE_TYPES.has(pType)) return false;
+      if (pInfo.newAccount !== targetPda) return false;
+      if (pInfo.owner != null && pInfo.owner !== TOKEN_PROGRAM_ID && pInfo.owner !== TOKEN_2022_PROGRAM_ID) return false;
+      return true;
     });
-    if (!initializedTarget) continue;
+    if (!directCreatedTarget) continue;
+
+    const badInitOwner = frameInners.some((inIx) => {
+      const inPid = resolvePid(inIx);
+      if (inPid !== TOKEN_PROGRAM_ID && inPid !== TOKEN_2022_PROGRAM_ID) return false;
+      const pType = inIx?.parsed?.type;
+      const pInfo = inIx?.parsed?.info || {};
+      if (!pType || !TOKEN_INIT_TYPES.has(pType) || pInfo.account !== targetPda) return false;
+      if (!pInfo.owner) return false;
+      return pInfo.owner !== targetPda && !Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, pInfo.owner);
+    });
+    if (badInitOwner) continue;
 
     return {
       programId: pid,
-      label: isDefi ? VERIFIED_PROTOCOL_REGISTRY.defiPrograms[pid] : VERIFIED_PROTOCOL_REGISTRY.multisigPrograms[pid],
-      category: isDefi ? "defi" : "multisig",
+      label: VERIFIED_PROTOCOL_REGISTRY.defiPrograms[pid],
+      category: "defi",
       instructionIndex: idx
     };
   }

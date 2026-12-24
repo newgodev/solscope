@@ -1,4 +1,4 @@
-# SolScope v1.4.7 — Live Solana Mainnet Forensic Casebook
+# SolScope v1.4.7.1 — Live Solana Mainnet Forensic Casebook
 
 All live captures below were executed against **Solana Mainnet-Beta** (`Dec 23–24, 2026`) using **zero paid API keys** (`node bin/solscope.js <MINT> --json` and the live browser scanner), alongside deterministic offline benchmark fixtures (`--mock`, `fixtures/*.csv`, and `fixtures/partner-contracts/*.json`) clearly separated below.
 
@@ -21,11 +21,11 @@ All live captures below were executed against **Solana Mainnet-Beta** (`Dec 23�
 
 ## Live Authenticated Solscan Pro API v2 Level 2 Captures (Canonical SHA-256 Verified Proof Pack)
 
-Captured live on Solana Mainnet-Beta (`capturedAtUtc`: `2026-12-24T07:09:19.806Z`, `packSha256`: `b0770a3f7ee633fbf2cc0d58ecb4f05b5e22172590aca033ee9ecb031cfebf31`) via Solscan Pro API v2 Level 2 (`150M CU`, `1,000 rpm`, `enableLiveQuotes: true`), strictly synced with `fixtures/live-solscan-captures/solscan-l2-proofs.json` and `docs/live-solscan-proofs.js`:
+Captured live on Solana Mainnet-Beta (`capturedAtUtc`: `2026-12-24T07:09:19.806Z`, `packSha256`: `b4bac12c8efcfb865cf2baab73a888b3555477c77d5d6ce6573369ae2a350d3b`) via Solscan Pro API v2 Level 2 (`150M CU`, `1,000 rpm`, `enableLiveQuotes: true`), strictly synced with `fixtures/live-solscan-captures/solscan-l2-proofs.json` and `docs/live-solscan-proofs.js`:
 
 | Token | Mint | Live Risk Score | Cluster Verdict | Verified On-Chain Finding (2-Hop CEX + Ed25519 PDA Guard) | Proof |
 |---|---|---|---|---|---|
-| **KolMas** | `3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump` | `42/100` (live-jupiter) | `CABAL_ALERT` (9w → 3a) | `serial_token_creator` | [Solscan Tx](https://solscan.io/tx/WxP5JMxXwXzmW4fsSDFePTGpUziJMyR79B2HpPFtcDVi51TNDWarckBvz5UU4bzcE8FELaPt9JkCqTQid5vdnWj) |
+| **KolMas** | `3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump` | `42/100` (live-jupiter) | `CABAL_ALERT` (9w → 3a) | 7 top EOA holders (`2.24%` supply) funded by 1 private EOA (`FzbRtZGT...PNis`) · `serial_token_creator` · CEX excluded: Bybit Wallet 10 | [Solscan Tx](https://solscan.io/tx/WxP5JMxXwXzmW4fsSDFePTGpUziJMyR79B2HpPFtcDVi51TNDWarckBvz5UU4bzcE8FELaPt9JkCqTQid5vdnWj) |
 | **GTR** | `CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp` | `46/100` (live-jupiter) | `INDEPENDENT_PASS` (8w → 8a) | **Ed25519 Vesting PDA Guard** (`87.56%` off-curve Streamflow escrow excluded — 0 false cabal alerts) · 30D DD `-48.54%` | [Solscan Tx](https://solscan.io/tx/55jWNEbdp3EuweRWSSdRUvuox7zSUep6kXEPAR5MHP3fP24Ze5adaE1baWHT3RCu3bJ3FdgXsHdgnjygZAPTsuZD) |
 | **JUNE** | `4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump` | `42/100` (live-jupiter) | `UNAVAILABLE` (9w → 9a) | CEX/Bridge filtered: ChangeNow: Hot Wallet 1, Gate Hot Wallet (u6PJ8), SideShift: Hot Wallet, Relay: Solver | [Solscan Tx](https://solscan.io/tx/3VBYixLBGBuc5SsM22wBwnYhP5EHtepjiQ2NeUhkijVAurbgqWmL2NjnPmjLRSFVuWjFo56JFeCo2cxktCTdUCa6) |
 | **WHOOPZEE** | `68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa` | `75/100` (live-jupiter) | `CABAL_ALERT` (9w → 5a) | **CREATOR-LINKED CABAL** (`4.67%` across 2 EOA holder(s)) · CEX/Bridge filtered: Binance 2 · 1D DD `-31.33%` | [Solscan Tx](https://solscan.io/tx/28AkH5W7T8SQHLeKfxu3iRkpeqUuWbvp5H2o16SmWmY4Z8VJRybyPXPrzUtjfHXcCxyDgY9k93CY1URZRhV7Nv7F) |
