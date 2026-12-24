@@ -636,3 +636,69 @@ test("v1.4.5.3 [30/30] Security: docs/index.html sets no-referrer meta and live-
   assert.ok(la.includes('rel: "noopener noreferrer"'));
   assert.ok(!la.includes("SolScope v1.4.2 Audit:"));
 });
+
+test("v1.4.5.4 [31/36] MCP solscope_radar sets isError:true when fail-closed without API key", async () => {
+  const resp = await handleMcpRequest(
+    { jsonrpc: "2.0", id: 91, method: "tools/call", params: { name: "solscope_radar", arguments: { mock: false, limit: 3 } } },
+    { runTrendingRadar: async () => ({ ok: false, live: false, sourceMode: "solscan-key-required", error: "missing key", items: [] }) }
+  );
+  assert.equal(resp.result.isError, true);
+  assert.equal(JSON.parse(resp.result.content[0].text).sourceMode, "solscan-key-required");
+});
+
+test("v1.4.5.4 [32/36] MCP solscope_batch_guard accepts and forwards mock:true", async () => {
+  let seenMock = null;
+  const resp = await handleMcpRequest(
+    { jsonrpc: "2.0", id: 92, method: "tools/call", params: { name: "solscope_batch_guard", arguments: { mints: ["SOLC"], mock: true } } },
+    {
+      inspectToken: async (_m, opts) => {
+        seenMock = opts?.mock;
+        return {
+          identity: { symbol: "SOLC", mint: "7xWashBotDemo11111111111111111111111111pump" },
+          mint: { mint: "7xWashBotDemo11111111111111111111111111pump", isToken2022: false, extensions: [], extensionSummary: {} },
+          risk: { score: 70, tier: "HIGH", factors: [] },
+          pools: { totalLiquidityUsd: 8200, topPoolLiquidityUsd: 8200 },
+          slippage: { rows: [] },
+          walletClusters: { verdict: "CABAL_ALERT" }
+        };
+      }
+    }
+  );
+  assert.equal(seenMock, true);
+  assert.ok(!resp.result.isError);
+});
+
+test("v1.4.5.4 [33/36] CLI --help documents solscope radar and .env.example documents BIRDEYE_API_KEY", () => {
+  const binSrc = readFileSync("bin/solscope.js", "utf8");
+  assert.ok(binSrc.includes("solscope radar"), "CLI usage must document solscope radar");
+  const envEx = readFileSync(".env.example", "utf8");
+  assert.ok(envEx.includes("BIRDEYE_API_KEY"), ".env.example must document BIRDEYE_API_KEY");
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.ok(pkg.description.includes("10-Tool MCP"));
+  assert.ok(!pkg.description.includes("9-Tool MCP"));
+});
+
+test("v1.4.5.4 [34/36] Zero stale 9-Tool / 14-rule / 260 / 278 counts across README, SKILL, docs/index.html & public/index.html", () => {
+  for (const rel of ["README.md", "SKILL.md", "docs/index.html", "public/index.html"]) {
+    const s = readFileSync(rel, "utf8");
+    assert.doesNotMatch(s, /9-Tool|9-tool|9 MCP tools|14-rule|14 transparent risk signals|260 \/ 260|260\/260|278 \/ 278|278\/278/, `Stale count found in ${rel}`);
+  }
+  assert.ok(readFileSync("docs/index.html", "utf8").includes("296 / 296 PASS"));
+  assert.ok(readFileSync("README.md", "utf8").includes("296"));
+});
+
+test("v1.4.5.4 [35/36] MAINNET_CASEBOOK has ONE canonical Solscan L2 section matching solscan-l2-proofs.json", () => {
+  const cb = readFileSync("docs/MAINNET_CASEBOOK.md", "utf8");
+  const pack = JSON.parse(readFileSync("fixtures/live-solscan-captures/solscan-l2-proofs.json", "utf8"));
+  assert.ok(cb.includes(pack.packSha256), "Casebook must cite exact canonical packSha256");
+  assert.ok(cb.includes("Ed25519 Vesting PDA Guard"), "Casebook must document GTR Streamflow vesting guard");
+  assert.equal((cb.match(/## Live Authenticated Solscan Pro API v2 Level 2 Captures/g) || []).length, 1);
+});
+
+test("v1.4.5.4 [36/36] Zero personal email or JWT leakage across ALL judge collateral (incl. deck.html, README, Casebook)", () => {
+  for (const f of ["docs/index.html", "docs/deck.html", "docs/live-app.js", "docs/live-solscan-proofs.js", "docs/trend-chart.js", "README.md", "docs/MAINNET_CASEBOOK.md", "fixtures/live-solscan-captures/solscan-l2-proofs.json"]) {
+    const txt = readFileSync(f, "utf8");
+    assert.ok(!/eyJhbGciOiJIUzI1Ni/i.test(txt), `JWT leaked in ${f}`);
+    assert.ok(!/benben@newgodev\.com/i.test(txt), `Personal email leaked in ${f}`);
+  }
+});

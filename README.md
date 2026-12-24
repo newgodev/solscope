@@ -63,7 +63,7 @@ Built for **Superteam Vietnam — Build Station: Winter Challenge** (`Dec 2026 �
 git clone https://github.com/newgodev/solscope
 cd solscope
 
-# 1. Run all 260 automated unit, cross-runtime parity, MCP, firewall, partner-contract & collateral-freeze tests (~2.5s)
+# 1. Run all 296 automated unit, cross-runtime parity, MCP, firewall, partner-contract & collateral-freeze tests (~2.5s)
 npm test
 
 # 2. Live Solana Mainnet binary Token-2022 audit + 3-Second Trade Ticket (zero API keys)
@@ -90,7 +90,7 @@ npm start
 
 ## 10-Tool Compact MCP Server (Claude Desktop / Cursor / Claude Code)
 
-Drop this into your MCP config (zero `npm install` needed; optional server-side `SOLSCAN_API_KEY` & `BIRDEYE_API_KEY` unlock live dual-partner cross-verification automatically; measured **96.3%–97.4%** compact-brief payload reduction vs full forensic reports via `node bin/solscope.js benchmark --json`):
+Drop this into your MCP config (zero `npm install` needed; optional server-side `SOLSCAN_API_KEY` & `BIRDEYE_API_KEY` unlock live dual-partner cross-verification automatically; measured **96.4%–97.8%** compact-brief payload reduction vs full forensic reports via `node bin/solscope.js benchmark --json`):
 
 ```json
 {
@@ -117,7 +117,8 @@ Drop this into your MCP config (zero `npm install` needed; optional server-side 
 | 6 | `solscope_wallet_clusters` | Evidence-bounded `atMostEffectiveActors` + `unresolvedWallets[]` + pre-signal CSV + 2%/side follower outcome replay |
 | 7 | `solscope_inspect_tx` | Pre-sign Legacy & v0 + ALT wire drainer firewall (`DRN-001..008`, SPL Transfer/TransferChecked, CloseAccount, CreateAccount, hidden-CPI balance-delta diff) |
 | 8 | `solscope_research_brief` | Line-by-line `[tool @ UTC]` cited Facts vs Inferences vs Missing Telemetry brief (JSON & Markdown) |
-| 9 | `solscope_audit_bundle`, `solscope_radar` | 5-layer SHA-256 hash-linked cross-layer proof bundle (`mintLayer` -> `clusterLayer` -> `executionLayer` -> `partnerLayer` -> `notConfirmed[]` -> `bundleSha256`) |
+| 9 | `solscope_audit_bundle` | 5-layer SHA-256 hash-linked cross-layer proof bundle (`mintLayer` -> `clusterLayer` -> `executionLayer` -> `partnerLayer` -> `notConfirmed[]` -> `bundleSha256`) |
+| `solscope_radar` | Live Solscan Pro L2 trending cabal, creator-link & Token-2022 tax radar (`mock: true` offline / fail-closed without key) |
 
 ---
 
@@ -134,7 +135,7 @@ Drop this into your MCP config (zero `npm install` needed; optional server-side 
 
 ## Verification & Security Hardening
 
-- **278 / 278 automated deterministic tests passing** (`npm test`, including `test/v12.test.js`, `test/v13.test.js`, and 80-test `test/v14.test.js` cross-runtime parity, tamper-check, partner fail-closed, and collateral-freeze gates) + live mainnet smoke suite (`npm run test:smoke`).
+- **296 / 296 automated deterministic tests passing** (`npm test`, including `test/v12.test.js`, `test/v13.test.js`, and 80-test `test/v14.test.js` cross-runtime parity, tamper-check, partner fail-closed, and collateral-freeze gates) + live mainnet smoke suite (`npm run test:smoke`).
 - **Local HTTP server hardening (`src/server.js`):** Serves `/live/` (`docs/` v1.4.5 static firewall via explicit filename allowlist), `/api/audit-bundle`, and `/` (legacy JSON API workbench), enforces strict `Content-Security-Policy` (`script-src 'self'`), `X-Frame-Options: DENY`, client-supplied RPC SSRF blocking (`400`), streaming JSON body limits (`413`), and zero unsafe DOM `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write` sinks across all browser JS.
 - **Advisory Policy Transparency:** `evaluateLazorKitGuard()` and `evaluateAgentPolicyGate()` explicitly emit `advisoryOnly: true` and deterministic SHA-256 `policyDigest` values rather than claiming unexecuted on-chain wallet signing.
 

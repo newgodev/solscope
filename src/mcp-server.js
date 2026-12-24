@@ -366,7 +366,7 @@ export async function handleMcpRequest(msg, deps = {}) {
           const rows = await Promise.all(
             mints.map(async (m) => {
               try {
-                const r = await inspectFn(String(m), { enableLiveQuotes: false });
+                const r = await inspectFn(String(m), { enableLiveQuotes: false, mock: Boolean(args.mock) });
                 const g = evaluateLazorKitGuard(r, {
                   amountUsd: args.amountUsd,
                   preset: args.preset || "agent-wallet"
@@ -560,14 +560,17 @@ export async function handleMcpRequest(msg, deps = {}) {
         if (name === "solscope_radar") {
           const radarFn = deps.runTrendingRadar || runTrendingRadar;
           const result = await radarFn({
-            limit: Math.max(1, Math.min(15, Number(args?.limit) || 8)),
+            limit: args?.limit === undefined ? 8 : Number(args.limit),
             mock: Boolean(args?.mock),
             enableLiveQuotes: Boolean(args?.enableLiveQuotes)
           });
           return {
             jsonrpc: "2.0",
             id: msg.id,
-            result: { content: [{ type: "text", text: JSON.stringify(result) }] }
+            result: {
+              isError: !result?.ok,
+              content: [{ type: "text", text: JSON.stringify(result) }]
+            }
           };
         }
 

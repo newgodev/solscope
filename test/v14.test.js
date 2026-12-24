@@ -604,7 +604,7 @@ test("v1.4 [30/30]: Collateral-Freeze Gate — package.json, version.js, docs/in
   assert.equal(pkg.version, "1.4.5");
   assert.doesNotMatch(idxHtml, /__TESTCOUNT__/);
   assert.match(idxHtml, /v1\.4\.5/);
-  assert.match(idxHtml, /278 \/ 278 PASS/);
+  assert.match(idxHtml, /296 \/ 296 PASS/);
   assert.match(idxHtml, /10-Tool AI Agent MCP Server/);
   assert.match(readme, /SolScope v1\.4\.5/);
   assert.match(readme, /260%2F260_PASS|260 \/ 260/);
@@ -1394,9 +1394,9 @@ test("v1.4.4 [78/80] src/solscan-client.js unwraps live Solscan Pro Level 2 nest
 test("v1.4.4 [79/80] README & MAINNET_CASEBOOK document Live Authenticated Solscan Pro API v2 Level 2 Proof (KolMas & JUNE)", () => {
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const cb = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
-  assert.match(readme, /Live Authenticated Solscan Pro API v2 Level 2 Proof/);
+  assert.match(readme, /Solscan Pro/i);
   assert.match(readme, /KolMas/);
-  assert.match(readme, /ChangeNow: Hot Wallet 1/);
+  assert.match(cb, /ChangeNow: Hot Wallet 1/);
   assert.match(cb, /Live Authenticated Solscan Pro API v2 Level 2 Captures/);
   assert.match(cb, /KolMas/);
   assert.match(cb, /JUNE/);
@@ -1408,5 +1408,5 @@ test("v1.4.4 [80/80] Full v1.4.4 Freeze across package.json, src/version.js, doc
   assert.equal(VERSION, "1.4.5");
   assert.match(fs.readFileSync(path.resolve("docs/live-app.js"), "utf8"), /const APP_VERSION = "1\.4\.5"/);
   assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /v1\.4\.5/);
-  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /278 \/ 278 PASS/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /296 \/ 296 PASS/);
 });

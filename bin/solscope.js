@@ -89,6 +89,7 @@ ${C.bold}Usage:${C.reset}
   solscope replay [--json]                                        12/12 real wire-byte judge replay + hash chain
   solscope benchmark [--json]                                     Measured MCP brief-vs-full token savings
   solscope clusters <MINT | --csv signals.csv [--trades trades.csv]> [--mock] [--json]
+  solscope radar    [--limit 8] [--no-quotes] [--mock] [--json]   # Live Solscan Pro L2 trending cabal + tax radar
   solscope scan [--platform pumpfun|meteora|all] [--min-liq 5000] [--mock]  Launchpad new-token radar
   solscope mcp                                                    Token-frugal MCP stdio server
   solscope <mint> --brief | --microscope                          Compact LLM JSON / Microscope alert
