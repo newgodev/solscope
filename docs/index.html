@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SolScope v1.4.4 — Live Solana Pre-Execution Firewall, Agent Policy Gate, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
+  <title>SolScope v1.4.5 — Live Solana Pre-Execution Firewall, Solscan L2 Radar, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./live-styles.css" />
 </head>
@@ -13,7 +13,7 @@
       <div>
         <div class="brand-row">
           <span class="brand-title">SolScope</span>
-          <span class="ver-pill">v1.4.4 · Full-Stack Solana Pre-Execution Firewall</span>
+          <span class="ver-pill">v1.4.5 · Full-Stack Solana Pre-Execution Firewall + Solscan L2</span>
         </div>
         <div class="brand-sub">Paste a mint. See Token-2022 traps, $1k/$10k exit cost, cabal clusters &amp; pre-sign drainers — then gate an AI agent's signer and export a SHA-256 audit bundle. Browser is zero-key; server-side Solscan Pro v2 + Birdeye Data cross-check when keys are set.</div>
       </div>
@@ -29,11 +29,11 @@
     <section class="hero-kpis">
       <div class="kpi-card"><div class="kpi-k">Zero Runtime Deps</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
       <div class="kpi-card"><div class="kpi-k">5-State Transparency</div><div class="kpi-v">16 Rules</div><div class="kpi-s">Missing data = Unavailable (never faked as safe)</div></div>
-      <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Policy</div><div class="kpi-v">9 Tools · Advisory</div><div class="kpi-s">Token-2022, Clusters, Tx Firewall, Policy Gate &amp; Audit Bundle</div></div>
-      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">260 / 260 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
+      <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Policy</div><div class="kpi-v">10 Tools · Advisory</div><div class="kpi-s">Token-2022, Clusters, Tx Firewall, Policy Gate &amp; Audit Bundle</div></div>
+      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">278 / 278 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
     </section>
     <div class="partner-strip">
-      <strong>Best Integration Hybrid:</strong> Zero-key browser RPC runs here · Server-side <strong>Solscan Pro v2</strong> (<span class="mono">funded_by</span>, DeFi routers) + <strong>Birdeye Data</strong> (<span class="mono">token_security</span>, liquidity divergence) + <strong>9-Tool MCP</strong> activate automatically on CLI/API without ever exposing keys in the browser. Keyboard: <span class="mono">/</span> focus mint · <span class="mono">1–4</span> switch tabs · <span class="mono">Esc</span> close tour.
+      <strong>Best Integration (Solscan Pro L2 Live):</strong> Browser RPC runs zero-key here · <strong>Solscan Pro v2 Level 2</strong> (<span class="mono">150M CU</span>: 2-hop CEX filter, Creator-Link, Trending Radar, 30D OHLCV) + <strong>Birdeye Data</strong> + <strong>10-Tool MCP</strong> run live on CLI/API &amp; ship SHA-256 verified mainnet proofs below (plus optional memory-only BYOK). Keyboard: <span class="mono">/</span> focus mint · <span class="mono">1–4</span> switch tabs · <span class="mono">Esc</span> close tour.
     </div>
 
     <div class="main-tabs" role="tablist">
@@ -65,7 +65,18 @@
           <button class="chip" data-live-mint="CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo" type="button">BERN (T22 · 269bps Fee)</button>
           <button class="chip" data-live-mint="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R" type="button">RAY (SPL · Top-Holder Dedup)</button>
           <button class="chip" data-live-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" type="button">BONK (SPL · Deep Liquidity)</button>
+          <button class="chip chip-l2" data-live-mint="CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp" type="button">GTR (L2 · Creator 87.56% Cabal)</button>
+          <button class="chip chip-l2" data-live-mint="3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump" type="button">KOLMAS (L2 · 9→1 EOA Cabal)</button>
+          <button class="chip chip-l2" data-live-mint="4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump" type="button">JUNE (L2 · 4 CEX Filtered)</button>
         </div>
+        <details class="byok-drawer" id="byokDrawer">
+          <summary>Optional: Connect Your Own Solscan Pro API Key (Memory-Only CORS · Never Stored) <span class="badge b-muted" id="solscanLiveStatusBadge">VERIFIED L2 CAPTURE MODE</span></summary>
+          <div class="byok-row">
+            <input id="byokSolscanInput" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your own Solscan Pro v2 token (kept in JS memory only; sent strictly to pro-api.solscan.io)..." />
+            <button id="byokApplyBtn" class="btn btn-sm btn-primary" type="button">Enable Live BYOK</button>
+            <button id="byokClearBtn" class="btn btn-sm" type="button">Clear Key</button>
+          </div>
+        </details>
         <div class="chip-bar chip-bar-demo">
           <span class="chip-label">Offline Mock Fixture (Not Live Mainnet):</span>
           <button class="chip chip-warn" id="loadCabalDemoBtn" type="button">SOLC Cabal Collapse Fixture (5w → 1 Actor · Offline Mock)</button>
@@ -150,9 +161,21 @@
             <div class="mini-kpis" id="resClusterKpis"></div>
             <div class="bound-note" id="resClusterBound"></div>
             <div class="pill-list" id="resClusterUnresolved"></div>
+            <div id="resCreatorBox" class="creator-box hidden"></div>
             <div class="svg-box" id="resClusterSvg"></div>
             <div id="resClusterActors"></div>
           </div>
+        </div>
+
+        <div class="card hidden" id="resTrendCard">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title">Solscan Pro L2 Historical Divergence (Price vs Holders vs Supply)</h3>
+              <div class="card-sub" id="resTrendSub">Pure-code SVG divergence curve from /v2.0/token/historical-data &amp; /v2.0/token/price-ohlcv</div>
+            </div>
+            <span class="badge b-info" id="resTrendBadge">SOLSCAN L2</span>
+          </div>
+          <div class="svg-box" id="resTrendSvg"></div>
         </div>
 
               <div class="card card-analyst" id="resAnalystCard">
@@ -178,7 +201,7 @@
             <div class="analyst-list" id="resAnalystGaps"></div>
           </div>
         </div>
-        <div class="analyst-foot">Research telemetry only (SolScope v1.4.4 + Solscan Pro v2 / Birdeye Data server-side hybrid) - not financial advice.</div>
+        <div class="analyst-foot">Research telemetry only (SolScope v1.4.5 + Solscan Pro v2 Level 2 / Birdeye Data hybrid) - not financial advice.</div>
       </div>
 
 <div class="card" id="riskBreakdownCard">
@@ -408,6 +431,27 @@
     </section>
 
     <section id="panelCasebook" class="hidden">
+      <div class="card card-l2-radar" id="solscanLiveL2Card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Solscan Pro API v2 Level 2 (150M CU) — Live Trending Cabal Radar &amp; Verified On-Chain Proofs</h2>
+            <div class="card-sub">Every proof below was captured live via Solscan Pro v2 Level 2 (<span class="mono">/token/trending</span>, <span class="mono">/token/meta</span>, 2-hop <span class="mono">/account/metadata/multi</span>, <span class="mono">/historical-data</span>, <span class="mono">/price-ohlcv</span>), sealed with SHA-256, and includes direct <span class="mono">solscan.io/tx/</span> links for 1-click independent verification.</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="badge b-ok" id="l2RadarModeBadge">VERIFIED L2 CAPTURE</span>
+            <button class="btn btn-sm btn-primary" id="refreshLiveRadarBtn" type="button">Refresh Live Radar</button>
+          </div>
+        </div>
+        <div class="mini-kpis" id="l2RadarKpis"></div>
+        <div class="table-wrap" style="margin-top:10px;">
+          <table>
+            <thead><tr><th>#</th><th>Token</th><th>Verdict</th><th>Cabal / Creator Link</th><th>2-Hop CEX Filtered</th><th>24h Price</th><th>Verify on Solscan</th></tr></thead>
+            <tbody id="l2RadarBody"></tbody>
+          </table>
+        </div>
+        <div class="replay-digest" id="l2RadarDigest" style="margin-top:10px;">—</div>
+      </div>
+
       <div class="card card-partner" id="partnerReplayCard">
         <div class="card-head">
           <div>
@@ -458,10 +502,10 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.4.4 vs Ecosystem Tools</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.4.5 vs Ecosystem Tools</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Capability</th><th>SolScope v1.4.4</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
+            <thead><tr><th>Capability</th><th>SolScope v1.4.5</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
@@ -477,14 +521,15 @@ node bin/solscope.js gate safe --mock --kill-switch   # Agent signer policy gate
 node bin/solscope.js replay                 # 12/12 real wire-byte judge replay + SHA-256 chain
 node bin/solscope.js bundle SOLC --mock --tx drainer --partner-fixtures --json &gt; solscope-audit-bundle.json
 node bin/solscope.js bundle --verify solscope-audit-bundle.json   # also verifies bundles exported by this page
-node bin/solscope.js mcp                    # 9-tool compact AI Agent MCP server</pre>
+node --env-file=.env bin/solscope.js radar --limit 8 --no-quotes   # Live Solscan Pro L2 trending cabal radar
+node bin/solscope.js mcp                    # 10-tool compact AI Agent MCP server</pre>
       </div>
     
       <div class="card" id="mcpSetupCard">
         <div class="card-head">
           <div>
-            <h3 class="card-title">9-Tool AI Agent MCP Server (Claude Desktop / Cursor / Claude Code)</h3>
-            <div class="card-sub">Zero npm dependencies - add SolScope to any MCP host in 3 seconds. Tools: <span class="mono">solscope_check_token</span> (alias <span class="mono">solscope_inspect_token</span>), <span class="mono">solscope_lazorkit_guard</span>, <span class="mono">solscope_check_program</span>, <span class="mono">solscope_batch_guard</span>, <span class="mono">solscope_scan_tokens</span>, <span class="mono">solscope_wallet_clusters</span>, <span class="mono">solscope_inspect_tx</span>, <span class="mono">solscope_research_brief</span>, <span class="mono">solscope_audit_bundle</span>. API keys stay in the server-side <span class="mono">env</span> block — never in this page.</div>
+            <h3 class="card-title">10-Tool AI Agent MCP Server (Claude Desktop / Cursor / Claude Code)</h3>
+            <div class="card-sub">Zero npm dependencies - add SolScope to any MCP host in 3 seconds. Tools: <span class="mono">solscope_check_token</span> (alias <span class="mono">solscope_inspect_token</span>), <span class="mono">solscope_lazorkit_guard</span>, <span class="mono">solscope_check_program</span>, <span class="mono">solscope_batch_guard</span>, <span class="mono">solscope_scan_tokens</span>, <span class="mono">solscope_wallet_clusters</span>, <span class="mono">solscope_inspect_tx</span>, <span class="mono">solscope_research_brief</span>, <span class="mono">solscope_audit_bundle</span>, <span class="mono">solscope_radar</span>. API keys stay in the server-side <span class="mono">env</span> block — never in this page.</div>
           </div>
           <button class="btn btn-sm btn-primary" id="copyMcpConfigBtn" type="button">Copy mcp.json</button>
         </div>
@@ -505,7 +550,7 @@ node bin/solscope.js mcp                    # 9-tool compact AI Agent MCP server
     </section>
 
     <footer class="foot">
-      SolScope v1.4.4 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice
+      SolScope v1.4.5 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice
     </footer>
   </div>
 
@@ -524,6 +569,8 @@ node bin/solscope.js mcp                    # 9-tool compact AI Agent MCP server
 
   <script src="./receipt-card.js"></script>
   <script src="./partner-fixtures.js"></script>
+  <script src="./live-solscan-proofs.js"></script>
+  <script src="./trend-chart.js"></script>
   <script src="./audit-bundle.js"></script>
   <script type="module" src="./live-app.js"></script>
 </body>

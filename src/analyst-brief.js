@@ -119,9 +119,16 @@ export function buildAnalystBrief(report) {
       ? `${cluCount} wallets inspected${fCov !== null ? ` (funder ${fCov}/${cluCount}, timing ${tCov}/${cluCount})` : ""}: no shared-funder or <=30-slot co-buy links detected (collapse 0%, HHI delta +0).`
       : cluVerdict === "INDEPENDENT_PASS"
         ? `${cluCount} wallets inspected (funder ${fCov}/${cluCount}, timing ${tCov}/${cluCount}): timing-only check found no <=30-slot co-buys; shared-funder lineage unverified (fail-closed).`
-        : `${cluCount} top wallets collapse to ${clu.effectiveActorCount} effective cluster group(s)${edgeNote} (verdict: ${cluVerdict}, collapse ${clu.collapsePct || 0}%, HHI delta +${clu.hhiDelta || 0}, funder ${fCov}/${cluCount}, timing ${tCov}/${cluCount}).`;
+        : `${cluCount} top wallets collapse to ${clu.effectiveActorCount} effective cluster group(s)${edgeNote} (verdict: ${cluVerdict}, collapse ${clu.collapsePct ?? Math.round(Number(clu.collapseRatio || 0) * 100)}%, HHI delta +${clu.hhiDelta || 0}, funder ${fCov}/${cluCount}, timing ${tCov}/${cluCount}).`;
+  } else if (clu.excludedPublicFunders?.length > 0) {
+    buyStmt = clu.headline || `Cluster forensics inconclusive (${clu.walletsWithPublicFunder || 0} wallet(s) funded via public CEX/bridge hot wallets — 0 false Sybil merges).`;
   } else {
     buyStmt = `Shared-funder & co-buy slot cluster telemetry unavailable (fail-closed; never treated as pass).`;
+  }
+  if (clu.creatorLink?.detected) {
+    buyStmt += ` CREATOR-LINKED CABAL: deployer ${clu.creatorLink.creatorShort} linked to ${clu.creatorLink.linkedHolderCount} top holder(s) (${clu.creatorLink.linkedPct}% supply).`;
+  } else if (clu.creatorLink?.isSerialCreator) {
+    buyStmt += ` Deployer ${clu.creatorLink.creatorShort} is tagged serial_token_creator on Solscan.`;
   }
   if (report?.birdeye?.topTraders24h?.length > 0) {
     const t0 = report.birdeye.topTraders24h[0];

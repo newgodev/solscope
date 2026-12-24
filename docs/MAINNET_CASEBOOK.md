@@ -1,4 +1,4 @@
-# SolScope v1.4.4 — Live Solana Mainnet Forensic Casebook
+# SolScope v1.4.5 — Live Solana Mainnet Forensic Casebook
 
 All live captures below were executed against **Solana Mainnet-Beta** (`Dec 23–24, 2026`) using **zero paid API keys** (`node bin/solscope.js <MINT> --json` and the live browser scanner), alongside deterministic offline benchmark fixtures (`--mock`, `fixtures/*.csv`, and `fixtures/partner-contracts/*.json`) clearly separated below.
 
@@ -42,7 +42,7 @@ All rows below were executed LIVE with a server-side Solscan Pro API v2 Level 2 
 - **Bundled fixtures:** `fixtures/signals.csv` (8 alerts: 4 Sybil cabal + 4 organic unlinked) + `fixtures/trades.csv` (strictly pre-signal gated; invalid/null timestamps never create false edges).
 - **Result:** `4 / 8` alerts flagged Sybil (`50%`); 2%/side (`4%` round-trip) fee-adjusted follower replay proves Sybil alerts yield deeply negative net median returns vs positive net median returns on organic alerts.
 
-### 3. 12-Scenario Wire-Byte Judge Replay + Agent Policy Gate + `DRN-008` (`npm test` -> `260 / 260 PASS`)
+### 3. 12-Scenario Wire-Byte Judge Replay + Agent Policy Gate + `DRN-008` (`npm test` -> `278 / 278 PASS`)
 - Covers all 12 deterministic scenarios (Legacy `SetAuthority` + `System::Assign`, v0 + ALT Unlimited Approve, SPL `CloseAccount` fee-payer rent sweep, `System::CreateAccount` 5 SOL drain, `Stake::Authorize`, Unverified Program, Malformed `"AAAA"`, Clean `0.01 SOL + Memo`, SPL `TransferChecked` `DRN-006`, Policy Daily Cap Exceeded, Emergency Kill Switch Active, and Hidden-CPI Simulated Balance-Delta Mismatch `DRN-008`) with bit-for-bit Node = Browser SHA-256 chain verification and tamper detection.
 
 ### 4. Hash-Linked `auditBundle` & Offline Partner Contract Replay (`node bin/solscope.js bundle SOLC --mock --tx drainer --partner-fixtures --json`)
@@ -50,3 +50,19 @@ All rows below were executed LIVE with a server-side Solscan Pro API v2 Level 2 
 
 ### 5. Deterministic MCP Token-Efficiency Benchmark (`node bin/solscope.js benchmark --json`)
 - Real measured compact-brief payload reduction vs full forensic report: **`SOLC`: 34,783 B -> 906 B (`97.4%` smaller)**; **`PYUSD`: 28,358 B -> 1,043 B (`96.3%` smaller)**.
+
+
+---
+
+## SolScope v1.4.5 — Live Solscan Pro API v2 Level 2 (`150M CU`) Proof Captures (2026-12-24)
+
+Captured live on Solana Mainnet-Beta via Solscan Pro API v2 Level 2 (`/v2.0/token/trending`, `/v2.0/token/meta`, 2-hop `/v2.0/account/metadata/multi`, `/v2.0/token/historical-data`, `/v2.0/token/price-ohlcv`) and sealed in `fixtures/live-solscan-captures/solscan-l2-proofs.json` (SHA-256 verified):
+
+| Token | Mint | Solscan L2 Live Finding | On-Chain Verification Proof |
+|---|---|---|---|
+| **GTR** | `CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp` | **`CREATOR-LINKED CABAL` (`CABAL_ALERT`)** — deployer `7cjjMg...QHtF` directly funded top holder `47dGuh...w8MM` (**87.56% supply**); 30D drawdown `-50.92%` | [Create Tx](https://solscan.io/tx/55jWNEbdp3EuweRWSSdRUvuox7zSUep6kXEPAR5MHP3fP24Ze5adaE1baWHT3RCu3bJ3FdgXsHdgnjygZAPTsuZD) · [Funding Proof Tx](https://solscan.io/tx/5gY8fFLe2ULBLeCTFpg4rEJjsemmVYXeW1FZnG99vSsXzuwEqvzGErhtg6VAGKHGdknEE2Pk2d3TYWfHgo5ntPtP) |
+| **KolMas** | `3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump` | **`CABAL_ALERT`** (`9 -> 1` actor) + deployer tagged **`serial_token_creator`** (`18d` active age; Bybit Wallet 10 excluded) | [Create Tx](https://solscan.io/tx/WxP5JMxXwXzmW4fsSDFePTGpUziJMyR79B2HpPFtcDVi51TNDWarckBvz5UU4bzcE8FELaPt9JkCqTQid5vdnWj) |
+| **JUNE** | `4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump` | **4/4 CEX & Bridge False Positives Filtered** (`ChangeNow`, `Gate Hot Wallet`, `Relay: Solver`, `SideShift`) -> **0 false Sybil merges** (fail-closed `UNAVAILABLE`) | [Create Tx](https://solscan.io/tx/3VBYixLBGBuc5SsM22wBwnYhP5EHtepjiQ2NeUhkijVAurbgqWmL2NjnPmjLRSFVuWjFo56JFeCo2cxktCTdUCa6) |
+| **WHOOPZEE** | `68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa` | **300 bps Token-2022 Tax + `CREATOR-LINKED CABAL`** — deployer `9VseZ8...13tL` directly funded 2 top holders (`4.67%` combined); `Binance 2` excluded | [Funding Proof #1](https://solscan.io/tx/4i7WENUqMBnCFu5tMVH51jKk4eWFGmVQocio8ZDuTGBkNMgLrbZohpxtKWHXQschQZfknSvQGuNG9FzpQwPUasiU) |
+| **BERN** | `CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo` | **269 bps Token-2022 Tax + `CREATOR-LINKED CABAL`** — 1 direct-funded holder (`1.96%`) + 1 shared-private-funder holder (`3.14%`), 30D drawdown `-62.62%` | [Funding Proof #1](https://solscan.io/tx/N5t9D9sA6DSK7WjeyiaGBAQCbqTCEEVceEFJrN5FUcq42QEPjgkKZJr3uBd7HbmphS3urbCnxohWHa4FhkNSQMi) |
+| **NVDAx** | `Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh` | **`INDEPENDENT_PASS`** (`xStocks Minter`, `Coinbase Hot Wallet 3` excluded) · 30D Divergence: **Holders `+4.78%`, Supply `+47.78%`, Price Drawdown `-41.58%`** | [Create Tx](https://solscan.io/tx/5CULVqvsANQNjmDGwLRGonD4cbFK9FL92Euat4wuorXVRCAL8qdLfZgPATuLwaaxq4hXrpc2kpi43693Smfic2H1) |

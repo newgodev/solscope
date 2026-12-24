@@ -1,4 +1,4 @@
-# SolScope v1.4.4 — Full-Stack Solana Pre-Execution Firewall, Agent Policy Gate, Token-2022 TLV X-Ray & Audit Bundles
+# SolScope v1.4.5 — Full-Stack Solana Pre-Execution Firewall, Agent Policy Gate, Token-2022 TLV X-Ray & Audit Bundles
 
 > **Browser = CLI unified risk & 3-second trade ticket (`DRAIN / TAX / CABAL / EXIT COST` with live Jupiter CLMM quotes), Token-2022 Binary TLV Byte-Map X-Ray, editable AI-Agent Signer Policy Gate + Emergency Kill Switch + 12/12 tamper-evident replay + `DRN-008` hidden-CPI balance-delta diff, evidence-bounded cluster forensics + 2%/side follower outcome replay, 1-click 1200x630 PNG/SVG audit receipt cards, and 5-layer SHA-256 `auditBundle` — with 0 npm runtime dependencies and 0 API keys required.**
 
@@ -35,18 +35,18 @@ Built for **Superteam Vietnam — Build Station: Winter Challenge** (`Dec 2026 �
   - **16/16 Live Mainnet Signals Resolved (`WHOOPZEE`):** Excludes `Binance 2` (2 wallets) while catching real private-EOA `ACTOR-1` (`2` wallets = `5.08%`, `COORDINATED_OBSERVATION`), `100` live swaps (`$3,397`), and `-11.78%` 1D OHLCV drawdown.
   - **Live 30D Historical + OHLCV Trends:** `USDG` (`29,371 -> 32,326` holders `+10.06%`, `-0.16%` drawdown; `Robinhood` + `Kraken` funders identified) and `NVDAx` (`239,962 -> 251,437` holders `+4.78%`, `+47.78%` 30D supply expansion; `Coinbase` + `Bybit` funders identified).
 
-## Visual Proof (`v1.4.4` Live Browser Captures)
+## Visual Proof (`v1.4.5` Live Browser Captures)
 
-> *Note on Live vs Offline & Browser = CLI Parity:* Captures #1–#2 are **live Solana Mainnet** runs (`?mint=USDG`). Capture #3 is the **live browser Build & Break Tx Sandbox + Agent Policy Gate + 12/12 Replay Workbench + Visual Tx Flow SVG** running real Legacy/v0 Solana wire bytes locally in-browser. Capture #4 is explicitly labeled an **offline deterministic cabal benchmark fixture (`SOLC`)**. As of `v1.4.4`, Browser and CLI execute the **exact same unified execution risk formula, 3-second trade ticket, policy gate digest, and SHA-256 audit bundle verifier** (verified bit-for-bit in `test/v14.test.js`).
+> *Note on Live vs Offline & Browser = CLI Parity:* Captures #1–#2 are **live Solana Mainnet** runs (`?mint=USDG`). Capture #3 is the **live browser Build & Break Tx Sandbox + Agent Policy Gate + 12/12 Replay Workbench + Visual Tx Flow SVG** running real Legacy/v0 Solana wire bytes locally in-browser. Capture #4 is explicitly labeled an **offline deterministic cabal benchmark fixture (`SOLC`)**. As of `v1.4.5`, Browser and CLI execute the **exact same unified execution risk formula, 3-second trade ticket, policy gate digest, and SHA-256 audit bundle verifier** (verified bit-for-bit in `test/v14.test.js`).
 
 ### 1. Live Mainnet 3-Second Trade Ticket & Token-2022 Binary TLV Byte-Map X-Ray (`USDG`)
-![SolScope v1.4.4 Live Mainnet USDG Trade Ticket & TLV X-Ray](docs/assets/preview_mainnet_graph.png)
+![SolScope v1.4.5 Live Mainnet USDG Trade Ticket & TLV X-Ray](docs/assets/preview_mainnet_graph.png)
 
 ### 2. Line-by-Line Cited AI Research Analyst Brief (`[tool @ UTC]` Facts vs Inferences vs Missing Telemetry)
-![SolScope v1.4.4 AI Research Analyst Brief](docs/assets/preview_ai_brief.png)
+![SolScope v1.4.5 AI Research Analyst Brief](docs/assets/preview_ai_brief.png)
 
 ### 3. AI-Agent Policy Gate, Kill Switch, Visual Tx Flow & 12/12 Tamper-Evident Replay Workbench
-![SolScope v1.4.4 Pre-Sign Tx Drainer Firewall & Policy Gate](docs/assets/preview_tx_firewall.png)
+![SolScope v1.4.5 Pre-Sign Tx Drainer Firewall & Policy Gate](docs/assets/preview_tx_firewall.png)
 
 <details>
 <summary><strong>4. Offline Deterministic Cabal Fixture (SOLC · 7 Wallets &rarr; 3 Effective Groups &middot; 57.1% Collapse &middot; +1,171 HHI)</strong></summary>
@@ -82,13 +82,13 @@ node bin/solscope.js tx drainer --mock
 node bin/solscope.js bundle SOLC --mock --tx drainer --partner-fixtures --json
 node bin/solscope.js benchmark --json
 
-# 6. Launch local hardened API server + v1.4.4 Live Firewall UI at http://127.0.0.1:8797/live/
+# 6. Launch local hardened API server + v1.4.5 Live Firewall UI at http://127.0.0.1:8797/live/
 npm start
 ```
 
 ---
 
-## 9-Tool Compact MCP Server (Claude Desktop / Cursor / Claude Code)
+## 10-Tool Compact MCP Server (Claude Desktop / Cursor / Claude Code)
 
 Drop this into your MCP config (zero `npm install` needed; optional server-side `SOLSCAN_API_KEY` & `BIRDEYE_API_KEY` unlock live dual-partner cross-verification automatically; measured **96.3%–97.4%** compact-brief payload reduction vs full forensic reports via `node bin/solscope.js benchmark --json`):
 
@@ -117,7 +117,7 @@ Drop this into your MCP config (zero `npm install` needed; optional server-side 
 | 6 | `solscope_wallet_clusters` | Evidence-bounded `atMostEffectiveActors` + `unresolvedWallets[]` + pre-signal CSV + 2%/side follower outcome replay |
 | 7 | `solscope_inspect_tx` | Pre-sign Legacy & v0 + ALT wire drainer firewall (`DRN-001..008`, SPL Transfer/TransferChecked, CloseAccount, CreateAccount, hidden-CPI balance-delta diff) |
 | 8 | `solscope_research_brief` | Line-by-line `[tool @ UTC]` cited Facts vs Inferences vs Missing Telemetry brief (JSON & Markdown) |
-| 9 | `solscope_audit_bundle` | 5-layer SHA-256 hash-linked cross-layer proof bundle (`mintLayer` -> `clusterLayer` -> `executionLayer` -> `partnerLayer` -> `notConfirmed[]` -> `bundleSha256`) |
+| 9 | `solscope_audit_bundle`, `solscope_radar` | 5-layer SHA-256 hash-linked cross-layer proof bundle (`mintLayer` -> `clusterLayer` -> `executionLayer` -> `partnerLayer` -> `notConfirmed[]` -> `bundleSha256`) |
 
 ---
 
@@ -134,8 +134,8 @@ Drop this into your MCP config (zero `npm install` needed; optional server-side 
 
 ## Verification & Security Hardening
 
-- **260 / 260 automated deterministic tests passing** (`npm test`, including `test/v12.test.js`, `test/v13.test.js`, and 80-test `test/v14.test.js` cross-runtime parity, tamper-check, partner fail-closed, and collateral-freeze gates) + live mainnet smoke suite (`npm run test:smoke`).
-- **Local HTTP server hardening (`src/server.js`):** Serves `/live/` (`docs/` v1.4.4 static firewall via explicit filename allowlist), `/api/audit-bundle`, and `/` (legacy JSON API workbench), enforces strict `Content-Security-Policy` (`script-src 'self'`), `X-Frame-Options: DENY`, client-supplied RPC SSRF blocking (`400`), streaming JSON body limits (`413`), and zero unsafe DOM `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write` sinks across all browser JS.
+- **278 / 278 automated deterministic tests passing** (`npm test`, including `test/v12.test.js`, `test/v13.test.js`, and 80-test `test/v14.test.js` cross-runtime parity, tamper-check, partner fail-closed, and collateral-freeze gates) + live mainnet smoke suite (`npm run test:smoke`).
+- **Local HTTP server hardening (`src/server.js`):** Serves `/live/` (`docs/` v1.4.5 static firewall via explicit filename allowlist), `/api/audit-bundle`, and `/` (legacy JSON API workbench), enforces strict `Content-Security-Policy` (`script-src 'self'`), `X-Frame-Options: DENY`, client-supplied RPC SSRF blocking (`400`), streaming JSON body limits (`413`), and zero unsafe DOM `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write` sinks across all browser JS.
 - **Advisory Policy Transparency:** `evaluateLazorKitGuard()` and `evaluateAgentPolicyGate()` explicitly emit `advisoryOnly: true` and deterministic SHA-256 `policyDigest` values rather than claiming unexecuted on-chain wallet signing.
 
 ## License

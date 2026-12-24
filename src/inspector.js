@@ -936,7 +936,8 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   const walletClusters = buildWalletClusterGraph({
     topHolders: holders?.topHolders || [],
     defiActivities: solscanBundle.defiActivities || [],
-    rpcEnrichment
+    rpcEnrichment,
+    creatorProfile: solscanBundle.creatorProfile || null
   });
 
   const signals = evaluateTokenSignals({
@@ -969,7 +970,8 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
       mode: solscanBundle.mode,
       statistic: solscanBundle.statistic,
       topTraders1h: solscanBundle.topTraders1h,
-      history: solscanBundle.history
+      history: solscanBundle.history,
+      creatorProfile: solscanBundle.creatorProfile || null
     },
     birdeye: {
       enabled: birdeyeBundle.enabled,

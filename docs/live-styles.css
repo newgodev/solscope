@@ -327,3 +327,18 @@ body.results-active #tokenSearchCard .card-head { display: none; }
   body.results-active .ticket-actions { margin-top: 6px; gap: 5px; }
   body.results-active .ticket-actions .btn { padding: 4px 8px; font-size: 11px; }
 }
+
+/* v1.4.5 — Solscan Pro L2 Radar, Creator-Link Forensics & Memory-Only BYOK Drawer */
+.chip-l2 { border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.12); color: #bae6fd; }
+.chip-l2:hover { border-color: #38bdf8; background: rgba(14, 165, 233, 0.22); }
+.byok-drawer { margin-top: 8px; padding: 8px 10px; border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 10px; background: rgba(15, 23, 42, 0.45); font-size: 12px; color: #94a3b8; }
+.byok-drawer summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; list-style: none; font-weight: 600; color: #cbd5e1; }
+.byok-drawer summary::-webkit-details-marker { display: none; }
+.byok-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.byok-row .input { flex: 1 1 260px; min-width: 0; font-size: 12px; padding: 7px 10px; }
+.creator-box { margin: 10px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(56, 189, 248, 0.28); background: rgba(15, 23, 42, 0.65); font-size: 12px; line-height: 1.5; color: #e2e8f0; }
+.creator-box.creator-danger { border-color: rgba(244, 63, 94, 0.55); background: rgba(136, 19, 55, 0.2); }
+.creator-box.creator-warn { border-color: rgba(245, 158, 11, 0.45); background: rgba(120, 53, 15, 0.18); }
+.creator-box a { color: #38bdf8; text-decoration: underline; word-break: break-all; }
+.card-l2-radar { border-color: rgba(56, 189, 248, 0.35); }
+body.results-active .byok-drawer { display: none; }

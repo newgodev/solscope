@@ -76,6 +76,27 @@ export const PRESETS = [
     mint: "68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa",
     tag: "Token-2022 Fee",
     note: "Token-2022 with active 300 bps TransferFeeConfig"
+  },
+  {
+    symbol: "GTR",
+    name: "GETTR Token",
+    mint: "CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp",
+    tag: "Creator Cabal",
+    note: "Live Solscan L2 proof — deployer directly funded an 87.56% supply holder (with clickable genesis tx_hash)"
+  },
+  {
+    symbol: "KOLMAS",
+    name: "KolMas",
+    mint: "3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump",
+    tag: "Live Cabal Proof",
+    note: "Pump.fun token — Solscan Pro L2 proved 8 top holders funded by 1 private EOA + serial_token_creator"
+  },
+  {
+    symbol: "JUNE",
+    name: "JUNE",
+    mint: "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump",
+    tag: "CEX Filter Proof",
+    note: "Pump.fun token — Solscan Pro L2 2-hop filtered 4 CEX/bridge hot wallets (ChangeNow/Gate/Relay/SideShift) with 0 false Sybil merges"
   }
 ];
 

@@ -79,7 +79,7 @@ test("v1.0 CLI `solscope tx`, MCP #7 `solscope_inspect_tx`, and HTTP `/api/tx` E
   assert.equal(cliJson.verdict, "DRAINER_BLOCK");
 
   // MCP tool #7
-  assert.equal(MCP_TOOLS.length, 9);
+  assert.equal(MCP_TOOLS.length, 10);
   assert.ok(MCP_TOOLS.some((t) => t.name === "solscope_inspect_tx"));
   const mcpRes = await handleMcpRequest({
     jsonrpc: "2.0",

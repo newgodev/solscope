@@ -1,0 +1,358 @@
+// SolScope v1.4.5 — Live Solscan Pro L2 Radar, Creator-Linked Cabal Forensics, 30D SVG Divergence,
+// Verified SHA-256 Capture Integrity, Zero Secret Leak Guard, Local Capabilities & MCP Tool #10.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+import { VERSION } from "../src/version.js";
+import { PRESETS, resolveMintInput } from "../src/presets.js";
+import { buildWalletClusterGraph } from "../src/cluster-engine.js";
+import { runTrendingRadar } from "../src/radar-engine.js";
+import { fetchSolscanTrendingTokens, summarizeHistoricalTrends, normalizeSolscanAccountMetadata } from "../src/solscan-client.js";
+import { MCP_TOOLS, handleMcpRequest } from "../src/mcp-server.js";
+import { parseCliArgs } from "../src/cli-args.js";
+import { createSolScopeServer } from "../src/server.js";
+import { canonicalJson, sha256Hex } from "../src/canonical.js";
+import { evaluateTokenSignals } from "../src/signal-engine.js";
+import { buildAnalystBrief } from "../src/analyst-brief.js";
+
+function loadClassicScript(relPath) {
+  const ctx = { console };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(relPath, "utf8"), ctx, { filename: relPath });
+  return ctx;
+}
+
+test("v1.4.5 [1/18] Presets include GTR, KOLMAS, and JUNE Solscan L2 proof mints", () => {
+  assert.equal(resolveMintInput("GTR").mint, "CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp");
+  assert.equal(resolveMintInput("KOLMAS").mint, "3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump");
+  assert.equal(resolveMintInput("JUNE").mint, "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump");
+  assert.ok(PRESETS.length >= 13);
+});
+
+test("v1.4.5 [2/18] normalizeSolscanAccountMetadata preserves activeAgeDays + serial_token_creator tags", () => {
+  const rows = normalizeSolscanAccountMetadata([
+    {
+      account_address: "Gn6NbX4dTyXrVLjSkd2Virq4iNfxtqz2JBG8iDNWdf8G",
+      account_tags: ["serial_token_creator", "pump.fun"],
+      account_type: "address",
+      active_age: 18,
+      funded_by: { funded_by: "iGdFcQoyR2MwbXMHQskhmNsqddZ6rinsipHc4TNSdwu", tx_hash: "TxHash123", block_time: 1796632217 }
+    }
+  ]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].activeAgeDays, 18);
+  assert.equal(rows[0].fundedByTx, "TxHash123");
+  assert.ok(rows[0].accountTags.includes("serial_token_creator"));
+});
+
+test("v1.4.5 [3/18] Creator-Link detects direct creator-funded top holder -> CABAL_ALERT + proofTxs", () => {
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "Whale111111111111111111111111111111111111111", pct: 45.2, fundedBy: "Creator1111111111111111111111111111111111111", fundedByTx: "FundTx1" },
+      { owner: "Retail22222222222222222222222222222222222222", pct: 3.1, fundedBy: "IndepFunder111111111111111111111111111111111", fundedByTx: "FundTx2" }
+    ],
+    creatorProfile: {
+      address: "Creator1111111111111111111111111111111111111",
+      createTx: "CreateTx1",
+      accountTags: ["token_creator"],
+      isSerialCreator: false,
+      fundedBy: null
+    }
+  });
+  assert.equal(clu.verdict, "CABAL_ALERT");
+  assert.equal(clu.creatorLink.detected, true);
+  assert.equal(clu.creatorLink.directFundedHolders.length, 1);
+  assert.equal(clu.creatorLink.linkedPct, 45.2);
+  assert.ok(clu.headline.includes("CREATOR-LINKED CABAL"));
+  assert.ok(clu.creatorLink.proofTxs.includes("CreateTx1"));
+  assert.ok(clu.creatorLink.proofTxs.includes("FundTx1"));
+});
+
+test("v1.4.5 [4/18] Creator-Link detects shared private-EOA funder between creator and top holder", () => {
+  const shared = "PrivateMaster1111111111111111111111111111111";
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "HolderA1111111111111111111111111111111111111", pct: 8.5, fundedBy: shared, fundedByTx: "HolderFundTx" },
+      { owner: "HolderB2222222222222222222222222222222222222", pct: 2.0, fundedBy: "OtherFunder111111111111111111111111111111111" }
+    ],
+    creatorProfile: {
+      address: "Creator2222222222222222222222222222222222222",
+      createTx: "CreateTx2",
+      fundedBy: shared,
+      fundedByTx: "CreatorFundTx"
+    }
+  });
+  assert.equal(clu.verdict, "CABAL_ALERT");
+  assert.equal(clu.creatorLink.detected, true);
+  assert.equal(clu.creatorLink.sharedFunderHolders.length, 1);
+  assert.ok(clu.creatorLink.proofTxs.includes("CreatorFundTx"));
+  assert.ok(clu.creatorLink.proofTxs.includes("HolderFundTx"));
+});
+
+test("v1.4.5 [5/18] Creator-Link NEVER false-positives when creator & holder share a public CEX hot wallet", () => {
+  const coinbase = "GJRs4FwHtemZ5ZE9x3FNvJ8TMwitKTh21yxdRPqn7npE";
+  const cexMeta = { accountLabel: "Coinbase Hot Wallet 2", accountTags: ["cex", "exchange"] };
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "UserA111111111111111111111111111111111111111", pct: 4.0, fundedBy: coinbase, fundedByMeta: cexMeta },
+      { owner: "UserB222222222222222222222222222222222222222", pct: 3.5, fundedBy: coinbase, fundedByMeta: cexMeta }
+    ],
+    creatorProfile: {
+      address: "CreatorCEX1111111111111111111111111111111111",
+      createTx: "CreateCexTx",
+      fundedBy: coinbase,
+      fundedByMeta: cexMeta
+    }
+  });
+  assert.equal(clu.creatorLink.detected, false);
+  assert.equal(clu.creatorLink.creatorIgnoredPublicFunder, coinbase);
+  assert.equal(clu.verdict, "UNAVAILABLE");
+  assert.equal(clu.excludedPublicFunders.length, 1);
+});
+
+test("v1.4.5 [6/18] Signal engine keeps canonical 16 signals and elevates #16 on creatorLink", () => {
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "W1111111111111111111111111111111111111111111", pct: 25, fundedBy: "Dev11111111111111111111111111111111111111111" },
+      { owner: "W2222222222222222222222222222222222222222222", pct: 5, fundedBy: "Indep111111111111111111111111111111111111111" }
+    ],
+    creatorProfile: { address: "Dev11111111111111111111111111111111111111111", isSerialCreator: true }
+  });
+  const sig = evaluateTokenSignals({
+    identity: { symbol: "DEVT", name: "DevToken" },
+    mintInfo: { mint: "M1111111111111111111111111111111111111111111", isToken2022: false, extensions: [], extensionSummary: {} },
+    holders: { topHolders: [] },
+    pools: { pools: [], poolCount: 0 },
+    solscan: { enabled: true },
+    walletClusters: clu
+  });
+  assert.equal(sig.totalCount, 16);
+  const s16 = sig.items.find((x) => x.id === "effective-actor-collapse");
+  assert.equal(s16.state, "alert");
+  assert.ok(s16.title.includes("Creator-linked cabal"));
+  assert.ok(s16.detail.includes("serial_token_creator"));
+});
+
+test("v1.4.5 [7/18] Analyst brief surfaces CREATOR-LINKED CABAL and accurate collapsePct", () => {
+  const clu = buildWalletClusterGraph({
+    topHolders: [
+      { owner: "W1111111111111111111111111111111111111111111", pct: 20, fundedBy: "Dev11111111111111111111111111111111111111111" },
+      { owner: "W2222222222222222222222222222222222222222222", pct: 15, fundedBy: "Dev11111111111111111111111111111111111111111" }
+    ],
+    creatorProfile: { address: "Dev11111111111111111111111111111111111111111", createTx: "TxCreate" }
+  });
+  const brief = buildAnalystBrief({
+    identity: { symbol: "TEST", mint: "M1111111111111111111111111111111111111111111" },
+    mint: { accountBytes: 82, isToken2022: false, extensions: [] },
+    holders: { topHolders: [] },
+    pools: { poolCount: 1, totalLiquidityUsd: 50000 },
+    walletClusters: clu,
+    signals: { items: [] },
+    risk: { score: 65, tier: "HIGH", factors: [] }
+  });
+  const q4 = brief.facts.find((f) => f.question === "Who is buying?");
+  assert.ok(q4.statement.includes("CREATOR-LINKED CABAL"));
+  assert.ok(q4.statement.includes("collapse 50%"));
+});
+
+test("v1.4.5 [8/18] summarizeHistoricalTrends emits compact historySeries & priceSeries arrays", () => {
+  const h = summarizeHistoricalTrends(
+    [
+      { date: "20261201", num_holders: 1000, supply: 1000000, total_volume_buying: 200, total_volume_selling: 300 },
+      { date: "20261224", num_holders: 1200, supply: 1500000, total_volume_buying: 400, total_volume_selling: 600 }
+    ],
+    [
+      { time: 1700000000, open_price: 2.0, high_price: 2.2, low_price: 1.9, close_price: 2.0, volume: 500 },
+      { time: 1700086400, open_price: 2.0, high_price: 2.0, low_price: 1.0, close_price: 1.2, volume: 1000 }
+    ],
+    "30D"
+  );
+  assert.equal(h.historySeries.length, 2);
+  assert.equal(h.priceSeries.length, 2);
+  assert.equal(h.historySeries[0].volumeUsd, 500);
+  assert.equal(Math.round(h.holdersChangePct), 20);
+  assert.equal(Math.round(h.supplyChangePct), 50);
+  assert.equal(Math.round(h.priceDrawdownPct), -40);
+});
+
+test("v1.4.5 [9/18] fetchSolscanTrendingTokens & runTrendingRadar fail closed when no API key is set", async () => {
+  const tr = await fetchSolscanTrendingTokens({ limit: 5, apiKey: "" });
+  assert.equal(tr.ok, false);
+  assert.equal(tr.live, false);
+  assert.equal(tr.reason, "SOLSCAN_API_KEY_REQUIRED");
+
+  const rad = await runTrendingRadar({ limit: 5, mock: false, fetchTrending: async () => tr });
+  assert.equal(rad.ok, false);
+  assert.equal(rad.sourceMode, "solscan-key-required");
+  assert.equal(rad.items.length, 0);
+});
+
+test("v1.4.5 [10/18] runTrendingRadar mock mode returns deterministic SHA-256 & offline-mock sourceMode", async () => {
+  const a = await runTrendingRadar({ limit: 2, mock: true });
+  const b = await runTrendingRadar({ limit: 2, mock: true });
+  assert.equal(a.ok, true);
+  assert.equal(a.isMock, true);
+  assert.equal(a.sourceMode, "offline-mock");
+  assert.equal(a.items.length, 2);
+  assert.equal(a.radarSha256, b.radarSha256);
+  assert.equal(a.radarSha256.length, 64);
+});
+
+test("v1.4.5 [11/18] runTrendingRadar sorts creator-linked & cabal alerts above clean tokens", async () => {
+  const rad = await runTrendingRadar({
+    limit: 2,
+    fetchTrending: async () => ({
+      ok: true,
+      live: true,
+      items: [
+        { mint: "Clean111111111111111111111111111111111111111", symbol: "CLEAN", price24hChangePct: 5 },
+        { mint: "Rug11111111111111111111111111111111111111111", symbol: "RUG", price24hChangePct: -55 }
+      ],
+      endpointsCalled: ["solscan:/v2.0/token/trending"]
+    }),
+    inspectFn: async (mint) =>
+      mint.startsWith("Rug")
+        ? {
+            identity: { symbol: "RUG", name: "Rug Token" },
+            mint: { mint, isToken2022: true, extensionSummary: { hasActiveTransferFee: true, transferFeeBps: 300 } },
+            risk: { score: 85, tier: "CRITICAL" },
+            walletClusters: { verdict: "CABAL_ALERT", collapseRatio: 0.7, analyzedWalletCount: 8, effectiveActorCount: 2, creatorLink: { detected: true, isSerialCreator: true, creator: "Dev1", createTx: "TxRug", proofTxs: ["TxRug"] }, excludedPublicFunders: [] },
+            pools: { topPoolLiquidityUsd: 12000, totalVolume24hUsd: 80000 },
+            telemetry: { endpointsCalled: ["solscan:/v2.0/token/meta"] }
+          }
+        : {
+            identity: { symbol: "CLEAN", name: "Clean Token" },
+            mint: { mint, isToken2022: false, extensionSummary: {} },
+            risk: { score: 12, tier: "LOW" },
+            walletClusters: { verdict: "INDEPENDENT_PASS", collapseRatio: 0, analyzedWalletCount: 6, effectiveActorCount: 6, excludedPublicFunders: [{ funder: "Cex1", label: "Binance 2", walletCount: 2 }] },
+            pools: { topPoolLiquidityUsd: 900000, totalVolume24hUsd: 400000 },
+            telemetry: { endpointsCalled: ["solscan:/v2.0/token/meta"] }
+          }
+  });
+  assert.equal(rad.ok, true);
+  assert.equal(rad.items[0].symbol, "RUG");
+  assert.equal(rad.items[0].creatorLinked, true);
+  assert.equal(rad.items[1].symbol, "CLEAN");
+  assert.equal(rad.summary.creatorLinkedCount, 1);
+  assert.equal(rad.summary.taxTrapCount, 1);
+  assert.equal(rad.summary.cexFalsePositivesFiltered, 1);
+});
+
+test("v1.4.5 [12/18] CLI parseCliArgs parses `radar --limit 6 --mock --json` and rejects extra positionals", () => {
+  const parsed = parseCliArgs(["radar", "--limit", "6", "--mock", "--json", "--no-quotes"]);
+  assert.equal(parsed.command, "radar");
+  assert.equal(parsed.limit, 6);
+  assert.equal(parsed.mock, true);
+  assert.equal(parsed.format, "json");
+  assert.equal(parsed.enableLiveQuotes, false);
+  assert.throws(() => parseCliArgs(["radar", "EXTRA"]), /Unexpected argument/);
+});
+
+test("v1.4.5 [13/18] MCP Tool #10 `solscope_radar` is registered and executes via JSON-RPC", async () => {
+  assert.equal(MCP_TOOLS.length, 10);
+  assert.ok(MCP_TOOLS.some((t) => t.name === "solscope_radar"));
+  const resp = await handleMcpRequest({
+    jsonrpc: "2.0",
+    id: 42,
+    method: "tools/call",
+    params: { name: "solscope_radar", arguments: { mock: true, limit: 2 } }
+  });
+  const payload = JSON.parse(resp.result.content[0].text);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.isMock, true);
+  assert.equal(payload.items.length, 2);
+});
+
+test("v1.4.5 [14/18] HTTP Server exposes /api/capabilities and /api/radar (validating limit & mock)", async () => {
+  const server = createSolScopeServer({});
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  try {
+    const capRes = await fetch(`http://127.0.0.1:${port}/api/capabilities`);
+    assert.equal(capRes.status, 200);
+    const cap = await capRes.json();
+    assert.equal(cap.ok, true);
+    assert.equal(cap.version, VERSION);
+    assert.equal(cap.mcpToolCount, 10);
+
+    const radRes = await fetch(`http://127.0.0.1:${port}/api/radar?mock=1&limit=2`);
+    assert.equal(radRes.status, 200);
+    const rad = await radRes.json();
+    assert.equal(rad.ok, true);
+    assert.equal(rad.items.length, 2);
+
+    const badRes = await fetch(`http://127.0.0.1:${port}/api/radar?limit=99`);
+    assert.equal(badRes.status, 400);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("v1.4.5 [15/18] Pure-code 30D Trend Divergence SVG renders valid XML and escapes XSS payloads", () => {
+  const ctx = loadClassicScript("docs/trend-chart.js");
+  const svg = ctx.SolScopeTrendChart.buildTrendDivergenceSvg(
+    {
+      window: "30D",
+      holdersStart: 200000,
+      holdersEnd: 210000,
+      holdersChangePct: 5.0,
+      supplyChangePct: 47.78,
+      priceDrawdownPct: -41.58,
+      historySeries: [{ date: "1", holders: 200000, supply: 100 }, { date: "2", holders: 210000, supply: 148 }],
+      priceSeries: [{ time: 1, close: 100 }, { time: 2, close: 58.42 }]
+    },
+    '<script>alert(1)</script>'
+  );
+  assert.ok(svg.startsWith("<svg "));
+  assert.ok(svg.endsWith("</svg>"));
+  assert.ok(svg.includes("SUPPLY INFLATION + DRAWDOWN DIVERGENCE"));
+  assert.ok(!svg.includes("<script>"), "XSS tag must be escaped");
+  assert.ok(svg.includes("&lt;script&gt;"));
+});
+
+test("v1.4.5 [16/18] Verified Solscan L2 Proof Pack JSON matches docs/live-solscan-proofs.js & SHA-256 passes", () => {
+  const jsonPack = JSON.parse(readFileSync("fixtures/live-solscan-captures/solscan-l2-proofs.json", "utf8"));
+  const ctx = loadClassicScript("docs/live-solscan-proofs.js");
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.SolScopeLiveL2Proofs)), jsonPack);
+
+  const { packSha256, ...core } = jsonPack;
+  assert.equal(sha256Hex(canonicalJson(core)), packSha256);
+
+  // Verify every individual token snapshot SHA-256 too!
+  for (const [mint, tok] of Object.entries(jsonPack.tokens)) {
+    const { snapshotSha256, ...tCore } = tok;
+    assert.equal(sha256Hex(canonicalJson(tCore)), snapshotSha256, `SHA mismatch for ${mint}`);
+  }
+  assert.ok(jsonPack.tokens["CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp"].walletClusters.creatorLink.detected);
+  assert.ok(jsonPack.tokens["4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump"].walletClusters.excludedPublicFunders.length >= 3);
+});
+
+test("v1.4.5 [17/18] Zero Secret / JWT Leak Guard across docs/ and fixtures/", () => {
+  const files = [
+    "docs/index.html",
+    "docs/live-app.js",
+    "docs/live-solscan-proofs.js",
+    "docs/trend-chart.js",
+    "docs/partner-fixtures.js",
+    "fixtures/live-solscan-captures/solscan-l2-proofs.json"
+  ];
+  for (const f of files) {
+    const txt = readFileSync(f, "utf8");
+    assert.ok(!/eyJhbGciOiJIUzI1Ni/i.test(txt), `JWT leaked into ${f}!`);
+    assert.ok(!/benben@newgodev\.com/i.test(txt), `Personal account email leaked into ${f}!`);
+  }
+});
+
+test("v1.4.5 [18/18] Full v1.4.5 Version Freeze across package.json, version.js, docs/index.html, docs/live-app.js & README.md", () => {
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.equal(pkg.version, "1.4.5");
+  assert.equal(VERSION, "1.4.5");
+  assert.ok(readFileSync("docs/index.html", "utf8").includes("v1.4.5"));
+  assert.ok(readFileSync("docs/live-app.js", "utf8").includes("v1.4.5"));
+  assert.ok(readFileSync("README.md", "utf8").includes("1.4.5"));
+  assert.ok(readFileSync("docs/MAINNET_CASEBOOK.md", "utf8").includes("v1.4.5"));
+});

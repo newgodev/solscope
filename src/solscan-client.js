@@ -248,7 +248,8 @@ export function normalizeSolscanAccountMetadata(items) {
       accountType: item.account_type || null,
       fundedBy,
       fundedByTx: fb && typeof fb === "object" ? fb.tx_hash || null : null,
-      fundedByBlockTime: fb && typeof fb === "object" ? toNum(fb.block_time) : null
+      fundedByBlockTime: fb && typeof fb === "object" ? toNum(fb.block_time) : null,
+      activeAgeDays: toNum(item.active_age)
     });
   }
   return out;
@@ -269,9 +270,23 @@ export function summarizeHistoricalTrends(histRows, ohlcvRows, windowLabel) {
   let volumeEarlierAvgUsd = null;
   let volumeRecentToEarlierRatio = null;
   let priceDrawdownPct = null;
+  let historySeries = [];
+  let priceSeries = [];
 
   if (hist.length >= 2) {
     const sorted = [...hist].sort((a, b) => Number(a.date || a.time || 0) - Number(b.date || b.time || 0));
+    historySeries = sorted.slice(-30).map((r) => {
+      const directVol = toNum(r.total_trade_volume ?? r.volume);
+      const buyVol = toNum(r.total_volume_buying);
+      const sellVol = toNum(r.total_volume_selling);
+      const volUsd = directVol !== null ? directVol : (buyVol !== null || sellVol !== null ? (buyVol || 0) + (sellVol || 0) : null);
+      return {
+        date: String(r.date ?? r.time ?? ""),
+        holders: toNum(r.num_holders ?? r.holder),
+        supply: toNum(r.supply),
+        volumeUsd: volUsd
+      };
+    });
     const first = sorted[0];
     const last = sorted[sorted.length - 1];
     const h0 = toNum(first.num_holders ?? first.holder);
@@ -309,6 +324,14 @@ export function summarizeHistoricalTrends(histRows, ohlcvRows, windowLabel) {
 
   if (candles.length >= 2) {
     const sortedC = [...candles].sort((a, b) => Number(a.time || a.unix_time || 0) - Number(b.time || b.unix_time || 0));
+    priceSeries = sortedC.slice(-30).map((c) => ({
+      time: toNum(c.time ?? c.unix_time),
+      open: toNum(c.open_price ?? c.o ?? c.open),
+      high: toNum(c.high_price ?? c.h ?? c.high),
+      low: toNum(c.low_price ?? c.l ?? c.low),
+      close: toNum(c.close_price ?? c.c ?? c.close),
+      volume: toNum(c.volume ?? c.v)
+    }));
     const closes = sortedC.map((c) => toNum(c.close_price ?? c.c ?? c.close)).filter((v) => v !== null && v > 0);
     if (closes.length >= 2) {
       const peak = Math.max(...closes);
@@ -345,7 +368,9 @@ export function summarizeHistoricalTrends(histRows, ohlcvRows, windowLabel) {
     volumeRecentToEarlierRatio,
     priceDrawdownPct,
     candleCount: candles.length,
-    historyDaysCount: hist.length
+    historyDaysCount: hist.length,
+    historySeries,
+    priceSeries
   };
 }
 
@@ -355,7 +380,7 @@ export function summarizeHistoricalTrends(histRows, ohlcvRows, windowLabel) {
  */
 export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(), historyWindow } = {}) {
   if (!apiKey) {
-    return { enabled: false, mode: "zero-key-live", endpointsCalled: [], statistic: null, accountMeta: new Map(), topTraders1h: null, defiActivities: [], history: null };
+    return { enabled: false, mode: "zero-key-live", endpointsCalled: [], statistic: null, accountMeta: new Map(), topTraders1h: null, defiActivities: [], history: null, creatorProfile: null };
   }
 
   // v1.4.0: endpoints are recorded ONLY after a request actually succeeds (res.ok) — never pre-pushed.
@@ -403,7 +428,10 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
     : holdersRes.ok && Array.isArray(holdersRes.data)
       ? holdersRes.data
       : [];
-  const ownerAddrs = [...new Set(holderList.map((h) => h.owner || h.address).filter(Boolean))].slice(0, 20);
+  const creatorAddress = metaRes.ok && metaRes.data?.creator ? String(metaRes.data.creator) : null;
+  const creatorTx = metaRes.ok ? (metaRes.data?.create_tx || metaRes.data?.first_mint_tx || null) : null;
+  const createdTime = metaRes.ok ? toNum(metaRes.data?.created_time ?? metaRes.data?.first_mint_time) : null;
+  const ownerAddrs = [...new Set([...(creatorAddress ? [creatorAddress] : []), ...holderList.map((h) => h.owner || h.address).filter(Boolean)])].slice(0, 20);
   const accountMeta = new Map();
 
   // Pick history window by age: 30D >= 30d, 7D >= 7d, 1D >= 1d
@@ -450,7 +478,8 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
           accountType: m.accountType,
           fundedBy: m.fundedBy,
           fundedByTx: m.fundedByTx,
-          fundedByBlockTime: m.fundedByBlockTime
+          fundedByBlockTime: m.fundedByBlockTime,
+          activeAgeDays: m.activeAgeDays
         });
       }
     } else if (r.kind === "hist" && r.res.ok) {
@@ -474,7 +503,8 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
           accountType: fm.accountType,
           fundedBy: fm.fundedBy,
           fundedByTx: fm.fundedByTx,
-          fundedByBlockTime: fm.fundedByBlockTime
+          fundedByBlockTime: fm.fundedByBlockTime,
+          activeAgeDays: fm.activeAgeDays
         });
       }
     }
@@ -488,6 +518,24 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
     chosenWindow && (histRows || ohlcvRows)
       ? summarizeHistoricalTrends(histRows, ohlcvRows, chosenWindow)
       : null;
+
+  const cMeta = creatorAddress ? accountMeta.get(creatorAddress) || null : null;
+  const creatorProfile = creatorAddress
+    ? {
+        address: creatorAddress,
+        createTx: creatorTx,
+        createdTime,
+        accountLabel: cMeta?.accountLabel || null,
+        accountTags: Array.isArray(cMeta?.accountTags) ? cMeta.accountTags : [],
+        isSerialCreator: (Array.isArray(cMeta?.accountTags) ? cMeta.accountTags : []).some((t) =>
+          /serial[_ -]?token[_ -]?creator/i.test(String(t))
+        ),
+        fundedBy: cMeta?.fundedBy || null,
+        fundedByTx: cMeta?.fundedByTx || null,
+        fundedByMeta: cMeta?.fundedBy && accountMeta.get(cMeta.fundedBy) ? accountMeta.get(cMeta.fundedBy) : null,
+        activeAgeDays: cMeta?.activeAgeDays ?? null
+      }
+    : null;
 
   // Honest degrade: a configured key that failed on EVERY call must not claim "hybrid-solscan".
   const anySucceeded = endpointsCalled.length > 0;
@@ -510,7 +558,65 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
       aggregatedSwapCount: defiNorm.aggregatedSwapCount,
       plainSwapCount: defiNorm.plainSwapCount
     },
-    history
+    history,
+    creatorProfile
+  };
+}
+
+/**
+ * v1.4.5 — Fetch live trending Solana tokens from Solscan Pro API v2 (`/v2.0/token/trending`).
+ * Fails closed when SOLSCAN_API_KEY is unset (never fabricates live trending rows).
+ */
+export async function fetchSolscanTrendingTokens({ limit = 10, apiKey = getSolscanApiKey() } = {}) {
+  const safeLimit = Math.max(1, Math.min(20, Math.floor(Number(limit) || 10)));
+  if (!apiKey) {
+    return {
+      ok: false,
+      live: false,
+      reason: "SOLSCAN_API_KEY_REQUIRED",
+      message: "Solscan Pro API v2 key (SOLSCAN_API_KEY) is required for live /v2.0/token/trending radar.",
+      items: [],
+      endpointsCalled: []
+    };
+  }
+  const res = await solscanGet(`/token/trending?limit=${safeLimit}`, { apiKey, timeoutMs: 8000 });
+  if (!res.ok) {
+    return {
+      ok: false,
+      live: false,
+      reason: `SOLSCAN_HTTP_${res.status || 0}`,
+      message: res.error || "Solscan /v2.0/token/trending failed",
+      items: [],
+      endpointsCalled: []
+    };
+  }
+  const raw = Array.isArray(res.data) ? res.data : Array.isArray(res.data?.data) ? res.data.data : [];
+  const items = raw
+    .filter((r) => r && r.address)
+    .slice(0, safeLimit)
+    .map((r) => ({
+      mint: String(r.address),
+      symbol: r.symbol || null,
+      name: r.name || null,
+      decimals: toNum(r.decimals),
+      liquidityUsd: toNum(r.liquidity),
+      marketCapUsd: toNum(r.market_cap),
+      volume24hUsd: toNum(r.volume_24h),
+      volume1hUsd: toNum(r.volume_1h),
+      buyVolume24hUsd: toNum(r.buy_volume_24h),
+      sellVolume24hUsd: toNum(r.sell_volume_24h),
+      numTrade24h: toNum(r.num_trade_24h),
+      numHolder: toNum(r.num_holder),
+      price24hChangePct: toNum(r.price_24h_change_pct),
+      firstListingTime: toNum(r.first_listing_time),
+      platform: normalizeSolscanPlatforms(r.platform)[0] || null
+    }));
+  return {
+    ok: true,
+    live: true,
+    reason: null,
+    items,
+    endpointsCalled: ["solscan:/v2.0/token/trending"]
   };
 }
 

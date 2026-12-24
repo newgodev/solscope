@@ -219,7 +219,7 @@ test("v0.7 CLI, MCP solscope_wallet_clusters, HTTP /api/clusters & /api/audit-si
   }
 
   // MCP tool #6
-  assert.equal(MCP_TOOLS.length, 9);
+  assert.equal(MCP_TOOLS.length, 10);
   assert.ok(MCP_TOOLS.some((t) => t.name === "solscope_wallet_clusters"));
   const mcpRes = await handleMcpRequest({
     jsonrpc: "2.0",

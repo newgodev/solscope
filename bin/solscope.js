@@ -10,6 +10,7 @@ import { verifyAuditBundle } from "../src/audit-bundle.js";
 import { isTxFixturePreset, runAuditBundle, summarizeAuditBundle } from "../src/audit-bundle-runner.js";
 import { runMcpTokenBenchmark } from "../src/mcp-benchmark.js";
 import { runJudgeReplaySuite } from "../src/replay-suite.js";
+import { runTrendingRadar } from "../src/radar-engine.js";
 import { buildTradeTicket } from "../src/trade-ticket.js";
 import { formatUsd } from "../src/bigint-math.js";
 import { CliUsageError, parseCliArgs } from "../src/cli-args.js";
@@ -753,6 +754,42 @@ async function runInitPolicy(opts) {
   return 0;
 }
 
+async function runRadar(opts) {
+  const res = await runTrendingRadar({
+    limit: Math.min(15, opts.limit || 8),
+    mock: Boolean(opts.mock),
+    enableLiveQuotes: opts.enableLiveQuotes,
+    rpcUrl: opts.rpcUrl
+  });
+  if (opts.format === "json") {
+    console.log(JSON.stringify(res, null, 2));
+    return res.ok ? 0 : 1;
+  }
+  console.log(`\n${C.bold}${C.cyan}SolScope v${res.version} — Live Mainnet Cabal & Token-2022 Threat Radar${C.reset}`);
+  console.log(`  Mode: ${res.sourceMode}${res.radarSha256 ? ` | SHA-256: ${res.radarSha256.slice(0, 16)}...` : ""}`);
+  if (!res.ok) {
+    console.log(`  ${C.yellow}Fail-closed:${C.reset} ${res.error || res.reason}`);
+    return 1;
+  }
+  const s = res.summary;
+  console.log(
+    `  Scanned: ${s.scannedCount} | Cabal Alerts: ${s.cabalAlerts} | Creator-Linked: ${s.creatorLinkedCount} | Serial Creators: ${s.serialCreatorCount} | Tax Traps: ${s.taxTrapCount} | CEX False-Positives Filtered: ${s.cexFalsePositivesFiltered}\n`
+  );
+  for (const it of res.items) {
+    const flags = [];
+    if (it.creatorLinked) flags.push("CREATOR-LINKED");
+    if (it.isSerialCreator) flags.push("serial_creator");
+    if (it.activeFeeBps > 0) flags.push(`TAX ${it.activeFeeBps}bps`);
+    if (it.excludedPublicFunderCount > 0) flags.push(`CEX-filtered:${it.excludedPublicFunderCount}`);
+    console.log(
+      `  #${String(it.rank).padEnd(2)} ${String(it.symbol || "?").padEnd(10)} ${String(it.verdict).padEnd(6)} ${String(it.riskScore ?? "?")}/100  Cabal=${String(it.cabalVerdict).padEnd(23)} ${flags.join(" | ")}`
+    );
+    console.log(`      ${C.dim}${it.mint}${it.topProofTx ? ` | proof tx: https://solscan.io/tx/${it.topProofTx}` : ""}${C.reset}`);
+  }
+  console.log("");
+  return 0;
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   let opts;
@@ -787,6 +824,7 @@ async function main() {
     "init-policy": runInitPolicy,
     guard: runGuard,
     scan: runScan,
+    radar: runRadar,
     clusters: runClusters,
     tx: runTx,
     bundle: runBundle,

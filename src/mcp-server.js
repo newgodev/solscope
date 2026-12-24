@@ -17,6 +17,7 @@ import { buildAnalystBrief } from "./analyst-brief.js";
 import { scanTokens } from "./solscan-client.js";
 import { evaluateAgentPolicyGate } from "./agent-policy-gate.js";
 import { runAuditBundle, summarizeAuditBundle } from "./audit-bundle-runner.js";
+import { runTrendingRadar } from "./radar-engine.js";
 import { VERSION } from "./version.js";
 
 /** Backward-compatible tool-name aliases accepted by the dispatcher (never listed twice in tools/list). */
@@ -177,6 +178,19 @@ export const MCP_TOOLS = Object.freeze([
         detail: { type: "string", enum: ["brief", "full"], description: "brief (default) = verified summary; full = entire bundle JSON." }
       },
       required: ["mint"]
+    }
+  },
+  {
+    name: "solscope_radar",
+    description:
+      "Scan live trending Solana mainnet tokens via Solscan Pro API v2 (/v2.0/token/trending) for Token-2022 hidden taxes, 2-hop private-EOA cabals, CEX/bridge false-positive filtering, and creator-linked holder clusters. Fails closed when SOLSCAN_API_KEY is unset unless mock=true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: { type: "number", description: "Number of trending tokens to audit (1-15, default 8)." },
+        mock: { type: "boolean", description: "Return deterministic offline synthetic fixture radar (default false)." },
+        enableLiveQuotes: { type: "boolean", description: "Include live Jupiter round-trip quotes per token (default false for speed)." }
+      }
     }
   }
 ]);
@@ -540,6 +554,20 @@ export async function handleMcpRequest(msg, deps = {}) {
             jsonrpc: "2.0",
             id: msg.id,
             result: { content: [{ type: "text", text: JSON.stringify(payload) }] }
+          };
+        }
+
+        if (name === "solscope_radar") {
+          const radarFn = deps.runTrendingRadar || runTrendingRadar;
+          const result = await radarFn({
+            limit: Math.max(1, Math.min(15, Number(args?.limit) || 8)),
+            mock: Boolean(args?.mock),
+            enableLiveQuotes: Boolean(args?.enableLiveQuotes)
+          });
+          return {
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { content: [{ type: "text", text: JSON.stringify(result) }] }
           };
         }
 

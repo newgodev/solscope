@@ -270,6 +270,7 @@ export function buildWalletClusterGraph({
   topHolders = [],
   defiActivities = [],
   rpcEnrichment = null,
+  creatorProfile = null,
   slotWindow = CLUSTER_THRESHOLDS.slotWindow,
   timeWindowSec = CLUSTER_THRESHOLDS.timeWindowSec,
   excludePools = true,
@@ -431,6 +432,118 @@ export function buildWalletClusterGraph({
     }
   }
 
+  // 4. v1.4.5 — Direct Creator-to-Holder Dev-Link Detection (Solscan Pro L2 /token/meta + 2-hop metadata)
+  let creatorLink = null;
+  if (creatorProfile && creatorProfile.address) {
+    const cAddr = String(creatorProfile.address);
+    const cPub = isPublicInfrastructureFunder(cAddr, {
+      accountLabel: creatorProfile.accountLabel || null,
+      accountTags: creatorProfile.accountTags || [],
+      accountType: null
+    });
+    const creatorIsPublicInfra = Boolean(IGNORED_FUNDER_ADDRESSES.has(cAddr) || cPub.excluded);
+
+    const rawCFunder = creatorProfile.fundedBy || null;
+    const cfPub = rawCFunder ? isPublicInfrastructureFunder(rawCFunder, creatorProfile.fundedByMeta || null) : { excluded: false, label: null };
+    const cfIgnored = Boolean(rawCFunder && (IGNORED_FUNDER_ADDRESSES.has(rawCFunder) || cfPub.excluded));
+    const creatorPrivateFunder = rawCFunder && !cfIgnored ? rawCFunder : null;
+    const creatorIgnoredPublicFunder = cfIgnored ? rawCFunder : null;
+    const creatorIgnoredPublicFunderLabel = cfIgnored ? (cfPub.label || "Known CEX/Bridge Hot Wallet") : null;
+
+    const creatorNode = nodes.find((n) => n.wallet === cAddr) || null;
+    const creatorInTopHolders = Boolean(creatorNode);
+    const creatorHoldingPct = creatorNode ? creatorNode.pct : 0;
+
+    const directFundedHolders = creatorIsPublicInfra
+      ? []
+      : nodes
+          .filter((n) => n.wallet !== cAddr && n.fundedBy === cAddr)
+          .map((n) => ({ wallet: n.wallet, short: n.short, pct: n.pct, fundedByTx: n.fundedByTx || null }));
+
+    const sharedFunderHolders =
+      creatorIsPublicInfra || !creatorPrivateFunder
+        ? []
+        : nodes
+            .filter((n) => n.wallet !== cAddr && n.fundedBy === creatorPrivateFunder)
+            .map((n) => ({ wallet: n.wallet, short: n.short, pct: n.pct, fundedBy: creatorPrivateFunder, fundedByTx: n.fundedByTx || null }));
+
+    // Connect linked holders in the graph so union-find reflects creator-coordinated clusters
+    if (directFundedHolders.length >= 2) {
+      for (let i = 0; i < directFundedHolders.length - 1; i++) {
+        addEdge(directFundedHolders[i].wallet, directFundedHolders[i + 1].wallet, "creator-funded-holder", {
+          creator: cAddr,
+          creatorShort: shortAddr(cAddr)
+        });
+      }
+    }
+    if (creatorNode && directFundedHolders.length >= 1) {
+      for (const h of directFundedHolders) {
+        addEdge(creatorNode.wallet, h.wallet, "creator-funded-holder", { creator: cAddr, creatorShort: shortAddr(cAddr) });
+      }
+    }
+    if (creatorNode && sharedFunderHolders.length >= 1) {
+      for (const h of sharedFunderHolders) {
+        addEdge(creatorNode.wallet, h.wallet, "creator-shared-funder", {
+          creator: cAddr,
+          funder: creatorPrivateFunder,
+          funderShort: shortAddr(creatorPrivateFunder)
+        });
+      }
+    }
+    if (sharedFunderHolders.length >= 2) {
+      for (let i = 0; i < sharedFunderHolders.length - 1; i++) {
+        addEdge(sharedFunderHolders[i].wallet, sharedFunderHolders[i + 1].wallet, "creator-shared-funder", {
+          creator: cAddr,
+          funder: creatorPrivateFunder,
+          funderShort: shortAddr(creatorPrivateFunder)
+        });
+      }
+    }
+
+    const detected = directFundedHolders.length > 0 || sharedFunderHolders.length > 0;
+    const linkedPct = round2(
+      [...new Map([...directFundedHolders, ...sharedFunderHolders].map((x) => [x.wallet, x.pct])).values()].reduce(
+        (acc, v) => acc + v,
+        creatorHoldingPct
+      )
+    );
+    const proofTxs = [
+      ...new Set(
+        [
+          creatorProfile.createTx,
+          creatorProfile.fundedByTx,
+          ...directFundedHolders.map((x) => x.fundedByTx),
+          ...sharedFunderHolders.map((x) => x.fundedByTx)
+        ].filter(Boolean)
+      )
+    ];
+
+    creatorLink = {
+      creator: cAddr,
+      creatorShort: shortAddr(cAddr),
+      createTx: creatorProfile.createTx || null,
+      createdTime: creatorProfile.createdTime ?? null,
+      accountLabel: creatorProfile.accountLabel || null,
+      accountTags: Array.isArray(creatorProfile.accountTags) ? creatorProfile.accountTags : [],
+      isSerialCreator: Boolean(creatorProfile.isSerialCreator),
+      activeAgeDays: creatorProfile.activeAgeDays ?? null,
+      creatorIsPublicInfra,
+      creatorFundedBy: creatorPrivateFunder,
+      creatorFundedByTx: creatorProfile.fundedByTx || null,
+      creatorIgnoredPublicFunder,
+      creatorIgnoredPublicFunderLabel,
+      creatorInTopHolders,
+      creatorHoldingPct,
+      directFundedHolders,
+      sharedFunderHolders,
+      linkedHolderCount: new Set([...directFundedHolders.map((x) => x.wallet), ...sharedFunderHolders.map((x) => x.wallet)]).size,
+      linkedPct,
+      detected,
+      severity: detected ? "CRITICAL" : creatorProfile.isSerialCreator ? "WARN" : "NONE",
+      proofTxs
+    };
+  }
+
   // Build connected components (effective actors)
   const compMap = new Map();
   for (const n of nodes) {
@@ -502,7 +615,11 @@ export function buildWalletClusterGraph({
   let headline = excludedPublicFunders.length > 0
     ? `Wallet-cluster forensics inconclusive (${walletsWithPublicFunder}/${nodes.length} funded via public CEX/bridge hot wallets: ${excludedPublicFunders.slice(0, 4).map((x) => x.label).join(", ")} — 0 false Sybil merges)`
     : "Wallet-cluster forensics unavailable (no funder or timing telemetry)";
-  if (hasAnyTelemetry && analyzedWalletCount >= 2) {
+  if (creatorLink?.detected) {
+    verdict = "CABAL_ALERT";
+    const linkKind = creatorLink.directFundedHolders.length > 0 ? "directly funded" : "shares a private EOA funder with";
+    headline = `CREATOR-LINKED CABAL: deployer ${creatorLink.creatorShort} ${linkKind} ${creatorLink.linkedHolderCount} top holder(s) (${creatorLink.linkedPct}% combined supply)`;
+  } else if (hasAnyTelemetry && analyzedWalletCount >= 2) {
     if (
       largestCluster &&
       (largestCluster.combinedPct >= CLUSTER_THRESHOLDS.alertCombinedPct ||
@@ -543,6 +660,7 @@ export function buildWalletClusterGraph({
     timingCoverage: { covered: walletsWithTiming, total: analyzedWalletCount, pct: pctOf(walletsWithTiming) },
     walletsWithPublicFunder,
     excludedPublicFunders,
+    creatorLink,
     unresolvedWallets,
     collapsedWallets,
     collapseRatio,

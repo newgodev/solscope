@@ -948,22 +948,25 @@ export function evaluateTokenSignals({
     );
   }
 
-  // 16. Effective Independent Actor Collapse & HHI Jump (v0.7.0)
-  if (walletClusters && walletClusters.hasTelemetry && walletClusters.analyzedWalletCount >= 2) {
+  // 16. Effective Independent Actor Collapse & HHI Jump (v0.7.0 + v1.4.5 creator-link elevation)
+  if (walletClusters && ((walletClusters.hasTelemetry && walletClusters.analyzedWalletCount >= 2) || walletClusters.creatorLink?.detected)) {
     const state =
-      walletClusters.verdict === "CABAL_ALERT"
+      walletClusters.verdict === "CABAL_ALERT" || walletClusters.creatorLink?.detected
         ? "alert"
         : walletClusters.verdict === "COORDINATED_OBSERVATION"
           ? "observation"
           : "pass";
+    const serialNote = walletClusters.creatorLink?.isSerialCreator ? ` [Solscan tag: serial_token_creator (${walletClusters.creatorLink.creatorShort})]` : "";
     push(
       "effective-actor-collapse",
       "ownership",
       state,
-      state === "pass"
-        ? `Independent holders (${walletClusters.analyzedWalletCount} wallets = ${walletClusters.effectiveActorCount} actors)`
-        : `Actor collapse (${walletClusters.analyzedWalletCount} wallets -> ${walletClusters.effectiveActorCount} actors, HHI +${walletClusters.hhiDelta})`,
-      walletClusters.headline,
+      walletClusters.creatorLink?.detected
+        ? `Creator-linked cabal (${walletClusters.creatorLink.linkedHolderCount} linked holder(s), ${walletClusters.creatorLink.linkedPct}% supply)`
+        : state === "pass"
+          ? `Independent holders (${walletClusters.analyzedWalletCount} wallets = ${walletClusters.effectiveActorCount} actors)`
+          : `Actor collapse (${walletClusters.analyzedWalletCount} wallets -> ${walletClusters.effectiveActorCount} actors, HHI +${walletClusters.hhiDelta})`,
+      `${walletClusters.headline}${serialNote}`,
       {
         value: round2(walletClusters.collapseRatio * 100),
         unit: "% collapse",

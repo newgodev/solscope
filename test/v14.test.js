@@ -200,7 +200,7 @@ test("v1.4 [5/30]: Browser Jupiter Lite Quote URL builder & graceful abort/offli
 });
 
 test("v1.4 [6/30]: MCP server exposes 9 tools, supports solscope_inspect_token alias, 16-rule desc & mock guard", async () => {
-  assert.equal(MCP_TOOLS.length, 9);
+  assert.equal(MCP_TOOLS.length, 10);
   assert.ok(MCP_TOOLS.some((t) => t.name === "solscope_audit_bundle"));
   const t1 = MCP_TOOLS.find((t) => t.name === "solscope_check_token");
   assert.match(t1.description, /16-rule/);
@@ -600,16 +600,16 @@ test("v1.4 [30/30]: Collateral-Freeze Gate — package.json, version.js, docs/in
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const casebook = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
 
-  assert.equal(VERSION, "1.4.4");
-  assert.equal(pkg.version, "1.4.4");
+  assert.equal(VERSION, "1.4.5");
+  assert.equal(pkg.version, "1.4.5");
   assert.doesNotMatch(idxHtml, /__TESTCOUNT__/);
-  assert.match(idxHtml, /v1\.4\.4/);
-  assert.match(idxHtml, /260 \/ 260 PASS/);
-  assert.match(idxHtml, /9-Tool AI Agent MCP Server/);
-  assert.match(readme, /SolScope v1\.4\.4/);
+  assert.match(idxHtml, /v1\.4\.5/);
+  assert.match(idxHtml, /278 \/ 278 PASS/);
+  assert.match(idxHtml, /10-Tool AI Agent MCP Server/);
+  assert.match(readme, /SolScope v1\.4\.5/);
   assert.match(readme, /260%2F260_PASS|260 \/ 260/);
   assert.match(readme, /solscope_audit_bundle/);
-  assert.match(casebook, /SolScope v1\.4\.4/);
+  assert.match(casebook, /SolScope v1\.4\.5/);
   for (const doc of [idxHtml, readme, casebook]) {
     assert.doesNotMatch(doc, /155 \/ 155|155\/155|14-rule/);
   }
@@ -1026,18 +1026,18 @@ test("v1.4.2 [48/50] NR-09: Multi-MEDIUM unverified DeFi transaction returns WAR
 
 test("v1.4.2 [49/50] Browser UI Integrity: APP_VERSION 1.4.2, txKpiAllowSign sync, bundle invalidation, getTokenLargestAccounts fallback & Promise.allSettled enrichment", () => {
   const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
-  assert.match(la, /const APP_VERSION = "1\.4\.4"/);
+  assert.match(la, /const APP_VERSION = "1\.4\.5"/);
   assert.match(la, /syncTxAllowSignKpi/);
   assert.match(la, /currentVerifiedBundleShaFor/);
   assert.match(la, /getTokenLargestAccounts/);
-  assert.match(la, /Promise\.allSettled\(\[pQuotes, pVer, pHook\]\)/);
+  assert.match(la, /Promise\.allSettled\(\[pQuotes, pVer, pHook, pLiveSolscan\]\)/);
 });
 
 test("v1.4.2 [50/50] Zero Stale Film/Version Badges across README & docs/index.html", () => {
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const idx = fs.readFileSync(path.resolve("docs/index.html"), "utf8");
-  assert.doesNotMatch(readme, /Launch[_ ]Film-50s|v1\.4\.0|v1\.4\.1|v1\.4\.2|v1\.4\.3/);
-  assert.doesNotMatch(idx, /v1\.4\.0|v1\.4\.1|v1\.4\.2|v1\.4\.3|50s Launch Film/);
+  assert.doesNotMatch(readme, /Launch[_ ]Film-50s|v1\.4\.0|v1\.4\.1|v1\.4\.2|v1\.4\.3|v1\.4\.4/);
+  assert.doesNotMatch(idx, /v1\.4\.0|v1\.4\.1|v1\.4\.2|v1\.4\.3|v1\.4\.4|50s Launch Film/);
   assert.match(readme, /preview_cabal_collapse\.png/);
 });
 
@@ -1277,8 +1277,8 @@ test("v1.4.3 [69/70] P2 Casebook Freeze Parity: Markdown & Tab 4 both include Ji
 
 test("v1.4.3 [70/70] Full Version Freeze: package.json, src/version.js, docs/live-app.js, .env.example & SKILL.md all match 1.4.3", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "1.4.4");
-  assert.equal(VERSION, "1.4.4");
+  assert.equal(pkg.version, "1.4.5");
+  assert.equal(VERSION, "1.4.5");
   assert.doesNotMatch(fs.readFileSync(path.resolve(".env.example"), "utf8"), /v1\.3\.0/);
   assert.doesNotMatch(fs.readFileSync(path.resolve("SKILL.md"), "utf8"), /v0\.6\.0/);
 });
@@ -1404,9 +1404,9 @@ test("v1.4.4 [79/80] README & MAINNET_CASEBOOK document Live Authenticated Solsc
 
 test("v1.4.4 [80/80] Full v1.4.4 Freeze across package.json, src/version.js, docs/live-app.js, docs/index.html & README.md", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "1.4.4");
-  assert.equal(VERSION, "1.4.4");
-  assert.match(fs.readFileSync(path.resolve("docs/live-app.js"), "utf8"), /const APP_VERSION = "1\.4\.4"/);
-  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /v1\.4\.4/);
-  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /260 \/ 260 PASS/);
+  assert.equal(pkg.version, "1.4.5");
+  assert.equal(VERSION, "1.4.5");
+  assert.match(fs.readFileSync(path.resolve("docs/live-app.js"), "utf8"), /const APP_VERSION = "1\.4\.5"/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /v1\.4\.5/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /278 \/ 278 PASS/);
 });

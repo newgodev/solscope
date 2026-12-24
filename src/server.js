@@ -34,6 +34,9 @@ import {
 } from "./policy-engine.js";
 import { PRESETS } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
+import { hasSolscanApiKey } from "./solscan-client.js";
+import { hasBirdeyeApiKey } from "./birdeye-client.js";
+import { runTrendingRadar } from "./radar-engine.js";
 import { getMintAddress } from "./report-utils.js";
 import { auditAlertSignalsCsv } from "./cluster-engine.js";
 import { inspectTransaction } from "./tx-firewall.js";
@@ -227,6 +230,7 @@ export function createSolScopeServer(overrides = {}) {
   const inspectProg = overrides.inspectProgram || inspectProgram;
   const scan = overrides.scanTokens || scanTokens;
   const getPulse = overrides.fetchNetworkPulse || fetchNetworkPulse;
+  const runRadar = overrides.runTrendingRadar || runTrendingRadar;
 
   const routes = {
     "/api/health": async (req, res) =>
@@ -238,6 +242,19 @@ export function createSolScopeServer(overrides = {}) {
         zeroApiKey: true,
         timestamp: new Date().toISOString()
       }),
+
+    "/api/capabilities": async (req, res) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      return sendJson(res, 200, {
+        ok: true,
+        version: VERSION,
+        solscanConfigured: hasSolscanApiKey(),
+        birdeyeConfigured: hasBirdeyeApiKey(),
+        radarAvailable: hasSolscanApiKey(),
+        mcpToolCount: 10,
+        presetCount: PRESETS.length
+      });
+    },
 
     "/api/network-pulse": async (req, res, url) => {
       requireMethod(req, ["GET", "HEAD"]);
@@ -280,6 +297,23 @@ export function createSolScopeServer(overrides = {}) {
             mock
           })
         );
+      } catch (err) {
+        throw new HttpError(502, err.message);
+      }
+    },
+
+    "/api/radar": async (req, res, url) => {
+      requireMethod(req, ["GET", "HEAD"]);
+      assertNoClientRpc(url.searchParams);
+      const limit = Number(url.searchParams.get("limit") ?? 8);
+      if (!Number.isFinite(limit) || limit < 1 || limit > 15) {
+        throw new HttpError(400, "limit must be between 1 and 15");
+      }
+      const mock = url.searchParams.get("mock") === "1";
+      const enableLiveQuotes = url.searchParams.get("quotes") === "1";
+      try {
+        const result = await runRadar({ limit, mock, enableLiveQuotes });
+        return sendJson(res, result.ok ? 200 : 503, result);
       } catch (err) {
         throw new HttpError(502, err.message);
       }

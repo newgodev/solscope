@@ -2,7 +2,7 @@
 
 import { normalizeFactorId, POLICY_PRESET_NAMES, POLICY_PRESETS } from "./policy-engine.js";
 
-export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "clusters", "tx", "bundle", "gate", "replay", "benchmark", "help"]);
+export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "radar", "clusters", "tx", "bundle", "gate", "replay", "benchmark", "help"]);
 
 const FORMATS_BY_COMMAND = Object.freeze({
   inspect: ["json", "md", "sarif", "annotations", "brief", "microscope"],
@@ -13,6 +13,7 @@ const FORMATS_BY_COMMAND = Object.freeze({
   "init-policy": ["json"],
   guard: ["json"],
   scan: ["json"],
+  radar: ["json"],
   clusters: ["json"],
   tx: ["json"],
   bundle: ["json"],
@@ -302,6 +303,11 @@ export function parseCliArgs(argv) {
       out.minLiquidity = minLiquidity;
       out.minVolume24h = minVolume24h;
       out.limit = limit;
+      break;
+    case "radar":
+      if (positionals.length > 0) throw new CliUsageError(`Unexpected argument for radar: ${positionals[0]}`);
+      out.targets = [];
+      out.limit = Math.max(1, Math.min(15, Math.floor(Number(limit) || 8)));
       break;
     case "clusters":
       if (csvPath) {
