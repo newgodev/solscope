@@ -781,7 +781,12 @@ export function createSolScopeServer(overrides = {}) {
         if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
         return await serveStatic(res, pathname.endsWith("styles.css") ? "styles.css" : "app.js");
       }
-      const liveName = pathname === "/live" || pathname === "/live/" ? "index.html" : pathname.startsWith("/live/") ? pathname.slice("/live/".length) : null;
+      if (pathname === "/live") {
+        if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
+        res.writeHead(302, { Location: `/live/${url.search}`, "Cache-Control": "no-store" });
+        return res.end();
+      }
+      const liveName = pathname === "/live/" ? "index.html" : pathname.startsWith("/live/") ? pathname.slice("/live/".length) : null;
       if (liveName !== null && LIVE_STATIC_FILES.includes(liveName)) {
         if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
         const fname = liveName;

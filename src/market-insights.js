@@ -1,4 +1,5 @@
-import { getRoundTripBps } from "./report-utils.js";
+import { getRoundTripBps, sanitizeUntrustedText } from "./report-utils.js";
+import { deriveExecutionVerdict } from "./risk-engine.js";
 // Wash-volume forensics, multi-pool organic exit depth, explainable evidence bullets,
 // and plain-language safety verdicts (zero external dependencies).
 // v0.6.0: Augmented with Solscan Top-5 trader share (trader_top_5_volume_pct_24h),
@@ -112,7 +113,16 @@ export function analyzeWashVolume(poolsSummary, solscanStat = null) {
 
   suspicion = Math.min(100, suspicion);
   const status =
-    suspicion >= 50 ? "SUSPECT_WASH" : suspicion >= 20 ? "ELEVATED" : "CLEAN";
+    totalVol <= 0
+      ? "UNPROVEN"
+      : suspicion >= 50
+        ? "SUSPECT_WASH"
+        : suspicion >= 20
+          ? "ELEVATED"
+          : "CLEAN";
+  if (totalVol <= 0) {
+    signals.push("Zero 24h trading volume — organic market liquidity is unproven.");
+  }
 
   const haircut = status === "SUSPECT_WASH" ? 0.35 : status === "ELEVATED" ? 0.7 : 1.0;
   const organicLiquidityUsd = Math.round(totalLiq * haircut);
@@ -141,11 +151,11 @@ export function analyzeWashVolume(poolsSummary, solscanStat = null) {
 /**
  * Build explainable human-readable evidence bullets + plain-language safety verdict.
  */
-export function buildMarketInsights({ identity, mintInfo, holders, pools, slippage, risk, solscan = null, signals = null }) {
+export function buildMarketInsights({ identity, mintInfo, holders, pools, slippage, risk, solscan = null, signals = null, walletClusters = null, transferHookProgram = null, lpSafety = null }) {
   const washVolume = analyzeWashVolume(pools, solscan?.statistic || null);
   const score = Number(risk?.score ?? 0);
   const tier = String(risk?.tier || "UNKNOWN");
-  const symbol = identity?.symbol || mintInfo?.mint?.slice(0, 6) || "TOKEN";
+  const symbol = sanitizeUntrustedText(identity?.symbol || mintInfo?.mint?.slice(0, 6) || "TOKEN", 24) || "TOKEN";
   const isT22 = Boolean(mintInfo?.isToken2022);
   const extensions = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
   const extNames = extensions.map((e) => (typeof e === "string" ? e : e?.name)).filter(Boolean);
@@ -241,11 +251,21 @@ export function buildMarketInsights({ identity, mintInfo, holders, pools, slippa
     });
   }
 
-  // Plain-language executive verdict
+  // Plain-language executive verdict aligned strictly with deriveExecutionVerdict (never contradicts BLOCK/LIMIT)
+  const execVerdict = deriveExecutionVerdict({
+    risk,
+    mintInfo,
+    walletClusters,
+    transferHookProgram,
+    lpSafety,
+    pools,
+    holders,
+    slippage
+  });
   let verdictLabel;
   let plainSummary;
   const hasSpoofOrDump = highSignalAlerts.some((s) => s.id === "name-spoofing" || s.id === "dump-5m");
-  if (score >= 70 || washVolume.status === "NO_LIQUIDITY" || hasSpoofOrDump) {
+  if (execVerdict.verdict === "BLOCK" || score >= 50 || washVolume.status === "NO_LIQUIDITY" || hasSpoofOrDump) {
     verdictLabel = "HIGH RISK — AVOID AUTO-EXECUTION";
     const topIssue =
       hasSpoofOrDump
@@ -258,7 +278,7 @@ export function buildMarketInsights({ identity, mintInfo, holders, pools, slippa
               ? `suspect wash volume (${washVolume.volToLiqRatio}x vol/liq)`
               : `elevated execution risk (${score}/100)`;
     plainSummary = `${symbol} scores ${score}/100 (${tier}): ${topIssue}. Block automated agent swaps and require manual review.`;
-  } else if (score >= 35 || washVolume.suspicious || activeAuths.length > 0 || highSignalAlerts.length > 0) {
+  } else if (execVerdict.verdict === "LIMIT" || score >= 30 || washVolume.suspicious || activeAuths.length > 0 || highSignalAlerts.length > 0 || dangerExts.length > 0) {
     verdictLabel = "CAUTION — APPLY TRADE CAPS";
     const caveats = [];
     if (activeAuths.length > 0) caveats.push(activeAuths.join("/") + " active");

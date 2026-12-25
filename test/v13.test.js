@@ -80,10 +80,14 @@ test("BUG-5 & /live route: HTTP /api/lazorkit-guard accepts mock=1 SOLC (200) an
     const badJson = await badRes.json();
     assert.match(badJson.error, /Invalid (action|amountUsd)/i);
 
+    const redirRes = await fetch(`http://127.0.0.1:${port}/live?tour=judge`, { redirect: "manual" });
+    assert.equal(redirRes.status, 302);
+    assert.equal(redirRes.headers.get("location"), "/live/?tour=judge");
+
     const liveRes = await fetch(`http://127.0.0.1:${port}/live/`);
     assert.equal(liveRes.status, 200);
     const liveHtml = await liveRes.text();
-    assert.match(liveHtml, /v1\.5\.0/);
+    assert.match(liveHtml, /v1\.6\.0/);
   } finally {
     await new Promise((r) => server.close(r));
   }

@@ -700,16 +700,16 @@ test("v1.5.0 [34/35] P1-02/P1-05/P2-09 Zero stale 350/350, 350/365, 150s, v1.4.8
   assert.ok(readme.includes("--no-l2-proofs") && readme.includes("07:09 UTC"), "README must honestly document GTR L2 capture & --no-l2-proofs");
 });
 
-// 35. Uniform v1.5.0 freeze + 400/400 PASS badges + resealed L2 proof pack SHA-256
-test("v1.5.0 [35/35] Uniform v1.5.0 freeze, 400 / 400 PASS badges & resealed L2 proof pack SHA-256", () => {
+// 35. Uniform v1.6.0 freeze + 445/445 PASS badges + resealed L2 proof pack SHA-256
+test("v1.5.0 [35/35] Uniform v1.6.0 freeze, 445 / 445 PASS badges & resealed L2 proof pack SHA-256", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
   const pack = JSON.parse(fs.readFileSync(path.resolve("fixtures/live-solscan-captures/solscan-l2-proofs.json"), "utf8"));
-  assert.equal(pkg.version, "1.5.0");
-  assert.equal(VERSION, "1.5.0");
-  assert.equal(pack.version, "1.5.0");
-  assert.equal(pack.packSha256, "f430da7ecdfc212478a09ac2046b233f5ff38673b600ef604ed44458c946fbc9");
+  assert.equal(pkg.version, "1.6.0");
+  assert.equal(VERSION, "1.6.0");
+  assert.equal(pack.version, "1.6.0");
+  assert.equal(pack.packSha256, "d070edde120c78107b80671156653a268d58b5d01c7b2e8cd0718bc2529482bb");
   assert.equal(B.verifyL2ProofPackRuntime().ok, true);
-  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-400%2F400_PASS"));
-  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("400 / 400 PASS"));
-  assert.ok(fs.readFileSync(path.resolve("docs/deck.html"), "utf8").includes("400 / 400"));
+  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-445%2F445_PASS"));
+  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("445 / 445 PASS"));
+  assert.ok(fs.readFileSync(path.resolve("docs/deck.html"), "utf8").includes("445 / 445"));
 });

@@ -199,19 +199,29 @@ export async function buildSlippageReport({
     };
   });
 
-  // Primary $10k round-trip cost metric (prefer live Jupiter if available, otherwise constant-product)
+  // R-07 (v1.6.0): Monotonic slippage — clamp negative spot arbitrage bps to 0 and detect liquidity-cliff routeMismatch.
   const row10k = rows.find((r) => r.tradeUsd === 10000);
-  const effective10kRoundTripBps = row10k?.jupiterLive?.available
-    ? row10k.jupiterLive.roundTripBps
-    : row10k?.constantProduct?.available
-    ? row10k.constantProduct.roundTripModelBps
-    : null;
+  const rawLive10k = row10k?.jupiterLive?.available ? row10k.jupiterLive.roundTripBps : null;
+  const quoteAnomaly = typeof rawLive10k === "number" && Number.isFinite(rawLive10k) && rawLive10k < 0;
+  const live10k = typeof rawLive10k === "number" && Number.isFinite(rawLive10k) ? Math.max(0, rawLive10k) : null;
+  const rawCp10k = row10k?.constantProduct?.available ? row10k.constantProduct.roundTripModelBps : null;
+  const cp10k = typeof rawCp10k === "number" && Number.isFinite(rawCp10k) ? Math.max(0, rawCp10k) : null;
+  const routeMismatch = cp10k !== null && live10k !== null && cp10k >= 1500 && live10k < 75;
+  const effective10kRoundTripBps =
+    live10k !== null && !routeMismatch
+      ? live10k
+      : cp10k !== null
+        ? Math.max(cp10k, live10k ?? 0)
+        : null;
 
   return {
     lpFeeBpsUsed: lpFee,
     transferFeeBpsUsed: transferFeeBps || 0,
     topPoolLiquidityUsd: topPoolLiquidityUsd || 0,
     effective10kRoundTripBps,
+    routeMismatch,
+    quoteAnomaly,
+    liveUnavailable: live10k === null,
     rows
   };
 }

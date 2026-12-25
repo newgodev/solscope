@@ -33,6 +33,7 @@ export const evaluateLpSafety = ({
   const totalSupply = toBigInt(lpSupplyRaw);
   let burned = 0n;
   let locked = 0n;
+  let maxUnlocked = 0n;
   const usedSet = new Set();
 
   for (const acc of largestLpAccounts) {
@@ -54,6 +55,16 @@ export const evaluateLpSafety = ({
     }
   }
 
+  for (const acc of largestLpAccounts) {
+    if (!acc || typeof acc !== "object") continue;
+    const amt = toBigInt(acc.amountRaw ?? acc.amount);
+    const owner = acc.owner ?? "";
+    const ownerProgram = acc.ownerProgram ?? "";
+    if (amt > maxUnlocked && owner !== INCINERATOR_ADDRESS && KNOWN_LP_LOCKERS[owner] === undefined && KNOWN_LP_LOCKERS[ownerProgram] === undefined) {
+      maxUnlocked = amt;
+    }
+  }
+  const top1LpPct = calculatePct(maxUnlocked, totalSupply);
   const burnedPct = calculatePct(burned, totalSupply);
   const lockedPct = calculatePct(locked, totalSupply);
   const securedPct = burnedPct + lockedPct;
@@ -99,6 +110,7 @@ export const evaluateLpSafety = ({
     burnedPct: Number(burnedPct.toFixed(2)),
     lockedPct: Number(lockedPct.toFixed(2)),
     securedPct: Number(securedPct.toFixed(2)),
+    top1LpPct: Number(top1LpPct.toFixed(2)),
     lockersUsed,
     riskDelta,
     summary

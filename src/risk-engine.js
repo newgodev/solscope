@@ -1,43 +1,14 @@
 // Transparent, deterministic 0–100 Execution Risk Score engine.
 // Every single risk point is traceable to a verifiable on-chain or live market signal.
 
-export const REGULATED_STABLECOIN_MINTS = new Set([
-  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
-  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
-  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
-  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"  // USDG
-]);
+import {
+  REGULATED_STABLECOIN_MINTS,
+  REGULATED_RWA_MINTS,
+  KNOWN_LST_MINTS,
+  KNOWN_CANONICAL_VERIFIED
+} from "./risk-constants.js";
 
-export const REGULATED_RWA_MINTS = new Set([
-  "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", // NVDAx (Backed Finance xStocks)
-  "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB", // TSLAx (Backed Finance xStocks)
-  "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W", // SPYx (Backed Finance xStocks)
-  "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp", // AAPLx (Backed Finance xStocks)
-  "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN"  // GOOGLx (Backed Finance xStocks)
-]);
-
-export const KNOWN_CANONICAL_VERIFIED = new Set([
-  "So11111111111111111111111111111111111111112",
-  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
-  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH",
-  "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
-  "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
-  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
-  "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
-  "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
-  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
-  "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
-]);
-
-const KNOWN_LST_MINTS = new Set([
-  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
-  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
-  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1",  // bSOL
-  "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v",  // jupSOL
-  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm"  // INF
-]);
+export { REGULATED_STABLECOIN_MINTS, REGULATED_RWA_MINTS, KNOWN_LST_MINTS, KNOWN_CANONICAL_VERIFIED };
 
 /**
  * Static catalog of every factor ID the engine can emit (used by `--fail-on` validation, `--help`,
@@ -56,18 +27,22 @@ export const RISK_FACTOR_CATALOG = Object.freeze({
   "liquidity-none": { severity: "critical", description: "No indexed Solana DEX liquidity" },
   "liquidity-shallow": { severity: "medium", description: "Deepest pool holds $25K-$100K liquidity" },
   "liquidity-thin": { severity: "high", description: "Deepest pool holds under $25K liquidity" },
+  "lp-unlocked": { severity: "high", description: "Liquidity pool tokens are unlocked and withdrawable by LP holders" },
   "mint-authority-active": { severity: "high", description: "Mint authority can inflate supply" },
   "mint-authority-regulated": { severity: "medium", description: "Mint authority held by a regulated stablecoin issuer" },
   "mint-authority-revoked": { severity: "info", description: "Mint authority is revoked" },
   "slippage-high": { severity: "medium", description: "$10K round-trip costs 200-500 bps" },
   "slippage-moderate": { severity: "low", description: "$10K round-trip costs 75-200 bps" },
+  "slippage-route-mismatch": { severity: "high", description: "Live quote conflicts sharply with constant-product depth (liquidity cliff/mirage)" },
   "slippage-severe": { severity: "high", description: "$10K round-trip costs 500+ bps" },
   "slippage-tight": { severity: "info", description: "$10K round-trip costs under 75 bps" },
   "t22-close-authority": { severity: "low", description: "Token-2022 MintCloseAuthority is set" },
   "t22-confidential-transfer": { severity: "medium", description: "Token-2022 confidential transfer extension encrypts balances/transfers" },
   "t22-default-frozen": { severity: "high", description: "Token-2022 accounts are frozen by default" },
   "t22-interest-bearing": { severity: "low", description: "Token-2022 InterestBearingConfig rescales UI display balances over time" },
+  "t22-latent-authorities": { severity: "high", description: "Multiple live dormant Token-2022 control authorities can activate traps post-launch" },
   "t22-non-transferable": { severity: "critical", description: "Token-2022 mint is non-transferable" },
+  "t22-pausable-authority": { severity: "medium", description: "Token-2022 Pausable authority is live and can halt transfers at any time" },
   "t22-paused": { severity: "critical", description: "Token-2022 mint is currently paused" },
   "t22-permanent-delegate": { severity: "critical", description: "Token-2022 permanent delegate can move or burn any balance" },
   "t22-permissioned-burn": { severity: "medium", description: "Token-2022 PermissionedBurn requires authority co-signature to burn tokens" },
@@ -79,6 +54,7 @@ export const RISK_FACTOR_CATALOG = Object.freeze({
   "t22-transfer-hook": { severity: "medium", description: "Token-2022 transfer hook program runs on every transfer" },
   "t22-transfer-hook-immutable": { severity: "info", description: "Transfer hook program is verified immutable" },
   "t22-transfer-hook-upgradeable": { severity: "high", description: "Transfer hook program can still be upgraded" },
+  "t22-unknown-extension": { severity: "medium", description: "Token-2022 mint carries unknown TLV extension(s)" },
   "unverified-token": { severity: "medium", description: "Token is not on the Jupiter verified list" }
 });
 
@@ -98,13 +74,69 @@ function effectiveScaledMultiplier(scaled, nowUnixSec) {
   return scaled.multiplier;
 }
 
+export function evaluateLatentControl(mintInfo) {
+  const m = mintInfo || {};
+  const e = m.extensionSummary || {};
+  const exts = Array.isArray(m.extensions) ? m.extensions : [];
+  const isReg = REGULATED_STABLECOIN_MINTS.has(m.mint) || REGULATED_RWA_MINTS.has(m.mint);
+  const isLst = KNOWN_LST_MINTS.has(m.mint);
+  const exempt = isReg || isLst;
+  const pausExt = exts.find((x) => x && x.name === "Pausable" && !x.decodeError);
+  const pausAuth = e.pausableAuthority ?? pausExt?.data?.authority ?? null;
+  const ibExt = exts.find((x) => x && x.name === "InterestBearingConfig" && !x.decodeError);
+  const ibAuth = e.interestBearing?.rateAuthority ?? ibExt?.data?.rateAuthority ?? null;
+  const hookExt = exts.find((x) => x && x.name === "TransferHook" && !x.decodeError);
+  const hookAuth = e.transferHookAuthority ?? hookExt?.data?.authority ?? null;
+  const bits = {
+    fee: Boolean(e.transferFeeConfigAuthority),
+    pause: Boolean(pausAuth),
+    scale: Boolean(e.scaledUiAmount && e.scaledUiAmount.authority),
+    hookProgram: Boolean(e.transferHookProgram),
+    hookAuth: Boolean(hookAuth),
+    close: Boolean(e.mintCloseAuthority),
+    interest: Boolean(ibAuth),
+    permBurn: Boolean(e.permissionedBurnAuthority)
+  };
+  const activeKeys = Object.entries(bits).filter(([, v]) => v).map(([k]) => k);
+  const count = activeKeys.length;
+  const weighted = Math.min(30, (bits.fee ? 3 : 0) + (bits.pause ? 3 : 0) + (bits.scale ? 2 : 0) + (bits.hookProgram ? 3 : 0) + (bits.hookAuth ? 2 : 0) + (bits.close ? 2 : 0) + (bits.interest ? 2 : 0) + (bits.permBurn ? 2 : 0));
+  const hardBlock = Boolean(m.isToken2022 && !exempt && (count >= 3 || (bits.fee && bits.pause)));
+  const limitFloor = Boolean(m.isToken2022 && !exempt && count >= 1);
+  return { bits, activeKeys, count, weighted, exempt, hardBlock, limitFloor };
+}
+
+export function feeCeilingBps(mintInfo) {
+  const e = mintInfo?.extensionSummary || {};
+  const s = e.transferFeeSchedule || null;
+  const toSafeBps = (v) => {
+    if (v === undefined || v === null || v === "") return 0;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : 10000;
+  };
+  const rawFeeNow = toSafeBps(e.transferFeeBps);
+  const feeNow = e.hasActiveTransferFee || rawFeeNow > 0 ? rawFeeNow : 0;
+  let feeNext = 0;
+  if (s) {
+    const older = toSafeBps(s.olderBasisPoints);
+    const newer = toSafeBps(s.newerBasisPoints);
+    if (s.epochKnown === false || s.pendingIncrease === null) feeNext = Math.max(older, newer);
+    else if (s.pendingIncrease === true) feeNext = newer;
+    else if (s.currentEpoch != null && s.newerEpoch != null) {
+      try { if (BigInt(s.currentEpoch) < BigInt(s.newerEpoch)) feeNext = newer; } catch {}
+    }
+  }
+  const ceiling = e.transferFeeConfigAuthority ? 10000 : Math.max(feeNow, feeNext);
+  return { feeNow, feeNext, ceiling };
+}
+
 export function computeExecutionRisk({
   mintInfo,
   holders,
   pools,
   slippage,
   jupiterMeta,
-  transferHookProgram,
+  transferHookProgram = null,
+  lpSafety = null,
   nowUnixSec = Math.floor(Date.now() / 1000)
 }) {
   const factors = [];
@@ -269,6 +301,14 @@ export function computeExecutionRisk({
         "Token-2022 Mint Currently Paused",
         "Pausable extension is active and transfers are currently halted."
       );
+    } else if (!isRegulatedIssuer && (ext.pausableAuthority || extensions.some((e) => e?.name === "Pausable" && !e.decodeError && e.data?.authority))) {
+      addFactor(
+        "t22-pausable-authority",
+        "medium",
+        6,
+        "Token-2022 Pausable Authority Live (Can Halt Transfers)",
+        "Mint is not paused yet, but a live Pausable authority can freeze all transfers in a single transaction."
+      );
     }
     if (ext.mintCloseAuthority && !isRegulatedIssuer) {
       addFactor(
@@ -282,13 +322,16 @@ export function computeExecutionRisk({
     // v0.3.0 Token-2022 fee schedule & mutability signals
     const feeExt = extensions.find((e) => e?.name === "TransferFeeConfig");
     const feeSchedule = ext.transferFeeSchedule ?? null;
-    if (feeSchedule?.pendingIncrease === true) {
+    const feeInfo = feeCeilingBps(mintInfo);
+    if (feeSchedule?.pendingIncrease === true || (!isRegulatedIssuer && feeInfo.feeNext >= 100 && feeInfo.feeNext > feeInfo.feeNow)) {
+      const nextBps = Number(feeSchedule?.newerBasisPoints ?? feeInfo.feeNext);
+      const isBomb = nextBps >= 500;
       addFactor(
         "t22-transfer-fee-pending-increase",
-        "high",
-        14,
-        `Pending Token-2022 Transfer Fee Increase (to ${feeSchedule.newerBasisPoints} bps at epoch ${feeSchedule.newerEpoch})`,
-        `Scheduled fee increase from ${feeSchedule.olderBasisPoints} bps to ${feeSchedule.newerBasisPoints} bps activates at epoch ${feeSchedule.newerEpoch}; trades across the epoch boundary can face higher withholding.`
+        isBomb ? "critical" : "high",
+        isBomb ? 20 : 14,
+        `Pending Token-2022 Transfer Fee Increase (to ${nextBps} bps${feeSchedule?.newerEpoch != null ? ` at epoch ${feeSchedule.newerEpoch}` : ""})`,
+        `Scheduled fee increase to ${nextBps} bps (${(nextBps / 100).toFixed(2)}%)${feeSchedule?.newerEpoch != null ? ` activates at epoch ${feeSchedule.newerEpoch}` : ""}; trades across the epoch boundary can face higher withholding.`
       );
     }
     const feeConfigAuth =
@@ -415,6 +458,28 @@ export function computeExecutionRisk({
         `Burn authority ${String(permBurnAuth).slice(0, 8)}... must co-sign token burns; permissionless burn/redeem integrations will revert.`
       );
     }
+    const latent = evaluateLatentControl(mintInfo);
+    if (!latent.exempt && latent.count >= 2) {
+      addFactor(
+        "t22-latent-authorities",
+        latent.hardBlock ? "critical" : "medium",
+        latent.weighted,
+        `Live Token-2022 Control Authorities (${latent.count}: ${latent.activeKeys.join(", ")})`,
+        latent.hardBlock
+          ? `${latent.count} live dormant Token-2022 authorities (${latent.activeKeys.join(", ")}) can activate honeypot/pause/fee traps post-launch (hard BLOCK).`
+          : `Live dormant Token-2022 authority (${latent.activeKeys.join(", ")}) retains post-launch control (cannot ALLOW until revoked).`
+      );
+    }
+    const unknownExtCount = Number(ext.unknownExtensionCount ?? extensions.filter((e) => e && !e.decodeError && /^UnknownExtension\(/.test(String(e.name || ""))).length);
+    if (unknownExtCount > 0) {
+      addFactor(
+        "t22-unknown-extension",
+        "medium",
+        8,
+        `Unknown Token-2022 TLV Extension (${unknownExtCount})`,
+        `Mint carries ${unknownExtCount} unrecognized Token-2022 TLV extension(s) — fail-closed LIMIT until extension schema is audited.`
+      );
+    }
   }
 
   // 4. Top-10 Holder Concentration (v0.3.0: discounts ONLY verified protocol PDAs when present)
@@ -519,8 +584,56 @@ export function computeExecutionRisk({
     );
   }
 
-  // 6. $10,000 Round-Trip Execution Cost
-  const rt10k = slippage.effective10kRoundTripBps;
+  // 5b. R-05 (v1.6.0): Wired LP Safety (unlocked LP riskDelta)
+  if (!mintInfo.isNativeWrappedSol && lpSafety && lpSafety.status === "unlocked") {
+    const lpPts = Number(lpSafety.riskDelta || 12);
+    addFactor(
+      "lp-unlocked",
+      "high",
+      lpPts,
+      `Unlocked Pool LP Tokens (${Number(lpSafety.securedPct || 0).toFixed(1)}% secured)`,
+      lpSafety.summary || "LP tokens are unlocked and withdrawable by LP holders (rug-pull liquidity withdrawal risk)."
+    );
+  }
+
+  // 6. $10,000 Round-Trip Execution Cost (R-07 monotonic + negative clamp + routeMismatch + rows fallback)
+  const row10k = Array.isArray(slippage?.rows) ? slippage.rows.find((r) => r && r.tradeUsd === 10000) : null;
+  const live10kRaw = row10k?.jupiterLive?.available && typeof row10k.jupiterLive.roundTripBps === "number" && Number.isFinite(row10k.jupiterLive.roundTripBps)
+    ? row10k.jupiterLive.roundTripBps
+    : null;
+  const cp10kRaw = row10k?.constantProduct?.available && typeof row10k.constantProduct.roundTripModelBps === "number" && Number.isFinite(row10k.constantProduct.roundTripModelBps)
+    ? row10k.constantProduct.roundTripModelBps
+    : null;
+  const rawRt10k = slippage?.effective10kRoundTripBps;
+  const quoteAnomaly = Boolean(
+    slippage?.quoteAnomaly ||
+      (typeof rawRt10k === "number" && Number.isFinite(rawRt10k) && rawRt10k < 0) ||
+      (live10kRaw !== null && live10kRaw < 0)
+  );
+  const routeMismatch = Boolean(
+    slippage?.routeMismatch ||
+      (cp10kRaw !== null && cp10kRaw >= 1500 && live10kRaw !== null && live10kRaw < 75)
+  );
+  const liveQuoteFailed = Boolean(row10k?.jupiterLive && row10k.jupiterLive.available === false && row10k.jupiterLive.error);
+  let rt10k = typeof rawRt10k === "number" && Number.isFinite(rawRt10k)
+    ? Math.max(0, rawRt10k)
+    : (live10kRaw !== null ? Math.max(0, live10kRaw) : (cp10kRaw !== null ? Math.max(0, cp10kRaw) : null));
+  if (routeMismatch && cp10kRaw !== null) {
+    rt10k = Math.max(rt10k ?? 0, cp10kRaw);
+  }
+  if (routeMismatch || quoteAnomaly) {
+    addFactor(
+      "slippage-route-mismatch",
+      "high",
+      quoteAnomaly && !routeMismatch ? 12 : 14,
+      quoteAnomaly && !routeMismatch
+        ? "Anomalous Negative Slippage Quote (Fail-Closed)"
+        : "Live Quote vs Constant-Product Liquidity Cliff Mismatch",
+      quoteAnomaly && !routeMismatch
+        ? "Live aggregator returned a negative round-trip slippage quote (clamped to 0 bps with anomaly penalty)."
+        : "Live spot quote looks tight (<75 bps) while constant-product pool depth predicts >=15% exit loss (classic single-sided/narrow CLMM mirage)."
+    );
+  }
   if (typeof rt10k === "number") {
     if (rt10k >= 500) {
       addFactor(
@@ -576,9 +689,9 @@ export function computeExecutionRisk({
   }
 
   const hasMalformedExtension = extensions.some((e) => Boolean(e && e.decodeError));
-  const hasHolders = Boolean(mintInfo.isNativeWrappedSol || (holders && typeof holders.top10Pct === "number"));
-  const hasPools = Boolean(mintInfo.isNativeWrappedSol || (pools && typeof pools.totalLiquidityUsd === "number"));
-  const hasSlippage = Boolean(mintInfo.isNativeWrappedSol || (slippage && (typeof slippage.effective10kRoundTripBps === "number" || (Array.isArray(slippage.rows) && slippage.rows.some((r) => r.tradeUsd === 10000 && (r.jupiterLive?.available || r.constantProduct?.available))))));
+  const hasHolders = Boolean(mintInfo.isNativeWrappedSol || (holders && typeof holders.top10Pct === "number" && Number.isFinite(holders.top10Pct)));
+  const hasPools = Boolean(mintInfo.isNativeWrappedSol || (pools && typeof pools.totalLiquidityUsd === "number" && Number.isFinite(pools.totalLiquidityUsd)));
+  const hasSlippage = Boolean(mintInfo.isNativeWrappedSol || (slippage && ((typeof slippage.effective10kRoundTripBps === "number" && Number.isFinite(slippage.effective10kRoundTripBps)) || (Array.isArray(slippage.rows) && slippage.rows.some((r) => r.tradeUsd === 10000 && (r.jupiterLive?.available || r.constantProduct?.available))))));
   const missingTelemetry = [];
   if (!hasHolders) missingTelemetry.push("holders");
   if (!hasPools) missingTelemetry.push("pools");
@@ -603,6 +716,26 @@ export function computeExecutionRisk({
     color = "#38bdf8";
   }
 
+  const latentControl = evaluateLatentControl(mintInfo);
+  const feeCeiling = feeCeilingBps(mintInfo);
+  const hookUntrusted = Boolean(mintInfo.isToken2022 && !isRegulatedIssuer && ext.transferHookProgram && transferHookProgram?.immutable !== true);
+  const hookImmutableActive = Boolean(mintInfo.isToken2022 && !isRegulatedIssuer && ext.transferHookProgram && transferHookProgram?.immutable === true);
+  const unknownExtensionCount = Number(ext.unknownExtensionCount ?? extensions.filter((e) => e && !e.decodeError && /^UnknownExtension\(/.test(String(e.name || ""))).length);
+  const liquidityNone = Boolean(!mintInfo.isNativeWrappedSol && hasPools && ((pools?.totalLiquidityUsd || 0) <= 0 || (pools?.poolCount === 0)));
+  const effectiveTop10 =
+    typeof holders?.ownerTop10Pct === "number" && Number.isFinite(holders.ownerTop10Pct)
+      ? Math.max(holders.ownerTop10Pct, typeof holders?.effectiveTop10Pct === "number" ? holders.effectiveTop10Pct : 0)
+      : (typeof holders?.effectiveTop10Pct === "number" && (holders?.verifiedProtocolVaultCount ?? 0) > 0
+          ? holders.effectiveTop10Pct
+          : (typeof holders?.top10Pct === "number" && Number.isFinite(holders.top10Pct) ? holders.top10Pct : null));
+  const isMatureBlueChip = Boolean(
+    isRegulatedIssuer ||
+      isKnownLst ||
+      KNOWN_CANONICAL_VERIFIED.has(mintInfo.mint) ||
+      (typeof pools?.tokenAgeDays === "number" && pools.tokenAgeDays >= 30)
+  );
+  const isYoungOrMutable = Boolean(!isMatureBlueChip && !mintInfo.isNativeWrappedSol);
+  const unverifiedPdaPct = typeof holders?.unverifiedPdaPct === "number" && Number.isFinite(holders.unverifiedPdaPct) ? holders.unverifiedPdaPct : 0;
   return {
     score: clampedScore,
     tier,
@@ -610,6 +743,21 @@ export function computeExecutionRisk({
     isRegulatedStable,
     isRegulatedRwa,
     hasMalformedExtension,
+    latentControl,
+    feeCeiling,
+    hookUntrusted,
+    hookImmutableActive,
+    unknownExtensionCount,
+    liquidityNone,
+    effective10kRoundTripBps: rt10k,
+    routeMismatch,
+    quoteAnomaly,
+    liveQuoteFailed,
+    lpSafety: lpSafety || null,
+    effectiveTop10Pct: effectiveTop10,
+    unverifiedPdaPct,
+    isMatureBlueChip,
+    isYoungOrMutable,
     telemetryCoverage,
     activeRiskFlagsCount: factors.filter((f) => f.points > 0).length,
     factors
@@ -630,15 +778,56 @@ export function computeExecutionRisk({
  */
 export const TRANSFER_TAX_FLOOR_BPS = 100;
 
-export function deriveExecutionVerdict({ risk, mintInfo, walletClusters } = {}) {
-  const score = Number(risk?.score ?? 100);
+export function deriveExecutionVerdict({ risk, mintInfo, walletClusters, transferHookProgram, lpSafety, pools, holders, slippage } = {}) {
+  const rawScore = Number(risk?.score ?? 100);
+  const score = Number.isFinite(rawScore) ? rawScore : 100;
   const ext = mintInfo?.extensionSummary || {};
   const isRegulatedStable = REGULATED_STABLECOIN_MINTS.has(mintInfo?.mint);
   const isRegulatedRwa = REGULATED_RWA_MINTS.has(mintInfo?.mint);
   const isRegulatedIssuer = isRegulatedStable || isRegulatedRwa;
-  const activeFeeBps = ext.hasActiveTransferFee ? Number(ext.transferFeeBps || 0) : 0;
+  const isKnownLst = KNOWN_LST_MINTS.has(mintInfo?.mint);
+  const latent = risk?.latentControl || evaluateLatentControl(mintInfo);
+  const feeInfo = risk?.feeCeiling || feeCeilingBps(mintInfo);
+  const activeFeeBps = feeInfo.feeNow;
+  const pendingFeeBps = feeInfo.feeNext;
+  const effLp = lpSafety || risk?.lpSafety || null;
+  const effRt10k = typeof risk?.effective10kRoundTripBps === "number" ? risk.effective10kRoundTripBps : (typeof slippage?.effective10kRoundTripBps === "number" && Number.isFinite(slippage.effective10kRoundTripBps) ? Math.max(0, slippage.effective10kRoundTripBps) : null);
+  const effTop10 = typeof risk?.effectiveTop10Pct === "number" ? risk.effectiveTop10Pct : (typeof holders?.effectiveTop10Pct === "number" ? holders.effectiveTop10Pct : (typeof holders?.top10Pct === "number" ? holders.top10Pct : null));
+  const isMatureBlueChip = risk?.isMatureBlueChip !== undefined
+    ? Boolean(risk.isMatureBlueChip)
+    : Boolean(isRegulatedIssuer || isKnownLst || KNOWN_CANONICAL_VERIFIED.has(mintInfo?.mint) || (typeof pools?.tokenAgeDays === "number" && pools.tokenAgeDays >= 30));
+  const isYoungOrMutable = risk?.isYoungOrMutable !== undefined
+    ? Boolean(risk.isYoungOrMutable)
+    : Boolean(!isMatureBlueChip && !mintInfo?.isNativeWrappedSol);
   const hardBlocks = [];
+  const limitReasons = [];
   if (walletClusters?.verdict === "CABAL_ALERT") hardBlocks.push("cabal-alert");
+  // R-06/R-07: Zero liquidity & extreme slippage cliff (>= 1500 bps) hard-block; severe slippage (>= 500 bps) LIMIT floor
+  if (risk?.liquidityNone || (!mintInfo?.isNativeWrappedSol && pools && (pools.poolCount === 0 || pools.totalLiquidityUsd === 0))) {
+    hardBlocks.push("liquidity-none");
+  }
+  if (!isRegulatedIssuer && typeof effRt10k === "number") {
+    if (effRt10k >= 1500) hardBlocks.push("slippage-cliff");
+    else if (effRt10k >= 500) limitReasons.push("slippage-severe");
+  }
+  if (risk?.routeMismatch || slippage?.routeMismatch) limitReasons.push("slippage-route-mismatch");
+  if (risk?.quoteAnomaly || slippage?.quoteAnomaly) limitReasons.push("slippage-quote-anomaly");
+  if (isYoungOrMutable && risk?.liveQuoteFailed) limitReasons.push("slippage-live-failed");
+  // R-05: Unlocked LP floor (young/mutable non-bluechip tokens)
+  if (!isMatureBlueChip && effLp && effLp.status === "unlocked") {
+    if (Number(effLp.top1LpPct || 0) >= 80 && Number(effLp.securedPct || 0) === 0) hardBlocks.push("lp-deployer-withdrawable");
+    else limitReasons.push("lp-unlocked");
+  }
+  // R-04: Young/mutable concentration & unverified PDA / coordinated observation floors (blue chips like RAY/JUP/GTR exempt!)
+  if (isYoungOrMutable) {
+    const unvPdaPct = Number(walletClusters?.creatorLink?.unverifiedPdaPct ?? holders?.unverifiedPdaPct ?? risk?.unverifiedPdaPct ?? 0);
+    if (unvPdaPct >= 10) hardBlocks.push("unverified-pda-young");
+    if (typeof effTop10 === "number") {
+      if (effTop10 >= 60) hardBlocks.push("concentration-extreme-young");
+      else if (effTop10 >= 45) limitReasons.push("concentration-high-young");
+    }
+    if (walletClusters?.verdict === "COORDINATED_OBSERVATION") limitReasons.push("cabal-coordinated-young");
+  }
   if (mintInfo?.isToken2022) {
     if (ext.isNonTransferable) hardBlocks.push("t22-non-transferable");
     if (ext.isPaused) hardBlocks.push("t22-paused");
@@ -647,15 +836,26 @@ export function deriveExecutionVerdict({ risk, mintInfo, walletClusters } = {}) 
     if ((Array.isArray(mintInfo?.extensions) && mintInfo.extensions.some((e) => Boolean(e && e.decodeError))) || risk?.hasMalformedExtension) {
       hardBlocks.push("t22-malformed-extension");
     }
+    if (latent.hardBlock) hardBlocks.push("t22-latent-authorities");
+    if (!isRegulatedIssuer && pendingFeeBps >= 500) hardBlocks.push("t22-fee-timebomb");
+    if (!isRegulatedIssuer && activeFeeBps >= 500) hardBlocks.push("t22-excessive-transfer-fee");
+    const hookUntrusted = risk?.hookUntrusted !== undefined ? Boolean(risk.hookUntrusted) : Boolean(!isRegulatedIssuer && ext.transferHookProgram && transferHookProgram?.immutable !== true);
+    if (hookUntrusted) hardBlocks.push("t22-transfer-hook-untrusted");
+    if (latent.limitFloor) limitReasons.push("t22-latent-authorities");
+    if (!isRegulatedIssuer && (activeFeeBps > 0 || pendingFeeBps >= 100)) limitReasons.push("t22-transfer-fee");
+    if (!isRegulatedIssuer && ext.transferHookProgram && !hookUntrusted) limitReasons.push("t22-transfer-hook-active");
+    const unkExt = Number(risk?.unknownExtensionCount ?? ext.unknownExtensionCount ?? (Array.isArray(mintInfo?.extensions) ? mintInfo.extensions.filter((e) => e && !e.decodeError && /^UnknownExtension\(/.test(String(e.name || ""))).length : 0));
+    if (unkExt > 0) limitReasons.push("t22-unknown-extension");
   }
   const missingTelemetry = Array.isArray(risk?.telemetryCoverage?.missing) ? risk.telemetryCoverage.missing : [];
-  const coverageFloorApplied = missingTelemetry.length > 0 && hardBlocks.length === 0 && score < 30 && activeFeeBps < TRANSFER_TAX_FLOOR_BPS;
-  const transferTaxFloorApplied = activeFeeBps >= TRANSFER_TAX_FLOOR_BPS && hardBlocks.length === 0 && score < 30;
+  const transferTaxFloorApplied = (activeFeeBps >= TRANSFER_TAX_FLOOR_BPS || (!isRegulatedIssuer && (activeFeeBps > 0 || pendingFeeBps >= 100))) && hardBlocks.length === 0 && score < 30;
+  const latentFloorApplied = limitReasons.length > 0 && hardBlocks.length === 0 && score < 30;
+  const coverageFloorApplied = missingTelemetry.length > 0 && hardBlocks.length === 0 && score < 30 && !transferTaxFloorApplied;
   const verdict =
     hardBlocks.length > 0 || score >= 50
       ? "BLOCK"
-      : score >= 30 || activeFeeBps >= TRANSFER_TAX_FLOOR_BPS || coverageFloorApplied
+      : score >= 30 || transferTaxFloorApplied || latentFloorApplied || coverageFloorApplied
         ? "LIMIT"
         : "ALLOW";
-  return { verdict, hardBlocks, transferTaxFloorApplied, coverageFloorApplied, missingTelemetry, activeFeeBps };
+  return { verdict, hardBlocks, limitReasons, transferTaxFloorApplied, latentFloorApplied, coverageFloorApplied, missingTelemetry, activeFeeBps, pendingFeeBps };
 }

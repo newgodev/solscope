@@ -4,6 +4,7 @@
 
 import { encodeBase58 } from "./base58.js";
 import { addCommas, formatTokenAmount } from "./bigint-math.js";
+import { MAX_MINT_ACCOUNT_BYTES, MAX_MINT_TLV_EXTENSIONS } from "./risk-constants.js";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, WSOL_MINT } from "./presets.js";
 
 const ZERO_PUBKEY = "11111111111111111111111111111111";
@@ -300,19 +301,30 @@ function decodeTlvExtension(typeId, payload) {
         }
         break;
       }
-      case 19: { // TokenMetadata (variable Borsh layout)
+      case 19: { // TokenMetadata (variable Borsh layout — R-09/R-10 bounded & sanitized)
         if (payload.length >= 68) {
           const updateAuthority = readOptionalPubkey32(payload, 0);
           const mint = readOptionalPubkey32(payload, 32);
           const n = readBorshString(payload, 64);
           const s = readBorshString(payload, n.nextOffset);
           const u = readBorshString(payload, s.nextOffset);
+          const cleanMeta = (raw, max) =>
+            String(raw ?? "")
+              .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, " ")
+              .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]+/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, max);
+          const rawNameLen = String(n.value ?? "").length;
+          const rawSymLen = String(s.value ?? "").length;
+          const rawUriLen = String(u.value ?? "").length;
           base.data = {
             updateAuthority,
             mint,
-            name: n.value,
-            symbol: s.value,
-            uri: u.value
+            name: cleanMeta(n.value, 96),
+            symbol: cleanMeta(s.value, 24),
+            uri: cleanMeta(u.value, 256),
+            metadataTruncated: rawNameLen > 96 || rawSymLen > 24 || rawUriLen > 256
           };
         }
         break;
@@ -484,11 +496,18 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram, opts = 
     accountType = buf.readUInt8(165); // 1 = Mint
     if (accountType !== 1) {
       extensions.push({ typeId: -2, name: "AccountType", rawLength: 1, decodeError: `Invalid Token-2022 mint accountType=${accountType} (expected 1 = Mint)` });
+    } else if (buf.length > MAX_MINT_ACCOUNT_BYTES) {
+      extensions.push({ typeId: -4, name: "OversizedMintAccount", rawLength: buf.length, decodeError: `Token-2022 mint account (${buf.length}B) exceeds ${MAX_MINT_ACCOUNT_BYTES}B safety cap (DoS rejected fail-closed)` });
     } else {
       let offset = 166;
       const seenTypes = new Set();
       let hitZeroPad = false;
       while (offset + 4 <= buf.length) {
+        if (extensions.length >= MAX_MINT_TLV_EXTENSIONS) {
+          extensions.push({ typeId: -5, name: "ExcessiveTLVExtensions", rawLength: buf.length - offset, decodeError: `Token-2022 mint exceeds ${MAX_MINT_TLV_EXTENSIONS} TLV extensions cap (DoS rejected fail-closed)` });
+          offset = buf.length;
+          break;
+        }
         const typeId = buf.readUInt16LE(offset);
         const length = buf.readUInt16LE(offset + 2);
         offset += 4;
@@ -620,7 +639,9 @@ export function decodeMintAccount(mintAddress, base64Data, ownerProgram, opts = 
       defaultAccountState: defaultStateExt?.data?.state || null,
       mintCloseAuthority: mintCloseExt?.data?.closeAuthority || null,
       isPausable: Boolean(pausableExt && !pausableExt.decodeError),
+      pausableAuthority: pausableExt && !pausableExt.decodeError ? (pausableExt.data?.authority ?? null) : null,
       isPaused: Boolean(pausableExt?.data?.paused),
+      unknownExtensionCount: extensions.filter((e) => e && !e.decodeError && /^UnknownExtension\(/.test(String(e.name || ""))).length,
       isNonTransferable: Boolean(nonTransferableExt && !nonTransferableExt.decodeError),
       scaledUiAmount: scaledUiData
         ? {

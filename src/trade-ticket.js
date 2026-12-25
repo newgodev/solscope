@@ -161,11 +161,16 @@ export function buildTradeTicketCore(input) {
   exitCost.live = { rt1kBps: l1, rt10kBps: l10, source: l10 !== null ? (e.liveSource === "offline-fixture" ? "offline-fixture" : "jupiter-lite-quote") : null };
   exitCost.effective10kBps = eff10;
 
-  const verdictStr = inp.verdict || "BLOCK";
+  const rawVerdict = String(inp.verdict || "").trim().toUpperCase();
+  const verdictStr = rawVerdict === "ALLOW" || rawVerdict === "LIMIT" || rawVerdict === "BLOCK" ? rawVerdict : "BLOCK";
+  const pendingFeeBps = Number(t.pendingFeeBps || 0);
+  const latentCount = Number(d.latentAuthorityCount || 0);
   let bottomLine;
   if (verdictStr === "BLOCK") {
     if (drain.status === "danger") {
       bottomLine = "DO NOT BUY — On-chain contract controls can pause, lock, or claw back your balance without approval.";
+    } else if (pendingFeeBps >= 500) {
+      bottomLine = `DO NOT BUY — Scheduled Token-2022 transfer fee time-bomb (${pct2(pendingFeeBps)}% upcoming tax); exit can be trapped next epoch.`;
     } else if (cabal.status === "danger" && tax.status === "danger") {
       bottomLine = `DO NOT BUY — Coordinated cabal cluster detected plus ${pct2(bps)}% active transfer tax (~${pct2(bps * 2)}% round-trip loss).`;
     } else if (cabal.status === "danger") {
@@ -174,7 +179,7 @@ export function buildTradeTicketCore(input) {
       bottomLine = `DO NOT BUY — No indexed DEX exit liquidity and ${pct2(bps)}% active transfer tax; you cannot exit.`;
     } else if (exitCost.status === "unknown") {
       bottomLine = "DO NOT BUY — No indexed Solana DEX liquidity found; you cannot safely exit this position.";
-    } else if (tax.status === "danger") {
+    } else if (tax.status === "danger" || bps >= 500) {
       bottomLine = `DO NOT BUY — ${pct2(bps)}% active protocol transfer tax (~${pct2(bps * 2)}% round-trip loss) plus elevated structural risk.`;
     } else if (exitCost.status === "danger") {
       bottomLine = "DO NOT BUY — High structural risk and severe exit slippage; capital preservation fail-closed.";
@@ -183,9 +188,15 @@ export function buildTradeTicketCore(input) {
     }
   } else if (verdictStr === "LIMIT") {
     if (isReg) {
-      bottomLine = "CAUTION (Regulated Issuer) — Healthy liquidity and 0% active tax, but the regulated issuer retains compliance freeze/clawback control.";
-    } else if (tax.status === "danger") {
+      bottomLine = bps > 0
+        ? `CAUTION (Regulated Issuer) — ${pct2(bps)}% active transfer tax (~${pct2(bps * 2)}% round-trip) and regulated compliance freeze/clawback control.`
+        : "CAUTION (Regulated Issuer) — Healthy liquidity and 0% active tax, but the regulated issuer retains compliance freeze/clawback control.";
+    } else if (bps > 0) {
       bottomLine = `CAUTION (LIMIT) — ${pct2(bps)}% active protocol transfer tax (~${pct2(bps * 2)}% round-trip loss); never size blindly.`;
+    } else if (pendingFeeBps > 0) {
+      bottomLine = `CAUTION (LIMIT) — Scheduled transfer fee increase to ${pct2(pendingFeeBps)}%; verify epoch timing before entering.`;
+    } else if (latentCount > 0) {
+      bottomLine = `CAUTION (LIMIT) — ${latentCount} live Token-2022 control authority/authorities retained on-chain; verify before sizing up.`;
     } else if (Number(c.creatorFundedPdaCount || 0) > 0 && (exitCost.status === "warn" || exitCost.status === "danger")) {
       bottomLine = `CAUTION (LIMIT) — Major holder verified as ${c.creatorFundedPdaLabel || "protocol"} vesting PDA (not a rug), but exit cost is elevated (${exitCost.value}).`;
     } else if (exitCost.status === "danger" || exitCost.status === "warn") {
@@ -194,13 +205,23 @@ export function buildTradeTicketCore(input) {
       bottomLine = "CAUTION (LIMIT) — Moderate risk or missing cluster telemetry (fail-closed); verify holder lineage before sizing up.";
     }
   } else {
-    bottomLine = "LOOKS SAFE TO TRADE — No active drain traps, 0% transfer tax, and healthy exit depth (still verify the exact tx before signing).";
+    bottomLine = bps > 0
+      ? `CAUTION — ${pct2(bps)}% active transfer tax detected; verify exit cost and exact tx before signing.`
+      : "LOOKS SAFE TO TRADE — No active drain traps, 0% transfer tax, and healthy exit depth (still verify the exact tx before signing).";
   }
 
+  const safeSymbol = inp.symbol
+    ? String(inp.symbol)
+        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, " ")
+        .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 24)
+    : null;
   return {
     schema: "solscope.trade-ticket.v1",
     mint: inp.mint || null,
-    symbol: inp.symbol || null,
+    symbol: safeSymbol,
     riskScore: typeof inp.riskScore === "number" ? inp.riskScore : null,
     riskTier: inp.riskTier || "UNKNOWN",
     verdict: verdictStr,
@@ -225,7 +246,7 @@ export function ticketInputFromReport(report) {
   const mintInfo = report?.mint || {};
   const ext = mintInfo.extensionSummary || {};
   const clu = report?.walletClusters || null;
-  const verdict = deriveExecutionVerdict({ risk: report?.risk, mintInfo, walletClusters: clu });
+  const verdict = deriveExecutionVerdict({ risk: report?.risk, mintInfo, walletClusters: clu, transferHookProgram: report?.transferHookProgram, lpSafety: report?.lpSafety, pools: report?.pools, holders: report?.holders, slippage: report?.slippage });
   const rows = report?.slippage?.rows || [];
   const anyLive = rows.some((r) => r.jupiterLive?.available);
   const skipped = rows.length > 0 && rows.every((r) => r.jupiterLive?.skipped);

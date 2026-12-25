@@ -45,10 +45,13 @@ export function evaluateLazorKitGuard(report, opts = {}) {
 
   const policyEval = evaluatePolicy(report, policy);
   const wash = report?.marketInsights?.washVolume || analyzeWashVolume(report?.pools);
-  const score = Number(report?.risk?.score ?? 100);
-  const organicLiq = Number(wash?.organicLiquidityUsd ?? report?.pools?.totalLiquidityUsd ?? 0);
+  const rawScore = Number(report?.risk?.score ?? 100);
+  const score = Number.isFinite(rawScore) ? rawScore : 100;
+  const rawOrganicLiq = Number(wash?.organicLiquidityUsd ?? report?.pools?.totalLiquidityUsd ?? 0);
+  const topPoolLiq = Number(report?.pools?.topPoolLiquidityUsd ?? 0);
+  const organicLiq = topPoolLiq > 0 ? Math.min(rawOrganicLiq, topPoolLiq) : rawOrganicLiq;
 
-  // Conservative safe single-trade cap: <= 1% of organic exit liquidity (keeps price impact ~<=2%).
+  // R-06/R-16: Conservative safe single-trade cap <= 1% of min(organicLiquidityUsd, topPoolLiquidityUsd).
   let maxSafeTradeUsd = organicLiq > 0 ? Math.floor(organicLiq * 0.01) : 0;
 
   const hardBlockReasons = [];
@@ -59,7 +62,12 @@ export function evaluateLazorKitGuard(report, opts = {}) {
   const execVerdict = deriveExecutionVerdict({
     risk: report?.risk,
     mintInfo: report?.mint,
-    walletClusters: report?.walletClusters
+    walletClusters: report?.walletClusters,
+    transferHookProgram: report?.transferHookProgram,
+    lpSafety: report?.lpSafety,
+    pools: report?.pools,
+    holders: report?.holders,
+    slippage: report?.slippage
   });
 
   const extNames = (report?.mint?.extensions || [])
@@ -81,12 +89,28 @@ export function evaluateLazorKitGuard(report, opts = {}) {
   if (extSum.isPaused === true) hardBlockReasons.push("Token-2022 Pausable mint is currently paused (transfers halted).");
   if (extSum.defaultAccountState === "Frozen") hardBlockReasons.push("Token-2022 DefaultAccountState=Frozen freezes newly created agent token accounts.");
 
-  // Unified v1.4.6 parity hard-blocks: CABAL_ALERT and malformed Token-2022 TLV fail closed everywhere.
-  if (execVerdict.hardBlocks.includes("cabal-alert")) {
-    hardBlockReasons.push("Wallet-cluster forensics flagged CABAL_ALERT (coordinated or creator-linked EOA cabal).");
+  // Unified v1.6.0 parity hard-blocks: mirror EVERY deriveExecutionVerdict hard-block (never fail-open).
+  const EXEC_HARD_BLOCK_REASONS = {
+    "cabal-alert": "Wallet-cluster forensics flagged CABAL_ALERT (coordinated or creator-linked EOA cabal).",
+    "t22-malformed-extension": "Malformed Token-2022 TLV extension failed strict binary decoding (fail-closed).",
+    "liquidity-none": "No active DEX liquidity pools available for agent exit.",
+    "slippage-cliff": "Severe exit slippage cliff (>=1500 bps / 15%) blocks safe autonomous execution.",
+    "lp-deployer-withdrawable": "Deployer-withdrawable unlocked LP (>=80% single holder, 0% burned/locked) creates immediate rug risk.",
+    "unverified-pda-young": "Unverified non-protocol PDA custody (>=10% on young/unproven token) blocks autonomous execution.",
+    "concentration-extreme-young": "Extreme top-10 holder concentration (>=60% on young/unproven token) blocks autonomous execution.",
+    "t22-latent-authorities": "Dormant/latent Token-2022 sleeper authorities can rewrite fees, pause, or seize supply post-entry.",
+    "t22-fee-timebomb": "Scheduled Token-2022 transfer fee increase (>=500 bps) will trap exits on epoch activation.",
+    "t22-excessive-transfer-fee": "Active Token-2022 transfer fee (>=500 bps) blocks autonomous execution.",
+    "t22-transfer-hook-untrusted": "Untrusted or unverified Token-2022 TransferHook program can execute arbitrary transfer logic."
+  };
+  for (const hb of execVerdict.hardBlocks || []) {
+    if (hb === "t22-permanent-delegate" && presetName === "regulated-stable") continue;
+    if (hb === "t22-permanent-delegate" || hb === "t22-non-transferable" || hb === "t22-paused" || hb === "t22-default-frozen") continue;
+    const msg = EXEC_HARD_BLOCK_REASONS[hb] || `Execution risk engine hard-block triggered (${hb}).`;
+    if (!hardBlockReasons.includes(msg)) hardBlockReasons.push(msg);
   }
-  if (execVerdict.hardBlocks.includes("t22-malformed-extension")) {
-    hardBlockReasons.push("Malformed Token-2022 TLV extension failed strict binary decoding (fail-closed).");
+  if (execVerdict.verdict === "BLOCK" && hardBlockReasons.length === 0) {
+    hardBlockReasons.push(`Execution verdict BLOCK (risk score ${score}/100) blocks autonomous execution.`);
   }
 
   // Active TransferHook with upgradeable program is a runtime arbitrary-code risk for session keys.
@@ -124,28 +148,46 @@ export function evaluateLazorKitGuard(report, opts = {}) {
     }
   }
 
-  // Unified v1.4.6 LIMIT floor: match Browser/CLI Trade Ticket when score >= 30, tax >= 100 bps, or telemetry missing.
+  // Unified v1.6.0 LIMIT floor: match Browser/CLI Trade Ticket on EVERY LIMIT trigger (never ALLOW when execVerdict=LIMIT).
   if (execVerdict.verdict === "LIMIT" && hardBlockReasons.length === 0) {
     if (execVerdict.activeFeeBps >= TRANSFER_TAX_FLOOR_BPS) {
       const feeMsg = `Active Token-2022 transfer tax (${execVerdict.activeFeeBps} bps >= ${TRANSFER_TAX_FLOOR_BPS} bps floor) forces LIMIT.`;
       if (!warnings.some((w) => w.includes("transfer"))) warnings.push(feeMsg);
+    } else if (execVerdict.transferTaxFloorApplied && warnings.length === 0) {
+      warnings.push(`Token-2022 transfer fee posture (active=${execVerdict.activeFeeBps} bps, pending=${execVerdict.pendingFeeBps} bps) forces LIMIT.`);
+    } else if (Array.isArray(execVerdict.limitReasons) && execVerdict.limitReasons.length > 0 && warnings.length === 0) {
+      warnings.push(`Execution safety floor (${execVerdict.limitReasons.join(", ")}) requires human-approved session cap (LIMIT).`);
     } else if (score >= 30 && warnings.length === 0) {
       warnings.push(`Elevated execution risk score (${score}/100, band 30-${policy.maxRiskScore ?? 49}) requires human-approved session cap (LIMIT).`);
     } else if (execVerdict.coverageFloorApplied && warnings.length === 0) {
       warnings.push(`Missing live telemetry (${execVerdict.missingTelemetry.join(", ")}) prevents ALLOW (fail-closed LIMIT).`);
+    } else if (warnings.length === 0) {
+      warnings.push(`Execution verdict LIMIT (risk score ${score}/100) requires human-approved session cap.`);
     }
   }
 
   if (wash.status === "NO_LIQUIDITY") {
-    hardBlockReasons.push("No active DEX liquidity pools available for agent exit.");
+    if (!hardBlockReasons.includes("No active DEX liquidity pools available for agent exit.")) {
+      hardBlockReasons.push("No active DEX liquidity pools available for agent exit.");
+    }
   } else if (wash.suspicious) {
-    warnings.push(`Suspect wash volume detected (${wash.volToLiqRatio}x 24h vol/liq); safe cap haircut applied.`);
+    const vtlLabel = Number.isFinite(Number(wash?.volToLiqRatio)) ? `${wash.volToLiqRatio}x` : "n/a";
+    warnings.push(`Suspect wash volume detected (${vtlLabel} 24h vol/liq); safe cap haircut applied.`);
     maxSafeTradeUsd = Math.floor(maxSafeTradeUsd * 0.5);
   }
 
-  // Approve actions carry unlimited allowance risk if mint has active freeze/delegate controls.
-  if (action === "approve" && (report?.mint?.freezeAuthority || extNames.includes("PermanentDelegate"))) {
-    hardBlockReasons.push("Autonomous token approval blocked on mint with active freeze/delegate authority.");
+  // R-16: Approve actions NEVER return ALLOW; active freeze/delegate or unverified mints hard-block, others downgrade to LIMIT.
+  if (action === "approve") {
+    if (report?.mint?.freezeAuthority || extNames.includes("PermanentDelegate") || score >= 30) {
+      hardBlockReasons.push("Autonomous token approval blocked on mint with active freeze/delegate authority or elevated risk.");
+    } else {
+      warnings.push("Autonomous token approval carries unlimited spender risk — downgraded to LIMIT requiring human confirmation.");
+    }
+  }
+  if (opts.txReport && typeof opts.txReport === "object") {
+    if (opts.txReport.verdict !== "SAFE" || opts.txReport.allowSign !== true) {
+      hardBlockReasons.push(`Attached transaction firewall verdict is ${opts.txReport.verdict || "UNSAFE"} (allowSign=${opts.txReport.allowSign}).`);
+    }
   }
 
   // Clamp maxSafeTradeUsd on high risk scores.
@@ -163,7 +205,7 @@ export function evaluateLazorKitGuard(report, opts = {}) {
     maxSafeTradeUsd = 0;
   } else if (requestedAmountUsd > maxSafeTradeUsd || warnings.length > 0) {
     decision = "LIMIT";
-    allow = requestedAmountUsd <= maxSafeTradeUsd;
+    allow = false;
   } else {
     decision = "ALLOW";
     allow = true;

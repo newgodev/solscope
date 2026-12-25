@@ -146,7 +146,7 @@ test("v0.5 lazorkit-guard: returns deterministic ALLOW, LIMIT, and BLOCK with SH
   assert.equal(gAllow.schema, "solscope.lazorkit-guard.v1");
   assert.equal(gAllow.decision, "ALLOW");
   assert.equal(gAllow.allow, true);
-  assert.ok(gAllow.maxSafeTradeUsd >= 40_000);
+  assert.ok(gAllow.maxSafeTradeUsd >= 20_000);
   assert.match(gAllow.policyDigest, /^[0-9a-f]{64}$/);
   assert.equal(gAllow.recommendedSessionPolicy.requireHumanApproval, false);
 

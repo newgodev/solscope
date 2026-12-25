@@ -10,7 +10,7 @@ import { inspectToken } from "./inspector.js";
 import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
 import { buildMicroscopeAlert, buildProgramMicroscopeAlert } from "./microscope-adapter.js";
 import { inspectProgram } from "./program-inspector.js";
-import { getRoundTripBps } from "./report-utils.js";
+import { getRoundTripBps, sanitizeUntrustedText } from "./report-utils.js";
 import { auditAlertSignalsCsv } from "./cluster-engine.js";
 import { inspectTransaction } from "./tx-firewall.js";
 import { buildAnalystBrief } from "./analyst-brief.js";
@@ -212,13 +212,15 @@ export function compactReportForMcp(report, tradeUsd = 1000) {
   const topSignalAlert = (report?.signals?.items || []).find((s) => s.state === "alert")?.id || null;
 
   return {
-    m: report?.mint?.mint || "unknown",
-    sym: report?.identity?.symbol || null,
+    m: sanitizeUntrustedText(report?.mint?.mint || "unknown", 64) || "unknown",
+    sym: report?.identity?.symbol ? sanitizeUntrustedText(report.identity.symbol, 24) : null,
+    untrustedFields: ["sym"],
     t22: Boolean(report?.mint?.isToken2022),
     score: report?.risk?.score ?? null,
     tier: report?.risk?.tier || "UNKNOWN",
-    verdict: report?.marketInsights?.verdictLabel || null,
-    summary: report?.marketInsights?.plainSummary || null,
+    verdict: (guard?.decision === "BLOCK" || guard?.executionVerdict === "BLOCK") ? "BLOCK" : (guard?.decision === "LIMIT" || guard?.executionVerdict === "LIMIT") ? "LIMIT" : (guard?.executionVerdict || guard?.decision || "BLOCK"),
+    marketLabel: report?.marketInsights?.verdictLabel || null,
+    summary: report?.marketInsights?.plainSummary ? sanitizeUntrustedText(report.marketInsights.plainSummary, 240) : null,
     auth: {
       mint: Boolean(report?.mint?.mintAuthority),
       freeze: Boolean(report?.mint?.freezeAuthority),
@@ -395,7 +397,7 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
                 });
                 return {
                   m: g.mint,
-                  sym: g.symbol,
+                  sym: g.symbol ? sanitizeUntrustedText(g.symbol, 24) : null,
                   decision: g.decision,
                   allow: g.allow,
                   score: g.riskScore,

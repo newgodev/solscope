@@ -625,9 +625,10 @@ async function runTx(opts) {
     simulate: Boolean(opts.simulate),
     rpcUrl: opts.rpcUrl
   });
+  const txFail = report.verdict === "DRAINER_BLOCK" || (opts.strict && report.verdict !== "SAFE");
   if (opts.format === "json") {
     console.log(JSON.stringify(report, null, 2));
-    return report.verdict === "DRAINER_BLOCK" ? 2 : 0;
+    return txFail ? 2 : 0;
   }
   const col = report.verdict === "DRAINER_BLOCK" ? C.red : report.verdict === "WARN" ? C.yellow : C.green;
   console.log(`
@@ -640,7 +641,7 @@ ${C.bold}${C.cyan}SolScope Pre-Sign Transaction Firewall${C.reset}  (${report.ve
     console.log(`  ${C.dim}Balance-delta diff (${report.simulation.source}): ${report.simulation.balanceDelta.summary}${C.reset}`);
   }
   console.log("");
-  return report.verdict === "DRAINER_BLOCK" ? 2 : 0;
+  return txFail ? 2 : 0;
 }
 
 async function resolveGateTxReport(opts) {

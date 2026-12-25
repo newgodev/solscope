@@ -120,14 +120,32 @@ export function summarizeReport(report) {
   };
 }
 
-// ---- Markdown-safe formatting (token names/symbols are attacker-controlled on-chain metadata) ----
+// ---- Markdown-safe & LLM-safe formatting (token names/symbols are attacker-controlled on-chain metadata) ----
 
-/** Escape text so it cannot break out of a table cell or inject Markdown/HTML into a PR comment. */
-export function mdEscape(value) {
-  return String(value ?? "")
-    .replace(/[\r\n\t]+/g, " ")
+const ANSI_ESCAPE_RE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*\x1b\\|[@-Z\\-_])/g;
+const UNTRUSTED_CTRL_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]+/g;
+
+/**
+ * R-09: Strip ANSI escapes, C0/C1 control chars, newlines, tabs, zero-width & bidi overrides,
+ * collapse whitespace to single spaces, and bound length so attacker-controlled on-chain metadata
+ * can never inject Markdown headings, fake tool outputs, or terminal escape sequences.
+ */
+export function sanitizeUntrustedText(value, maxLen = 64) {
+  if (value === null || value === undefined) return "";
+  const cap = Math.max(1, Math.min(512, Number(maxLen) || 64));
+  return String(value)
+    .replace(ANSI_ESCAPE_RE, " ")
+    .replace(UNTRUSTED_CTRL_BIDI_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, cap);
+}
+
+/** Escape text so it cannot break out of a table cell or inject Markdown/HTML into a PR comment or LLM brief. */
+export function mdEscape(value, maxLen = 240) {
+  return sanitizeUntrustedText(value, maxLen)
     .replace(/[\\`*_{}[\]<>|#~()!]/g, (ch) => `\\${ch}`)
-    .slice(0, 300);
+    .slice(0, maxLen);
 }
 
 /** Inline code span for addresses/IDs. */

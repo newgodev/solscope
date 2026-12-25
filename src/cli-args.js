@@ -91,6 +91,7 @@ export function parseCliArgs(argv) {
   let csvPath = null;
   let tradesPath = null;
   let simulate = false;
+  let strict = false;
   // v1.4.0 flags live in locals and are attached to `out` ONLY inside their own subcommand case, so the
   // default `parseCliArgs(["RAY"])` shape never changes.
   let txInput = null;
@@ -215,6 +216,8 @@ export function parseCliArgs(argv) {
       mock = true;
     } else if (arg === "--simulate") {
       simulate = true;
+    } else if (arg === "--strict") {
+      strict = true;
     } else if (arg === "--partner-fixtures") {
       partnerFixtures = true;
     } else if (arg === "--kill-switch") {
@@ -337,6 +340,7 @@ export function parseCliArgs(argv) {
         out.targets = positionals;
       }
       if (simulate) out.simulate = true;
+      if (strict) out.strict = true;
       break;
     case "bundle":
       if (verifyPath !== null) {

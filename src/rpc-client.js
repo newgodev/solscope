@@ -479,7 +479,7 @@ export async function fetchParsedTransactionRpc(signature, { rpcUrl, timeoutMs =
 export async function simulateTransactionRpc(base64Tx, { rpcUrl, timeoutMs = 6000, accountAddresses = null, innerInstructions = false } = {}) {
   const config = { encoding: "base64", replaceRecentBlockhash: true, sigVerify: false };
   if (Array.isArray(accountAddresses) && accountAddresses.length > 0) {
-    config.accounts = { encoding: "base64", addresses: accountAddresses.slice(0, 16) };
+    config.accounts = { encoding: "base64", addresses: accountAddresses.slice(0, 32) };
   }
   if (innerInstructions) config.innerInstructions = true;
   const res = await rpcCall("simulateTransaction", [base64Tx, config], {
@@ -504,7 +504,7 @@ export async function simulateTransactionRpc(base64Tx, { rpcUrl, timeoutMs = 600
  * so simulated post-state can be diffed against decoded instruction outflow. Never throws.
  */
 export async function fetchPreSimulationAccounts(addresses, { rpcUrl, timeoutMs = 5000 } = {}) {
-  const list = (Array.isArray(addresses) ? addresses : []).slice(0, 16);
+  const list = (Array.isArray(addresses) ? addresses : []).slice(0, 32);
   if (list.length === 0) return { ok: true, accounts: [], endpoint: null, latencyMs: 0 };
   const res = await rpcCall("getMultipleAccounts", [list, { encoding: "base64" }], {
     rpcUrl,
@@ -524,4 +524,69 @@ export async function fetchPreSimulationAccounts(addresses, { rpcUrl, timeoutMs 
     endpoint: res.endpoint,
     latencyMs: res.latencyMs
   };
+}
+
+/**
+ * v1.6.0 (R-14): Fetch all SPL Token & Token-2022 accounts owned by a signer so pre-sign simulation
+ * diffs EVERY token account belonging to the signer (not only top-level decoded transfer sources).
+ */
+export async function fetchOwnerTokenAccountsRpc(owner, { rpcUrl, timeoutMs = 4500, limit = 20 } = {}) {
+  if (!owner || typeof owner !== "string") return { ok: false, accounts: [], error: "invalid owner" };
+  const programs = [
+    "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+  ];
+  const accounts = [];
+  let anyOk = false;
+  let lastErr = null;
+  for (const programId of programs) {
+    const res = await rpcCall("getTokenAccountsByOwner", [owner, { programId }, { encoding: "base64" }], {
+      rpcUrl,
+      timeoutMs,
+      maxRetriesPerEndpoint: 0
+    });
+    if (res.ok && Array.isArray(res.result?.value)) {
+      anyOk = true;
+      for (const item of res.result.value) {
+        if (accounts.length >= limit) break;
+        const acc = item?.account;
+        if (!item?.pubkey || !acc) continue;
+        accounts.push({
+          address: item.pubkey,
+          lamports: acc.lamports ?? 0,
+          owner: acc.owner || programId,
+          data: Array.isArray(acc.data) ? acc.data[0] : acc.data
+        });
+      }
+    } else if (!res.ok) {
+      lastErr = res.error;
+    }
+  }
+  return { ok: anyOk, accounts, error: anyOk ? null : lastErr };
+}
+
+/**
+ * v1.6.0 (R-15): Fetch and decode a Solana Address Lookup Table (ALT) account (56B header + N*32B pubkeys).
+ */
+export async function fetchAddressLookupTableRpc(tableAddress, { rpcUrl, timeoutMs = 4500 } = {}) {
+  if (!tableAddress || typeof tableAddress !== "string") return { ok: false, addresses: [], error: "invalid ALT address" };
+  const res = await rpcCall("getAccountInfo", [tableAddress, { encoding: "base64" }], {
+    rpcUrl,
+    timeoutMs,
+    maxRetriesPerEndpoint: 0
+  });
+  if (!res.ok || !res.result?.value?.data) {
+    return { ok: false, addresses: [], error: res.error || "ALT account not found" };
+  }
+  const rawB64 = Array.isArray(res.result.value.data) ? res.result.value.data[0] : res.result.value.data;
+  const buf = Buffer.from(String(rawB64 || ""), "base64");
+  if (buf.length < 56 || (buf.length - 56) % 32 !== 0) {
+    return { ok: false, addresses: [], error: `Malformed ALT account length (${buf.length}B)` };
+  }
+  const { encodeBase58 } = await import("./base58.js");
+  const addresses = [];
+  for (let off = 56; off + 32 <= buf.length; off += 32) {
+    addresses.push(encodeBase58(buf.subarray(off, off + 32)));
+  }
+  return { ok: true, addresses, endpoint: res.endpoint, latencyMs: res.latencyMs };
 }

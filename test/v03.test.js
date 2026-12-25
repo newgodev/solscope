@@ -660,7 +660,7 @@ test("decodeExtraAccountMetaList: decodes static, dynamic PDA, pubkey-data, exte
 // =============================================================================================
 
 test("risk-engine: all 6 new v0.3 risk factors + ScaledUiAmount future vs past + PermissionedBurn ID 28", () => {
-  assert.equal(RISK_FACTOR_IDS.length, 36);
+  assert.equal(RISK_FACTOR_IDS.length, 41);
 
   // Decode PermissionedBurn (28) + InterestBearingConfig (10) + ConfidentialTransferFeeConfig (16)
   const permBurn = Buffer.from(decodeBase58(USDC_MINT));
@@ -956,7 +956,7 @@ test("github-action: runGithubAction offline tests (single mint, SARIF, batch, p
     assert.equal(logs[0], "::add-mask::https://rpc.example.com/?api-key=secret123");
     const sarif = JSON.parse(await readFile(sarifFile, "utf8"));
     assert.equal(sarif.version, "2.1.0");
-    assert.equal(sarif.runs[0].tool.driver.version, "1.5.0");
+    assert.equal(sarif.runs[0].tool.driver.version, "1.6.0");
     assert.match(await readFile(outFile, "utf8"), /exit-code=0\npassed=true\nviolation-count=0/);
     assert.match(await readFile(sumFile, "utf8"), /## SolScope — PYUSD/);
 
@@ -990,7 +990,7 @@ test("ui-contract: static check of pinned v0.3 DOM IDs and zero unsafe HTML sink
   const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
   const js = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
 
-  assert.match(html, /v1\.5\.0 · Local Hybrid API Console/);
+  assert.match(html, /v1\.6\.0 · Local Hybrid API Console/);
   for (const id of [
     "effectiveTop10Pill",
     "readinessCard",

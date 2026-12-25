@@ -244,21 +244,21 @@ test("v1.4.8 [14/15] P2-7/P2-8 Casebook parity, SKILL 97.3%, .env.example v1.4.8
   assert.ok(appSrc.includes("KolMas") && appSrc.includes("GTR") && appSrc.includes("Coinbase HW2"), "Tab 4 populateCasebook must match MAINNET_CASEBOOK");
   assert.ok(cb.includes("Binance 2, Coinbase Hot Wallet 2") && cb.includes("07:09 UTC"), "MAINNET_CASEBOOK must stamp capture time and both WHOOPZEE CEX exclusions");
   assert.ok(skill.includes("97.3%–97.8%") && !skill.includes("96.4"), "SKILL.md must cite exact 97.3%-97.8% floor");
-  assert.ok(envEx.includes("v1.5.0"), ".env.example must be stamped v1.4.8");
+  assert.ok(envEx.includes("v1.6.0"), ".env.example must be stamped v1.4.8");
   assert.ok(lrn.includes("269 bps") && !lrn.includes("of **`420 bps` (4.20%)**."), "LEARNINGS.md must reflect epoch-aware 269 bps active on BERN");
 });
 
-// [15/15] Uniform v1.4.8 freeze & 400 / 400 PASS parity
-test("v1.4.8 [15/15] Uniform v1.4.8 version freeze, 400 / 400 PASS badges & resealed L2 proof pack SHA-256", () => {
+// [15/15] Uniform v1.4.8 freeze & 445 / 445 PASS parity
+test("v1.4.8 [15/15] Uniform v1.4.8 version freeze, 445 / 445 PASS badges & resealed L2 proof pack SHA-256", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
   const pack = JSON.parse(fs.readFileSync(path.resolve("fixtures/live-solscan-captures/solscan-l2-proofs.json"), "utf8"));
-  assert.equal(pkg.version, "1.5.0");
-  assert.equal(VERSION, "1.5.0");
-  assert.equal(pack.version, "1.5.0");
-  assert.equal(pack.packSha256, "f430da7ecdfc212478a09ac2046b233f5ff38673b600ef604ed44458c946fbc9");
+  assert.equal(pkg.version, "1.6.0");
+  assert.equal(VERSION, "1.6.0");
+  assert.equal(pack.version, "1.6.0");
+  assert.equal(pack.packSha256, "d070edde120c78107b80671156653a268d58b5d01c7b2e8cd0718bc2529482bb");
   for (const f of ["README.md", "docs/index.html", "docs/live-app.js", "docs/deck.html", "docs/MAINNET_CASEBOOK.md", "public/index.html"]) {
-    assert.ok(fs.readFileSync(path.resolve(f), "utf8").includes("1.5.0"), `${f} must include 1.5.0`);
+    assert.ok(fs.readFileSync(path.resolve(f), "utf8").includes("1.6.0"), `${f} must include 1.6.0`);
   }
-  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-400%2F400_PASS"));
-  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("400 / 400 PASS"));
+  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-445%2F445_PASS"));
+  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("445 / 445 PASS"));
 });

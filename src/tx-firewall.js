@@ -13,7 +13,13 @@
 
 import { createHash } from "node:crypto";
 import { decodeBase58, encodeBase58, isValidSolanaAddress } from "./base58.js";
-import { fetchParsedTransactionRpc, fetchPreSimulationAccounts, simulateTransactionRpc } from "./rpc-client.js";
+import {
+  fetchAddressLookupTableRpc,
+  fetchOwnerTokenAccountsRpc,
+  fetchParsedTransactionRpc,
+  fetchPreSimulationAccounts,
+  simulateTransactionRpc
+} from "./rpc-client.js";
 import { VERSION } from "./version.js";
 
 export const KNOWN_PROGRAMS = Object.freeze({
@@ -41,6 +47,303 @@ const TOKEN_PROGRAMS = new Set([
 
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 const STAKE_PROGRAM = "Stake11111111111111111111111111111111111111";
+const ATOKEN_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+const JUPITER_V6_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+const RAYDIUM_AMM_V4_PROGRAM = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8";
+const RAYDIUM_CLMM_PROGRAM = "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK";
+const ORCA_WHIRLPOOL_PROGRAM = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
+const METEORA_DLMM_PROGRAM = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo";
+
+export const TRUSTED_DEX_PROGRAMS = new Set([
+  JUPITER_V6_PROGRAM,
+  RAYDIUM_AMM_V4_PROGRAM,
+  RAYDIUM_CLMM_PROGRAM,
+  ORCA_WHIRLPOOL_PROGRAM,
+  METEORA_DLMM_PROGRAM
+]);
+
+const CREATE_ACCOUNT_SAFE_OWNERS = new Set([
+  SYSTEM_PROGRAM,
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  TOKEN_2022_PROGRAM,
+  STAKE_PROGRAM,
+  ATOKEN_PROGRAM
+]);
+
+const KNOWN_USD_STABLE_MINTS = new Set([
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", // USDG
+  "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA",  // USDS
+  "9zNQRsGLjNKwCUU5Gq5LR8beUCPzQMVMqKAi3SSZh54u"  // FDUSD
+]);
+const WSOL_MINT_ADDR = "So11111111111111111111111111111111111111112";
+const DEFAULT_SOL_USD_PRICE = 150;
+const HIGH_MAGNITUDE_RAW_TOKEN_UNITS = 10_000_000_000n; // >= 10^10 raw units (e.g. 10k USDC)
+const SEEDED_SOL_WARN_LAMPORTS = 100_000_000n; // 0.1 SOL (R-15)
+
+const JUP_SWAP_DISCS = new Set([
+  "e517cb977ae3ad2a", // route
+  "c1209b3341d69c81", // sharedAccountsRoute
+  "d033ef977b2bed5c", // exactOutRoute
+  "b0d169a89a7d453e"  // sharedAccountsExactOutRoute
+]);
+const CLMM_SWAP_DISCS = new Set(["f8c69e91e17587c8", "2b04ed0b1ac91e62", "c360ed6c44a2dbe6"]);
+const METEORA_SWAP_DISCS = new Set(["f8c69e91e17587c8", "fa49652126cf4bb8", "38ade6d0ade49cce"]);
+const LP_WITHDRAW_DISCS = new Set([
+  "a026d06f685b2c01", // decreaseLiquidity
+  "3a7fbc3e4f52c460", // decreaseLiquidityV2
+  "7b86510031446262", // closePosition
+  "5055d14818ce6e3c", // removeLiquidity
+  "0a333d2370691855"  // removeAllLiquidity
+]);
+
+function hexSlice(bytes, n) {
+  let out = "";
+  const lim = Math.min(bytes.length, n);
+  for (let i = 0; i < lim; i++) out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+function estimateKnownTokenUsd(mint, amountBig, decimals) {
+  if (!mint || amountBig <= 0n) return null;
+  const d = Number.isInteger(decimals) && decimals >= 0 && decimals <= 18 ? decimals : null;
+  if (KNOWN_USD_STABLE_MINTS.has(mint)) {
+    const scale = 10 ** (d !== null ? d : 6);
+    return Number(amountBig) / scale;
+  }
+  if (mint === WSOL_MINT_ADDR) {
+    const scale = 10 ** (d !== null ? d : 9);
+    return (Number(amountBig) / scale) * DEFAULT_SOL_USD_PRICE;
+  }
+  return null;
+}
+
+/**
+ * v1.6.0 (R-12): Instruction-level decoder for all 5 trusted Solana DEX programs.
+ * Never rubber-stamps opaque blobs just because a programId is allowlisted.
+ */
+const JUP_SHARED_DISCS = new Set(["c1209b3341d69c81", "b0d169a89a7d453e"]);
+const JUP_EXACT_OUT_DISCS = new Set(["d033ef977b2bed5c", "b0d169a89a7d453e"]);
+function isDustMinOut(inAmt, outAmt) {
+  if (outAmt === 0n) return true;
+  return inAmt >= 1_000_000n && outAmt <= 100n && (inAmt / outAmt) >= 100_000n;
+}
+
+export function decodeDexInstruction(programId, data, accounts = [], signers = new Set()) {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(0);
+  const accts = Array.isArray(accounts) ? accounts : [];
+  const signerSet = signers instanceof Set ? signers : new Set(Array.isArray(signers) ? signers : []);
+  const progInfo = KNOWN_PROGRAMS[programId] || { name: shortAddr(programId), trusted: false };
+  const hasSigner = signerSet.size === 0 || accts.some((a) => signerSet.has(a));
+  const findings = [];
+
+  if (programId === JUPITER_V6_PROGRAM) {
+    const disc = bytes.length >= 8 ? hexSlice(bytes, 8) : "";
+    const isShared = JUP_SHARED_DISCS.has(disc);
+    const isExactOut = JUP_EXACT_OUT_DISCS.has(disc);
+    const vecOff = isShared ? 9 : 8;
+    const minLen = isShared ? 32 : 31;
+    if (JUP_SWAP_DISCS.has(disc) && bytes.length >= minLen && accts.length >= 4) {
+      const vecLen = readU32LE(bytes, vecOff);
+      const tailOff = bytes.length - 19;
+      if (vecLen >= 1 && vecLen <= 16 && vecOff + 4 + vecLen * 6 <= tailOff) {
+        const tailA = readU64LE(bytes, tailOff);
+        const tailB = readU64LE(bytes, tailOff + 8);
+        const inAmount = isExactOut ? tailB : tailA;
+        const minOut = isExactOut ? tailA : tailB;
+        const slippageBps = bytes[tailOff + 16] | (bytes[tailOff + 17] << 8);
+        if (!hasSigner) {
+          findings.push({
+            id: "DRN-009",
+            severity: "CRITICAL",
+            points: 60,
+            title: "Jupiter Swap Authority Not a Signer",
+            detail: `Decoded Jupiter v6 route lacks a transaction signer among its ${accts.length} accounts.`
+          });
+        }
+        if (inAmount >= UNLIMITED_APPROVE_THRESHOLD || isDustMinOut(inAmount, minOut) || slippageBps >= 5000) {
+          findings.push({
+            id: "DRN-010",
+            severity: "CRITICAL",
+            points: 60,
+            title: `Unbounded Jupiter Swap Slippage (in=${inAmount.toString()}, minOut=${minOut.toString()}, slippage=${slippageBps} bps)`,
+            detail: `Jupiter v6 ${isExactOut ? "exact-out " : ""}swap specifies zero/dust minimum output, extreme input magnitude, or >=50% slippage (${slippageBps} bps), allowing sandwich/drain extraction.`
+          });
+        } else if (slippageBps > 500) {
+          findings.push({
+            id: "DRN-010",
+            severity: "HIGH",
+            points: 35,
+            title: `High Jupiter Swap Slippage (${slippageBps} bps)`,
+            detail: `Jupiter v6 swap allows ${slippageBps} bps (>5%) slippage on inAmount=${inAmount.toString()}.`
+          });
+        }
+        return {
+          decoded: true,
+          opaque: false,
+          action: isExactOut ? "Jupiter::ExactOutRoute" : "Jupiter::Route",
+          detail: `Jupiter v6 swap in=${inAmount.toString()} minOut=${minOut.toString()} slippage=${slippageBps}bps (${vecLen} hop(s))`,
+          inAmountRaw: inAmount.toString(),
+          minOutRaw: minOut.toString(),
+          slippageBps,
+          findings
+        };
+      }
+    }
+    findings.push({
+      id: "DRN-007",
+      severity: "HIGH",
+      points: 35,
+      title: `Opaque / Undecoded Trusted DEX Instruction (${progInfo.name})`,
+      detail: `Trusted program ${progInfo.name} received undecodable or truncated payload (${bytes.length}B, ${accts.length} accts, disc=${disc || "none"}) — fail-closed.`
+    });
+    return { decoded: false, opaque: true, reason: "undecodable_jupiter_route", action: "Jupiter::OpaqueInstruction", detail: findings[0].detail, findings };
+  }
+
+  if (programId === RAYDIUM_AMM_V4_PROGRAM) {
+    const op = bytes.length >= 1 ? bytes[0] : -1;
+    if ((op === 9 || op === 11) && bytes.length >= 17) {
+      const a1 = readU64LE(bytes, 1);
+      const a2 = readU64LE(bytes, 9);
+      const unbounded = a1 >= UNLIMITED_APPROVE_THRESHOLD || isDustMinOut(a1, a2);
+      if (unbounded) {
+        findings.push({
+          id: "DRN-010",
+          severity: "CRITICAL",
+          points: 60,
+          title: `Unbounded Raydium AMM v4 Swap (amount=${a1.toString()}, minOut=${a2.toString()})`,
+          detail: `Raydium AMM v4 op=${op} sets zero/dust output floor or max-like input amount, exposing full wallet balance to zero-return drain.`
+        });
+      }
+      if (accts.length < 17) {
+        findings.push({
+          id: "DRN-007",
+          severity: "HIGH",
+          points: 35,
+          title: `Opaque / Truncated Raydium AMM v4 Account Layout (${accts.length} < 17)`,
+          detail: `Raydium AMM v4 swap carries only ${accts.length} accounts (expected >=17) — fail-closed.`
+        });
+        return { decoded: false, opaque: true, reason: "truncated_raydium_accounts", action: "RaydiumAMM::OpaqueSwap", detail: findings[0].detail, findings };
+      }
+      if (!hasSigner) {
+        findings.push({
+          id: "DRN-009",
+          severity: "CRITICAL",
+          points: 60,
+          title: "Raydium AMM Swap Authority Not a Signer",
+          detail: `Decoded Raydium AMM v4 swap lacks a signer account.`
+        });
+      }
+      return {
+        decoded: true,
+        opaque: false,
+        action: op === 9 ? "RaydiumAMM::SwapBaseIn" : "RaydiumAMM::SwapBaseOut",
+        detail: `Raydium AMM v4 op=${op} in=${a1.toString()} minOut=${a2.toString()}`,
+        inAmountRaw: a1.toString(),
+        minOutRaw: a2.toString(),
+        slippageBps: null,
+        findings
+      };
+    }
+    if (op === 4) {
+      findings.push({
+        id: "DRN-013",
+        severity: hasSigner ? "HIGH" : "CRITICAL",
+        points: hasSigner ? 35 : 60,
+        title: "Raydium AMM LP Withdrawal",
+        detail: `Raydium AMM v4 withdraw LP instruction (${bytes.length}B, ${accts.length} accts). Verify LP destination before signing.`
+      });
+      return { decoded: true, opaque: false, action: "RaydiumAMM::WithdrawLP", detail: findings[0].detail, findings };
+    }
+    findings.push({
+      id: "DRN-007",
+      severity: "HIGH",
+      points: 35,
+      title: `Opaque / Undecoded Trusted DEX Instruction (${progInfo.name})`,
+      detail: `Trusted program ${progInfo.name} received unrecognized opcode ${op} (${bytes.length}B, ${accts.length} accts) — fail-closed.`
+    });
+    return { decoded: false, opaque: true, reason: "undecodable_raydium_amm", action: "RaydiumAMM::OpaqueInstruction", detail: findings[0].detail, findings };
+  }
+
+  // Raydium CLMM, Orca Whirlpool, Meteora DLMM (Anchor 8-byte discriminators)
+  const disc = bytes.length >= 8 ? hexSlice(bytes, 8) : "";
+  if (LP_WITHDRAW_DISCS.has(disc)) {
+    findings.push({
+      id: "DRN-013",
+      severity: hasSigner ? "HIGH" : "CRITICAL",
+      points: hasSigner ? 35 : 60,
+      title: `DEX Liquidity Removal / Position Close (${progInfo.name})`,
+      detail: `${progInfo.name} liquidity withdrawal or position close (disc=${disc}, ${accts.length} accts). Verify proceeds destination before signing.`
+    });
+    return { decoded: true, opaque: false, action: `${progInfo.name.replace(/\s+/g, "")}::WithdrawOrClosePosition`, detail: findings[0].detail, findings };
+  }
+  const isMeteora = programId === METEORA_DLMM_PROGRAM;
+  const isOrcaTwoHop = disc === "c360ed6c44a2dbe6";
+  const isSwapDisc = isMeteora
+    ? METEORA_SWAP_DISCS.has(disc)
+    : isOrcaTwoHop
+      ? programId === ORCA_WHIRLPOOL_PROGRAM
+      : CLMM_SWAP_DISCS.has(disc);
+  const minBytes = isMeteora ? 24 : isOrcaTwoHop ? 59 : 41;
+  const minAccts = isMeteora ? 14 : 10;
+  const flagOff = isOrcaTwoHop ? 24 : 40;
+  if (isSwapDisc && bytes.length >= minBytes && accts.length >= minAccts) {
+    const badBoolFlag = !isMeteora && (bytes[flagOff] > 1 || (isOrcaTwoHop && (bytes[25] > 1 || bytes[26] > 1)));
+    if (badBoolFlag) {
+      findings.push({
+        id: "DRN-007",
+        severity: "HIGH",
+        points: 35,
+        title: `Opaque / Malformed ${progInfo.name} Swap Flag`,
+        detail: `${progInfo.name} swap carries non-boolean direction/input flag byte (${bytes[flagOff]}) — fail-closed.`
+      });
+      return { decoded: false, opaque: true, reason: "malformed_clmm_flag", action: `${progInfo.name.replace(/\s+/g, "")}::OpaqueInstruction`, detail: findings[0].detail, findings };
+    }
+    const a1 = readU64LE(bytes, 8);
+    const a2 = readU64LE(bytes, 16);
+    const isExactIn = isMeteora ? true : bytes[flagOff] === 1;
+    const inAmt = isExactIn ? a1 : a2;
+    const minOut = isExactIn ? a2 : a1;
+    if (!hasSigner) {
+      findings.push({
+        id: "DRN-009",
+        severity: "CRITICAL",
+        points: 60,
+        title: `${progInfo.name} Swap Authority Not a Signer`,
+        detail: `Decoded ${progInfo.name} swap lacks a transaction signer.`
+      });
+    }
+    if (inAmt >= UNLIMITED_APPROVE_THRESHOLD || isDustMinOut(inAmt, minOut)) {
+      findings.push({
+        id: "DRN-010",
+        severity: "CRITICAL",
+        points: 60,
+        title: `Unbounded ${progInfo.name} Swap (in=${inAmt.toString()}, minOut=${minOut.toString()})`,
+        detail: `${progInfo.name} ${isExactIn ? "exact-in" : "exact-out"} swap sets zero/dust output threshold or max-like input amount.`
+      });
+    }
+    return {
+      decoded: true,
+      opaque: false,
+      action: `${progInfo.name.replace(/\s+/g, "")}::Swap`,
+      detail: `${progInfo.name} swap in=${inAmt.toString()} minOut=${minOut.toString()}`,
+      inAmountRaw: inAmt.toString(),
+      minOutRaw: minOut.toString(),
+      slippageBps: null,
+      findings
+    };
+  }
+  findings.push({
+    id: "DRN-007",
+    severity: "HIGH",
+    points: 35,
+    title: `Opaque / Undecoded Trusted DEX Instruction (${progInfo.name})`,
+    detail: `Trusted DEX ${progInfo.name} received undecodable or truncated payload (${bytes.length}B, ${accts.length} accts, disc=${disc || "none"}) — fail-closed.`
+  });
+  return { decoded: false, opaque: true, reason: "undecodable_dex_instruction", action: `${progInfo.name.replace(/\s+/g, "")}::OpaqueInstruction`, detail: findings[0].detail, findings };
+}
 
 const AUTHORITY_TYPES = Object.freeze({
   0: "MintTokens",
@@ -85,8 +388,11 @@ export function extractDecodedOutflow(decoded) {
   const solTransfers = [];
   const tokenTransfers = [];
   const unknownPrograms = [];
+  const opaqueDexInstructions = [];
+  const decodedDexSwaps = [];
   const programs = [];
   const unparsedSystemOpcodes = [];
+  let unresolvedAltRefs = 0;
   const KNOWN_SYSTEM_OPCODES = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
   for (const ix of decoded?.instructions || []) {
@@ -95,6 +401,24 @@ export function extractDecodedOutflow(decoded) {
     if (!programs.includes(ix.programId)) programs.push(ix.programId);
     if (!(info && info.trusted) && !unknownPrograms.includes(ix.programId)) unknownPrograms.push(ix.programId);
     if (ix.programId !== COMPUTE_BUDGET_PROGRAM) nonBudgetIx += 1;
+    if (String(ix.programId || "").startsWith("ALT_INDEX_") || (ix.accounts || []).some((a) => String(a || "").startsWith("ALT_INDEX_"))) {
+      unresolvedAltRefs += 1;
+    }
+    if (TRUSTED_DEX_PROGRAMS.has(ix.programId)) {
+      const dexDec = decodeDexInstruction(ix.programId, data, ix.accounts || [], signers);
+      if (dexDec.opaque) {
+        opaqueDexInstructions.push({ index: ix.index, programId: ix.programId, reason: dexDec.reason || "opaque" });
+      } else if (dexDec.decoded && dexDec.inAmountRaw !== undefined) {
+        decodedDexSwaps.push({
+          index: ix.index,
+          programId: ix.programId,
+          action: dexDec.action,
+          inAmountRaw: dexDec.inAmountRaw,
+          minOutRaw: dexDec.minOutRaw,
+          slippageBps: dexDec.slippageBps ?? null
+        });
+      }
+    }
 
     if (ix.programId === COMPUTE_BUDGET_PROGRAM && data.length >= 1) {
       if (data[0] === 2 && data.length >= 5) cuLimit = BigInt(readU32LE(data, 1));
@@ -196,7 +520,7 @@ export function extractDecodedOutflow(decoded) {
         destination: ix.accounts[2] || null,
         authority: ix.accounts[3] || null,
         amountRaw: amount.toString(),
-        decimals: data[18]
+        decimals: data[10]
       });
     } else if (ix.programId === TOKEN_2022_PROGRAM && data.length >= 2 && data[0] === 26 && (data[1] === 2 || data[1] === 3)) {
       tokenTransfers.push({
@@ -253,6 +577,9 @@ export function extractDecodedOutflow(decoded) {
     priorityFeeLamports: priorityFee.toString(),
     signatureFeeLamports: signatureFee.toString(),
     unknownPrograms,
+    opaqueDexInstructions,
+    decodedDexSwaps,
+    unresolvedAltRefs,
     programs,
     unparsedSystemOpcodes
   };
@@ -615,18 +942,25 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
       if (lamports >= 500_000_000n) {
         findings.push({ id: "DRN-006", severity: lamports >= 2_000_000_000n ? "CRITICAL" : "HIGH", points: lamports >= 2_000_000_000n ? 60 : 35, title: `Large SOL Outflow via CreateAccount (${sol.toFixed(2)} SOL)`, detail });
       }
-      if (!KNOWN_PROGRAMS[owner]) {
-        findings.push({ id: "DRN-002", severity: "HIGH", points: 35, title: "CreateAccount Owned by Unverified Program", detail: `Creates funded account ${shortAddr(ix.accounts[1])} assigned to non-allowlisted program ${shortAddr(owner)}.` });
+      if (!CREATE_ACCOUNT_SAFE_OWNERS.has(owner)) {
+        findings.push({ id: "DRN-002", severity: "HIGH", points: 35, title: "CreateAccount Owned by Non-System/Token Program", detail: `Creates funded account ${shortAddr(ix.accounts[1])} assigned to program ${shortAddr(owner)} outside safe system/token owners.` });
       }
     } else if (disc === 3 && data.length >= 44) {
       action = "System::CreateAccountWithSeed";
       detail = `CreateAccountWithSeed ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[1])}`;
       findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: "System::CreateAccountWithSeed SOL Outflow", detail });
+    } else if (disc === 4) {
+      action = "System::AdvanceNonceAccount";
+      detail = `Durable nonce advance on ${shortAddr(ix.accounts[0] || "unknown")} — signature never expires via blockhash timeout`;
+      findings.push({ id: "DRN-002", severity: "MEDIUM", points: 20, title: "Durable Nonce Transaction (System::AdvanceNonceAccount)", detail });
     } else if (disc === 5 && data.length >= 12) {
-      const sol = Number(readU64LE(data, 4)) / 1e9;
+      const lam = readU64LE(data, 4);
+      const sol = Number(lam) / 1e9;
       action = "System::WithdrawNonceAccount";
       detail = `Withdraw ${sol.toFixed(4)} SOL from nonce ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[1])}`;
-      if (sol >= 0.5) findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Nonce Account SOL Withdrawal (${sol.toFixed(2)} SOL)`, detail });
+      if (lam >= SEEDED_SOL_WARN_LAMPORTS || (lam > 0n && ix.accounts[0] && ix.accounts[0] !== feePayer)) {
+        findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `Nonce Account SOL Withdrawal (${sol.toFixed(2)} SOL)`, detail });
+      }
     } else if (disc === 6) {
       if (data.length < 36) {
         action = "System::InitializeNonceAccount(Truncated)";
@@ -654,10 +988,11 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
       detail = `Reassign ownership of ${shortAddr(ix.accounts[0])} via AssignWithSeed`;
       findings.push({ id: "DRN-002", severity: "CRITICAL", points: 55, title: "Wallet Ownership Hijack (System::AssignWithSeed)", detail });
     } else if (disc === 11 && data.length >= 12) {
-      const sol = Number(readU64LE(data, 4)) / 1e9;
+      const lam = readU64LE(data, 4);
+      const sol = Number(lam) / 1e9;
       action = "System::TransferWithSeed";
       detail = `TransferWithSeed ${sol.toFixed(4)} SOL -> ${shortAddr(ix.accounts[2] || ix.accounts[1])}`;
-      if (sol >= 0.5) findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `SOL Outflow via TransferWithSeed (${sol.toFixed(2)} SOL)`, detail });
+      if (lam >= SEEDED_SOL_WARN_LAMPORTS) findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: `SOL Outflow via TransferWithSeed (${sol.toFixed(2)} SOL)`, detail });
     } else if (disc === 1) {
       const newOwner = data.length >= 36 ? encodeBase58(data.subarray(4, 36)) : "TRUNCATED";
       action = "System::Assign";
@@ -678,10 +1013,19 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
       const sol = Number(lamports) / 1e9;
       const from = ix.accounts[0];
       const to = ix.accounts[1];
+      const isAltHidden = String(from || "").startsWith("ALT_INDEX_") || String(to || "").startsWith("ALT_INDEX_");
       const isCosignerDrain = Boolean(from && to && from !== to && from !== feePayer && (signers.size === 0 || signers.has(from)));
       action = "System::Transfer";
       detail = `Transfer ${sol.toFixed(4)} SOL from ${shortAddr(from)} -> ${shortAddr(to)}`;
-      if (isCosignerDrain && lamports > 0n) {
+      if (isAltHidden && lamports > 0n) {
+        findings.push({
+          id: "DRN-006",
+          severity: lamports >= LARGE_SOL_LAMPORTS ? "HIGH" : "MEDIUM",
+          points: lamports >= LARGE_SOL_LAMPORTS ? 35 : 20,
+          title: `Hidden ALT Native SOL Outflow (${sol.toFixed(2)} SOL)`,
+          detail: `Transfers ${sol.toFixed(4)} SOL using unresolved v0 Address Lookup Table account(s) (${from} -> ${to}). Resolve ALT and simulate before signing.`
+        });
+      } else if (isCosignerDrain && lamports > 0n) {
         findings.push({
           id: "DRN-006",
           severity: lamports >= LARGE_SOL_LAMPORTS ? "HIGH" : "MEDIUM",
@@ -781,36 +1125,55 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
       }
     } else if ((op === 3 && data.length >= 9) || (op === 12 && data.length >= 10)) {
       const amount = data.length >= 9 ? readU64LE(data, 1) : 0n;
+      const mint = op === 12 ? ix.accounts[1] || null : null;
+      const decimals = op === 12 ? data[9] : null;
       const dest = ix.accounts[op === 12 ? 2 : 1] || "unknown";
       const authority = ix.accounts[op === 12 ? 3 : 2] || null;
       action = op === 12 ? `${prefix}::TransferChecked` : `${prefix}::Transfer`;
       detail = `Transfer raw ${amount.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(dest)}`;
-      // v1.4.7 P0-2: flag EVERY nonzero token transfer to a distinct destination (incl. co-signer authority!)
+      // v1.6.0 (R-13/EV-24): value-aware severity — verified >= $1,000 or >= 10^10 raw units escalates to CRITICAL BLOCK
       if (amount > 0n && dest !== ix.accounts[0]) {
         const isCosigner = Boolean(authority && feePayer && authority !== feePayer);
+        const estUsd = estimateKnownTokenUsd(mint, amount, decimals);
+        const isCriticalUsd = estUsd !== null && estUsd >= 1000;
+        const isCriticalRaw = op === 3 && amount >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
+        const sev = isCriticalUsd || isCriticalRaw ? "CRITICAL" : "MEDIUM";
+        const pts = isCriticalUsd ? 60 : isCriticalRaw ? 50 : 20;
+        const usdTag = estUsd !== null ? ` (~$${estUsd.toFixed(2)})` : "";
         findings.push({
           id: "DRN-006",
-          severity: "MEDIUM",
-          points: 20,
-          title: isCosigner ? `SPL Token Outflow via Co-Signer (${action})` : `SPL Token Outflow (${action})`,
-          detail: `Transfers raw ${amount.toString()} token units from ${shortAddr(ix.accounts[0])} to ${shortAddr(dest)}${isCosigner ? ` (authority ${shortAddr(authority)})` : ""}. Verify recipient and token mint before signing.`
+          severity: sev,
+          points: pts,
+          title: isCriticalUsd
+            ? `Large Verified-Value Token Outflow${usdTag} (${action})`
+            : isCriticalRaw
+              ? `High-Magnitude Raw SPL Token Outflow (${action})`
+              : isCosigner
+                ? `SPL Token Outflow via Co-Signer (${action})`
+                : `SPL Token Outflow (${action})`,
+          detail: `Transfers raw ${amount.toString()} token units${usdTag} from ${shortAddr(ix.accounts[0])} to ${shortAddr(dest)}${isCosigner ? ` (authority ${shortAddr(authority)})` : ""}. Verify recipient and token mint before signing.`
         });
       }
     } else if (ix.programId === TOKEN_2022_PROGRAM && op === 26 && data.length >= 2) {
       const sub = data[1];
       if (sub === 1 && data.length >= 19) {
         const amount = readU64LE(data, 2);
+        const mint = ix.accounts[1] || null;
+        const decimals = data[10];
         const dest = ix.accounts[2] || "unknown";
         const authority = ix.accounts[3] || null;
         action = "Token2022::TransferCheckedWithFee";
         detail = `TransferCheckedWithFee raw ${amount.toString()} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(dest)}`;
         if (amount > 0n && dest !== ix.accounts[0]) {
+          const estUsd = estimateKnownTokenUsd(mint, amount, decimals);
+          const isCriticalUsd = estUsd !== null && estUsd >= 1000;
+          const usdTag = estUsd !== null ? ` (~$${estUsd.toFixed(2)})` : "";
           findings.push({
             id: "DRN-006",
-            severity: "MEDIUM",
-            points: 20,
-            title: "Token-2022 Fee-Bearing Outflow (TransferCheckedWithFee)",
-            detail: `Transfers raw ${amount.toString()} Token-2022 units from ${shortAddr(ix.accounts[0])} to ${shortAddr(dest)}${authority ? ` (authority ${shortAddr(authority)})` : ""}. Verify recipient, mint, and transfer fee before signing.`
+            severity: isCriticalUsd ? "CRITICAL" : "MEDIUM",
+            points: isCriticalUsd ? 60 : 20,
+            title: isCriticalUsd ? `Large Token-2022 Fee-Bearing Outflow${usdTag}` : "Token-2022 Fee-Bearing Outflow (TransferCheckedWithFee)",
+            detail: `Transfers raw ${amount.toString()} Token-2022 units${usdTag} from ${shortAddr(ix.accounts[0])} to ${shortAddr(dest)}${authority ? ` (authority ${shortAddr(authority)})` : ""}. Verify recipient, mint, and transfer fee before signing.`
           });
         }
       } else if (sub === 2 || sub === 3) {
@@ -823,8 +1186,12 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
         findings.push({ id: "DRN-001", severity: "HIGH", points: 35, title: "Token-2022 Transfer Fee Rate Change (SetTransferFee)", detail });
       } else if (sub === 1 && data.length < 19) {
         action = "Token2022::TruncatedTransferCheckedWithFee";
-        detail = `Truncated Token-2022 TransferCheckedWithFee (${data.length}B < 19B) — fail-closed review required`;
-        findings.push({ id: "DRN-006", severity: "HIGH", points: 35, title: "Truncated Token-2022 TransferCheckedWithFee", detail });
+        const partialAmt = data.length >= 10 ? readU64LE(data, 2) : 0n;
+        const partialDec = data.length >= 11 ? data[10] : 6;
+        const estUsd = estimateKnownTokenUsd(ix.accounts[1] || null, partialAmt, partialDec);
+        const isCrit = estUsd !== null && estUsd >= 1000;
+        detail = `Truncated Token-2022 TransferCheckedWithFee (${data.length}B < 19B)${estUsd !== null ? ` (~$${estUsd.toFixed(2)})` : ""} — fail-closed review required`;
+        findings.push({ id: "DRN-006", severity: isCrit ? "CRITICAL" : "HIGH", points: isCrit ? 60 : 35, title: isCrit ? "Large Truncated Token-2022 TransferCheckedWithFee" : "Truncated Token-2022 TransferCheckedWithFee", detail });
       } else if (sub === 0) {
         action = "Token2022::InitializeTransferFeeConfig";
         detail = `Configure Token-2022 transfer fee on ${shortAddr(ix.accounts[0])}`;
@@ -923,14 +1290,24 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set()) {
       }
     }
   }
-  // 4. Unknown / Unverified custom program
+  // 4. R-12: Instruction-level decoder for all 5 trusted DEX programs (no opaque allowlist bypass!)
+  else if (TRUSTED_DEX_PROGRAMS.has(ix.programId)) {
+    const dexRes = decodeDexInstruction(ix.programId, data, ix.accounts || [], signers);
+    action = dexRes.action;
+    detail = dexRes.detail;
+    findings.push(...dexRes.findings);
+  }
+  // 5. Unknown / Unverified custom program (or unresolved ALT program index)
   else if (!progInfo.trusted) {
+    const isAltProg = String(ix.programId || "").startsWith("ALT_INDEX_");
     findings.push({
       id: "DRN-007",
-      severity: "MEDIUM",
-      points: 15,
-      title: `Unverified Program Invocation (${progInfo.name})`,
-      detail: `Transaction invokes non-allowlisted program ${shortAddr(ix.programId)}. Verify program upgrade authority and source before signing.`
+      severity: isAltProg ? "HIGH" : "MEDIUM",
+      points: isAltProg ? 35 : 15,
+      title: isAltProg ? `Unresolved ALT Program Invocation (${ix.programId})` : `Unverified Program Invocation (${progInfo.name})`,
+      detail: isAltProg
+        ? `Transaction invokes a program hidden inside an unresolved v0 Address Lookup Table (${ix.programId}). Resolve ALT before signing.`
+        : `Transaction invokes non-allowlisted program ${shortAddr(ix.programId)}. Verify program upgrade authority and source before signing.`
     });
   }
 
@@ -1018,15 +1395,21 @@ function analyzeParsedInstruction(ix, feePayer) {
       detail = `Token ${t} on ${shortAddr(info.source || info.account)}`;
       ixFindings.push({ id: t === "freezeAccount" ? "DRN-001" : "DRN-006", severity: "HIGH", points: 35, title: `Token Control/Sweep (${t})`, detail });
     } else if ((t === "transfer" || t === "transferChecked" || t === "transferCheckedWithFee") && TOKEN_PROGRAMS.has(programId)) {
-      const amtStr = String(info.amount || info.tokenAmount?.uiAmountString || info.tokenAmount?.amount || "0");
+      const rawAmtStr = String(info.tokenAmount?.amount || info.amount || "0");
+      const amtStr = String(info.tokenAmount?.uiAmountString || info.amount || info.tokenAmount?.amount || "0");
+      const dec = Number.isInteger(info.tokenAmount?.decimals) ? info.tokenAmount.decimals : null;
       const dest = info.destination || "unknown";
       detail = `Token ${t} ${amtStr} -> ${shortAddr(dest)}`;
+      let rawBig = 0n;
+      try { rawBig = /^\d+$/.test(rawAmtStr) ? BigInt(rawAmtStr) : 0n; } catch {}
       if (amtStr !== "0" && dest !== info.source) {
+        const estUsd = estimateKnownTokenUsd(info.mint || null, rawBig, dec);
+        const isCrit = (estUsd !== null && estUsd >= 1000) || (estUsd === null && rawBig >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS);
         ixFindings.push({
           id: "DRN-006",
-          severity: "MEDIUM",
-          points: 20,
-          title: `SPL Token Outflow (${t})`,
+          severity: isCrit ? "CRITICAL" : "MEDIUM",
+          points: isCrit ? 60 : 20,
+          title: isCrit ? `Large Token Outflow${estUsd !== null ? ` (~$${estUsd.toFixed(2)})` : ""} (${t})` : `SPL Token Outflow (${t})`,
           detail: `Transfers ${amtStr} token units to ${shortAddr(dest)}. Verify recipient before signing.`
         });
       }
@@ -1156,12 +1539,26 @@ function finalizeFirewallReport({
   const allowSign = verdict === "SAFE" && dedup.length === 0 && instructions.length > 0;
 
   const digestInput = JSON.stringify({
-    v: VERSION,
-    source,
     verdict,
     score,
-    feePayer,
-    ids: dedup.map((d) => d.id)
+    feePayer: feePayer || null,
+    ids: dedup.map((d) => d.id),
+    solOutLamports: decodedOutflow?.solOutLamports ?? null,
+    signatureFeeLamports: decodedOutflow?.signatureFeeLamports ?? null,
+    priorityFeeLamports: decodedOutflow?.priorityFeeLamports ?? null,
+    recipients: Array.isArray(decodedOutflow?.recipients) ? decodedOutflow.recipients : [],
+    unknownPrograms: Array.isArray(decodedOutflow?.unknownPrograms) ? decodedOutflow.unknownPrograms : [],
+    unparsedSystemOpcodes: Array.isArray(decodedOutflow?.unparsedSystemOpcodes) ? decodedOutflow.unparsedSystemOpcodes : [],
+    unresolvedAltRefs: Number(decodedOutflow?.unresolvedAltRefs || 0),
+    opaqueDexInstructions: Array.isArray(decodedOutflow?.opaqueDexInstructions)
+      ? decodedOutflow.opaqueDexInstructions.map((o) => [o?.index ?? null, o?.programId ?? null, o?.reason ?? null])
+      : [],
+    tokenTransfers: Array.isArray(decodedOutflow?.tokenTransfers)
+      ? decodedOutflow.tokenTransfers.map((t) => [t?.kind ?? null, t?.source ?? null, t?.mint ?? null, t?.destination ?? null, t?.amountRaw ?? null, t?.decimals ?? null])
+      : [],
+    decodedDexSwaps: Array.isArray(decodedOutflow?.decodedDexSwaps)
+      ? decodedOutflow.decodedDexSwaps.map((s) => [s?.index ?? null, s?.programId ?? null, s?.action ?? null, s?.inAmountRaw ?? null, s?.minOutRaw ?? null, s?.slippageBps ?? null])
+      : []
   });
   const firewallDigest = createHash("sha256").update(digestInput).digest("hex").slice(0, 16);
 
@@ -1199,7 +1596,18 @@ function finalizeFirewallReport({
 /**
  * Inspect a raw Base64 Solana transaction (unsigned or signed) with optional live RPC simulation.
  */
-export async function inspectRawTransactionBase64(base64Tx, { simulate = false, rpcUrl, simulationFixture = null } = {}) {
+function decodeCompiledInnerData(raw) {
+  if (raw instanceof Uint8Array) return raw;
+  const s = String(raw || "").trim();
+  if (!s) return new Uint8Array(0);
+  if (/[+/=]/.test(s)) {
+    try { return Uint8Array.from(Buffer.from(s, "base64")); } catch {}
+  }
+  try { return decodeBase58(s); } catch {}
+  try { return Uint8Array.from(Buffer.from(s, "base64")); } catch { return new Uint8Array(0); }
+}
+
+export async function inspectRawTransactionBase64(base64Tx, { simulate = false, resolveAlt = false, rpcUrl, simulationFixture = null } = {}) {
   const clean = String(base64Tx || "").trim().replace(/\s+/g, "");
   if (clean.length > 4096) {
     throw new Error("Transaction input exceeds 4096 characters");
@@ -1234,6 +1642,37 @@ export async function inspectRawTransactionBase64(base64Tx, { simulate = false, 
     throw new Error("Decoded transaction contains zero instructions (malformed wire bytes)");
   }
 
+  // R-15: Optionally resolve v0 Address Lookup Tables on live RPC before analyzing instructions
+  let resolvedAltKeys = [];
+  let altResolutionFailed = false;
+  if (decoded.addressTableLookups.length > 0 && (simulate || resolveAlt) && !simulationFixture) {
+    const writableResolved = [];
+    const readonlyResolved = [];
+    for (const lut of decoded.addressTableLookups) {
+      const tbl = await fetchAddressLookupTableRpc(lut.tableKey, { rpcUrl });
+      if (!tbl.ok) {
+        altResolutionFailed = true;
+        break;
+      }
+      for (const idx of lut.writableIndexes || []) {
+        if (!tbl.addresses[idx]) { altResolutionFailed = true; break; }
+        writableResolved.push(tbl.addresses[idx]);
+      }
+      for (const idx of lut.readonlyIndexes || []) {
+        if (!tbl.addresses[idx]) { altResolutionFailed = true; break; }
+        readonlyResolved.push(tbl.addresses[idx]);
+      }
+    }
+    if (!altResolutionFailed) {
+      resolvedAltKeys = [...writableResolved, ...readonlyResolved];
+      const fullKeys = [...decoded.accountKeys, ...resolvedAltKeys];
+      for (const ix of decoded.instructions) {
+        if (fullKeys[ix.programIdIndex]) ix.programId = fullKeys[ix.programIdIndex];
+        ix.accounts = (ix.accountIndices || []).map((idx) => fullKeys[idx] || `ALT_INDEX_${idx}`);
+      }
+    }
+  }
+
   const signers = new Set(decoded.accountKeys.slice(0, decoded.header?.numRequiredSignatures || 1));
   const analyzedIxs = [];
   const findings = [];
@@ -1242,45 +1681,68 @@ export async function inspectRawTransactionBase64(base64Tx, { simulate = false, 
     analyzedIxs.push(res);
     findings.push(...res.findings);
   }
-  const decodedOutflowPre = extractDecodedOutflow(decoded);
-  if (BigInt(decodedOutflowPre.solOutLamports) >= LARGE_SOL_LAMPORTS && !findings.some((f) => f.id === "DRN-006")) {
+  const decodedOutflow = extractDecodedOutflow(decoded);
+  if (BigInt(decodedOutflow.solOutLamports) >= LARGE_SOL_LAMPORTS && !findings.some((f) => f.id === "DRN-006")) {
     findings.push({
       id: "DRN-006",
       severity: "MEDIUM",
       points: 20,
-      title: `Cumulative Native SOL Outflow (${decodedOutflowPre.solOutSol.toFixed(2)} SOL across ${decodedOutflowPre.solTransfers.length} transfer(s))`,
-      detail: `Aggregate native SOL outflow of ${decodedOutflowPre.solOutSol.toFixed(4)} SOL across multiple instructions exceeds 1.0 SOL threshold.`
+      title: `Cumulative Native SOL Outflow (${decodedOutflow.solOutSol.toFixed(2)} SOL across ${decodedOutflow.solTransfers.length} transfer(s))`,
+      detail: `Aggregate native SOL outflow of ${decodedOutflow.solOutSol.toFixed(4)} SOL across multiple instructions exceeds 1.0 SOL threshold.`
     });
   }
   if (decoded.addressTableLookups.length > 0) {
+    const hasUnresolvedRefs = decodedOutflow.unresolvedAltRefs > 0 || altResolutionFailed;
     findings.push({
       id: "DRN-007",
-      severity: "MEDIUM",
-      points: 15,
-      title: `Versioned v0 Address Lookup Table (${decoded.addressTableLookups.length} ALT)`,
-      detail: `Transaction resolves hidden accounts via ${decoded.addressTableLookups.length} Address Lookup Table(s). Always simulate before signing.`
+      severity: hasUnresolvedRefs ? "HIGH" : "MEDIUM",
+      points: hasUnresolvedRefs ? 35 : 15,
+      title: hasUnresolvedRefs
+        ? `Unresolved v0 Address Lookup Table (${decoded.addressTableLookups.length} ALT, ${decodedOutflow.unresolvedAltRefs} hidden ref(s))`
+        : `Versioned v0 Address Lookup Table (${decoded.addressTableLookups.length} ALT)`,
+      detail: hasUnresolvedRefs
+        ? `Transaction references unresolved account(s) via ${decoded.addressTableLookups.length} Address Lookup Table(s). Resolve ALT and simulate before signing.`
+        : `Transaction resolves hidden accounts via ${decoded.addressTableLookups.length} Address Lookup Table(s). Always simulate before signing.`
     });
   }
 
-  const decodedOutflow = extractDecodedOutflow(decoded);
   let simulation = { executed: false, err: null, computeUnitsConsumed: null };
   if (simulate || simulationFixture) {
-    // v1.4.0: watch the fee payer + every decoded token source so post-simulation state can be diffed.
-    const watch = [decoded.feePayer, ...decodedOutflow.tokenTransfers.map((t) => t.source)]
-      .filter((a, i, arr) => a && !String(a).startsWith("ALT_INDEX_") && arr.indexOf(a) === i)
-      .slice(0, 12);
+    // R-14: watch feePayer + decoded token sources + fixture pre-accounts + non-program static accounts + live signer ATAs
+    const watchSet = [];
+    const addWatch = (addr) => {
+      if (!addr || typeof addr !== "string") return;
+      if (addr.startsWith("ALT_INDEX_") || KNOWN_PROGRAMS[addr]) return;
+      if (!watchSet.includes(addr)) watchSet.push(addr);
+    };
+    addWatch(decoded.feePayer);
+    for (const t of decodedOutflow.tokenTransfers) addWatch(t.source);
     let preRows = null;
     let simRes;
     if (simulationFixture) {
       preRows = Array.isArray(simulationFixture.pre) ? simulationFixture.pre : [];
+      for (const r of preRows) addWatch(r?.address);
       simRes = { ok: true, value: simulationFixture.value || null, endpoint: simulationFixture.label || "offline-fixture", latencyMs: 0 };
     } else {
-      const preRes = await fetchPreSimulationAccounts(watch, { rpcUrl });
+      for (const k of decoded.accountKeys) addWatch(k);
+      const ownerAtas = await fetchOwnerTokenAccountsRpc(decoded.feePayer, { rpcUrl, limit: 16 });
+      if (ownerAtas.ok) {
+        for (const a of ownerAtas.accounts) addWatch(a.address);
+      }
+      const watchList = watchSet.slice(0, 32);
+      const preRes = await fetchPreSimulationAccounts(watchList, { rpcUrl });
       preRows = preRes.ok ? preRes.accounts : null;
-      simRes = await simulateTransactionRpc(clean, { rpcUrl, accountAddresses: watch, innerInstructions: true });
+      simRes = await simulateTransactionRpc(clean, { rpcUrl, accountAddresses: watchList, innerInstructions: true });
     }
+    const watch = watchSet.slice(0, 32);
     if (simRes.ok && simRes.value) {
       const v = simRes.value;
+      const loadedKeys = [
+        ...decoded.accountKeys,
+        ...resolvedAltKeys,
+        ...(Array.isArray(v.loadedAddresses?.writable) ? v.loadedAddresses.writable : []),
+        ...(Array.isArray(v.loadedAddresses?.readonly) ? v.loadedAddresses.readonly : [])
+      ];
       simulation = {
         executed: true,
         err: v.err || null,
@@ -1300,13 +1762,33 @@ export async function inspectRawTransactionBase64(base64Tx, { simulate = false, 
           detail: `Solana RPC simulateTransaction returned error: ${JSON.stringify(v.err)}`
         });
       }
-      // Inner (CPI) instructions returned by simulation run through the same drainer rules.
+      // R-14: Inner (CPI) instructions — decode BOTH jsonParsed AND live-RPC compiled innerInstructions!
       for (const grp of Array.isArray(v.innerInstructions) ? v.innerInstructions : []) {
         for (const ix of grp.instructions || []) {
           simulation.innerInstructionCount += 1;
-          const res = analyzeParsedInstruction(ix, decoded.feePayer);
-          for (const f of res.ixFindings) {
-            findings.push({ ...f, title: `[CPI] ${f.title}`, detail: `[CPI via instruction #${grp.index}] ${f.detail}` });
+          if (ix && typeof ix.programIdIndex === "number" && !ix.parsed) {
+            const cPid = loadedKeys[ix.programIdIndex] || `ALT_INDEX_${ix.programIdIndex}`;
+            const cAccts = (Array.isArray(ix.accounts) ? ix.accounts : []).map((idx) => loadedKeys[idx] || `ALT_INDEX_${idx}`);
+            const cData = decodeCompiledInnerData(ix.data);
+            const cRes = analyzeCompiledInstruction({ index: grp.index, programId: cPid, accounts: cAccts, data: cData }, decoded.feePayer, signers);
+            for (const f of cRes.findings) {
+              const escalated = f.id === "DRN-006" && f.severity === "MEDIUM" ? { ...f, severity: "HIGH", points: 35 } : f;
+              findings.push({ ...escalated, title: `[CPI] ${escalated.title}`, detail: `[CPI via instruction #${grp.index}] ${escalated.detail}` });
+            }
+            if (cRes.findings.length === 0 && cData.length > 0 && !KNOWN_PROGRAMS[cPid]?.trusted) {
+              findings.push({
+                id: "DRN-008",
+                severity: "HIGH",
+                points: 35,
+                title: `[CPI] Unverified Compiled Inner Instruction (${shortAddr(cPid)})`,
+                detail: `[CPI via instruction #${grp.index}] Compiled inner instruction invoked ${cPid} (${cData.length}B).`
+              });
+            }
+          } else {
+            const res = analyzeParsedInstruction(ix, decoded.feePayer);
+            for (const f of res.ixFindings) {
+              findings.push({ ...f, title: `[CPI] ${f.title}`, detail: `[CPI via instruction #${grp.index}] ${f.detail}` });
+            }
           }
         }
       }
@@ -1328,6 +1810,14 @@ export async function inspectRawTransactionBase64(base64Tx, { simulate = false, 
       }
     } else {
       simulation = { executed: false, error: simRes.error || "RPC simulation unavailable" };
+      // R-14: Fail-closed when requested simulation fails — never let dead RPC return SAFE
+      findings.push({
+        id: "DRN-008",
+        severity: "MEDIUM",
+        points: 20,
+        title: "Pre-Sign Simulation Unavailable (Fail-Closed)",
+        detail: `Requested RPC simulation failed (${simRes.error || "unavailable"}) — cannot verify hidden CPI balance deltas.`
+      });
     }
   }
 

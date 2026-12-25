@@ -374,9 +374,11 @@ export function evaluatePolicy(report, policy) {
   }
 
   if ("minLiquidityUsd" in p) {
-    const liq = num(report?.pools?.totalLiquidityUsd) ?? 0;
+    const totalLiq = num(report?.pools?.totalLiquidityUsd);
+    const topLiq = num(report?.pools?.topPoolLiquidityUsd);
+    const liq = topLiq !== null && totalLiq !== null ? Math.min(totalLiq, topLiq) : (topLiq ?? totalLiq ?? 0);
     if (liq < p.minLiquidityUsd) {
-      addViolation("minLiquidityUsd", `>= ${p.minLiquidityUsd}`, liq, `Total DEX liquidity ${fmtUsd(liq)} is below the minimum of ${fmtUsd(p.minLiquidityUsd)}.`);
+      addViolation("minLiquidityUsd", `>= ${p.minLiquidityUsd}`, liq, `Effective top-pool DEX liquidity ${fmtUsd(liq)} is below the minimum of ${fmtUsd(p.minLiquidityUsd)}.`);
     }
   }
 

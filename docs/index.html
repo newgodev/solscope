@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
-  <title>SolScope v1.5.0 — Live Solana Pre-Execution Firewall, Solscan L2 Radar, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
+  <title>SolScope v1.6.0 — Live Solana Pre-Execution Firewall, Solscan L2 Radar, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./live-styles.css" />
 </head>
@@ -14,7 +14,7 @@
       <div>
         <div class="brand-row">
           <span class="brand-title">SolScope</span>
-          <span class="ver-pill">v1.5.0 · Full-Stack Solana Pre-Execution Firewall + Solscan L2</span>
+          <span class="ver-pill">v1.6.0 · Full-Stack Solana Pre-Execution Firewall + Solscan L2</span>
         </div>
         <div class="brand-sub">Paste a mint. See Token-2022 traps, $1k/$10k exit cost, cabal clusters &amp; pre-sign drainers — then gate an AI agent's signer and export a SHA-256 audit bundle. Browser is zero-key; server-side Solscan Pro v2 + Birdeye Data cross-check when keys are set.</div>
       </div>
@@ -31,7 +31,7 @@
       <div class="kpi-card"><div class="kpi-k">Zero Runtime Deps</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
       <div class="kpi-card"><div class="kpi-k">5-State Transparency</div><div class="kpi-v">16 Rules</div><div class="kpi-s">Missing data = Unavailable (never faked as safe)</div></div>
       <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Policy</div><div class="kpi-v">10 Tools · Advisory</div><div class="kpi-s">Token-2022, Clusters, Tx Firewall, Policy Gate &amp; Audit Bundle</div></div>
-      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">400 / 400 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
+      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">445 / 445 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
     </section>
     <div class="partner-strip">
       <strong>Best Integration (Solscan Pro L2 Live):</strong> Browser RPC runs zero-key here · <strong>Solscan Pro v2 Level 2</strong> (<span class="mono">150M CU</span>: 2-hop CEX filter, Creator-Link, Trending Radar, 30D OHLCV) + <strong>Birdeye Data</strong> + <strong>10-Tool MCP</strong> run live on CLI/API &amp; ship SHA-256 verified mainnet proofs below (plus optional memory-only BYOK). Keyboard: <span class="mono">/</span> focus mint · <span class="mono">1–4</span> switch tabs · <span class="mono">Esc</span> close tour.
@@ -204,7 +204,7 @@
             <div class="analyst-list" id="resAnalystGaps"></div>
           </div>
         </div>
-        <div class="analyst-foot">Research telemetry only (SolScope v1.5.0 + Solscan Pro v2 Level 2 / Birdeye Data hybrid) - not financial advice.</div>
+        <div class="analyst-foot">Research telemetry only (SolScope v1.6.0 + Solscan Pro v2 Level 2 / Birdeye Data hybrid) - not financial advice.</div>
       </div>
 
 <div class="card" id="riskBreakdownCard">
@@ -506,16 +506,16 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.5.0 vs Ecosystem Tools</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.6.0 vs Ecosystem Tools</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Capability</th><th>SolScope v1.5.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
+            <thead><tr><th>Capability</th><th>SolScope v1.6.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
         <pre># Run everything locally with zero npm install (Node.js >= 20):
 git clone https://github.com/newgodev/solscope &amp;&amp; cd solscope
-npm test                                    # Automated deterministic test suite (400/400 tests, ~13s)
+npm test                                    # Automated deterministic test suite (445/445 tests, ~13s)
 npm start                                   # Dashboard + this UI at http://127.0.0.1:8797/live/
 node bin/solscope.js USDG                   # Live Token-2022 Configured vs Active TLV audit
 node bin/solscope.js clusters SOLC --mock   # Offline cabal fixture: 7 wallets -&gt; 3 groups (HHI +1,171)
@@ -554,7 +554,7 @@ node bin/solscope.js mcp                    # 10-tool compact AI Agent MCP serve
     </section>
 
     <footer class="foot">
-      SolScope v1.5.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice
+      SolScope v1.6.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice
     </footer>
   </div>
 

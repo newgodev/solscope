@@ -12,6 +12,8 @@ import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
 import { buildMarketInsights } from "./market-insights.js";
 import { buildMockClusterReport, buildWalletClusterGraph, enrichHoldersViaRpc } from "./cluster-engine.js";
 import { buildMicroscopeAlert } from "./microscope-adapter.js";
+import { evaluateLpSafety } from "./lp-verifier.js";
+import { MAJOR_QUOTE_MINTS } from "./risk-constants.js";
 import {
   fetchDexScreenerPools,
   fetchJupiterTokenMeta,
@@ -781,7 +783,10 @@ export function buildMockInspectionReport(mintOrSymbol) {
     slippage,
     risk,
     solscan,
-    signals
+    signals,
+    walletClusters: report.walletClusters,
+    transferHookProgram: report.transferHookProgram,
+    lpSafety: report.lpSafety
   });
   report.lazorkitGuard = evaluateLazorKitGuard(report, { amountUsd: 1000, action: "swap", preset: "agent-wallet" });
   report.birdeye = buildMockBirdeyeBundle(mint);
@@ -947,14 +952,48 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     priceChange24h: topPool?.priceChange24h ?? null
   };
 
+  // R-06: Compute major-quote top pool liquidity & earliest tokenAgeDays
+  const majorQuotePools = enrichedPools.filter((p) => !p.quoteAddress || MAJOR_QUOTE_MINTS.has(p.quoteAddress) || /^(SOL|WSOL|USDC|USDT|USDG|PYUSD|mSOL|JitoSOL|JLP)$/i.test(String(p.quoteSymbol || "")));
+  const majorTopPool = majorQuotePools[0] || topPool;
+  const pairTimestamps = enrichedPools.map((p) => Number(p.pairCreatedAt || 0)).filter((t) => Number.isFinite(t) && t > 1_500_000_000_000);
+  const tokenAgeDays = pairTimestamps.length > 0 ? Math.max(0, (Date.now() - Math.min(...pairTimestamps)) / 86_400_000) : null;
   const poolsSummary = {
     poolCount: enrichedPools.length,
     totalLiquidityUsd: Math.round(totalLiquidityUsd),
     totalVolume24hUsd: Math.round(totalVolume24hUsd),
-    topPoolLiquidityUsd: Math.round(topPool?.liquidityUsd || 0),
+    topPoolLiquidityUsd: Math.round(majorTopPool?.liquidityUsd || topPool?.liquidityUsd || 0),
+    majorQuotePoolCount: majorQuotePools.length,
+    tokenAgeDays: tokenAgeDays !== null ? Math.round(tokenAgeDays * 100) / 100 : null,
     topPoolDex: topPool?.dexId || null,
     topPools
   };
+
+  // R-05: Wire evaluateLpSafety from RugCheck markets LP metadata (or live pool LP telemetry)
+  let lpSafety = null;
+  const rugMarkets = Array.isArray(rugRes?.raw?.markets) ? rugRes.raw.markets : (Array.isArray(rugRes?.markets) ? rugRes.markets : []);
+  if (rugMarkets.length > 0) {
+    const bestM = rugMarkets.find((m) => m?.lp && typeof m.lp.lpLockedPct === "number") || rugMarkets[0];
+    if (bestM?.lp && typeof bestM.lp.lpLockedPct === "number" && Number.isFinite(bestM.lp.lpLockedPct)) {
+      const lpLockedPct = Math.max(0, Math.min(100, bestM.lp.lpLockedPct));
+      const lpUnlockedPct = Math.max(0, 100 - lpLockedPct);
+      const status = lpLockedPct >= 90 ? "burned" : lpLockedPct >= 80 ? "locked" : lpLockedPct >= 30 ? "partial" : "unlocked";
+      const riskDelta = status === "unlocked" ? (poolsSummary.topPoolLiquidityUsd < 250000 ? 12 : 6) : 0;
+      lpSafety = {
+        status,
+        burnedPct: Number(bestM.lp.lpBurned ?? (status === "burned" ? lpLockedPct : 0)),
+        lockedPct: Number(lpLockedPct.toFixed(2)),
+        securedPct: Number(lpLockedPct.toFixed(2)),
+        top1LpPct: Number(lpUnlockedPct.toFixed(2)),
+        lockersUsed: [],
+        riskDelta,
+        source: "rugcheck-markets",
+        summary: status === "unlocked" ? `Only ${lpLockedPct.toFixed(1)}% of LP is locked/burned — majority LP withdrawable` : `${lpLockedPct.toFixed(1)}% of LP locked or burned`
+      };
+    }
+  }
+  if (!lpSafety && opts.lpAccounts) {
+    lpSafety = evaluateLpSafety({ ...opts.lpAccounts, poolLiquidityUsd: poolsSummary.topPoolLiquidityUsd });
+  }
 
   const [rawHookProgram, extraAccountMetaList, holders] = await Promise.all([
     hookPromise,
@@ -965,12 +1004,27 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     ? { ...rawHookProgram, extraAccountMetaList }
     : null;
 
+  // R-04: Owner-normalized holder concentration (collapses multi-ATA same-owner splits)
+  if (holders && Array.isArray(holders.topHolders) && holders.topHolders.length > 0) {
+    const byOwner = new Map();
+    for (const h of holders.topHolders) {
+      if (h.ownerType === "verified-protocol-pda" && !h.cancelable) continue;
+      const key = h.owner || h.tokenAccount || h.address;
+      if (!key) continue;
+      byOwner.set(key, (byOwner.get(key) || 0) + Number(h.pct || 0));
+    }
+    const sorted = [...byOwner.values()].sort((a, b) => b - a);
+    holders.ownerTop10Pct = Math.round(sorted.slice(0, 10).reduce((s, v) => s + v, 0) * 100) / 100;
+    holders.ownerTop1Pct = sorted.length > 0 ? Math.round(sorted[0] * 100) / 100 : 0;
+  }
+
   const risk = computeExecutionRisk({
     transferHookProgram,
     mintInfo,
     holders,
     pools: poolsSummary,
     slippage,
+    lpSafety,
     jupiterMeta: jupMetaRes.token || (!jupMetaRes.ok ? { isVerified: false, unavailable: true, error: jupMetaRes.error || "unavailable" } : null)
   });
 
@@ -1092,7 +1146,10 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     slippage,
     risk,
     solscan: solscanBundle,
-    signals
+    signals,
+    walletClusters: report.walletClusters,
+    transferHookProgram: report.transferHookProgram,
+    lpSafety: report.lpSafety
   });
   report.lazorkitGuard = evaluateLazorKitGuard(report, { amountUsd: 1000, action: "swap", preset: "agent-wallet" });
   report.microscopeAlert = buildMicroscopeAlert(report);
