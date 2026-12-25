@@ -1,4 +1,4 @@
-// SolScope v2.0.0 Chrome Extension MV3 Service Worker
+// SolScope v2.1.0 Chrome Extension MV3 Service Worker (Sider-Style Side Panel + Live Auto-Sync)
 // Runs the EXACT frozen docs/live-core.js deterministic engine with 0 npm deps and 0 API keys.
 import "./lib/live-core.js";
 
@@ -12,6 +12,46 @@ const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const WSOL_MINT = "So11111111111111111111111111111111111111112";
 const CACHE = new Map();
 const CACHE_TTL_MS = 45_000;
+const RECENT_HISTORY = [];
+const MAX_HISTORY = 8;
+let LATEST_RESULT = null;
+
+function configureSidePanelBehavior() {
+  try {
+    if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === "function") {
+      chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+    }
+  } catch {}
+}
+
+configureSidePanelBehavior();
+if (chrome.runtime?.onInstalled) chrome.runtime.onInstalled.addListener(configureSidePanelBehavior);
+if (chrome.runtime?.onStartup) chrome.runtime.onStartup.addListener(configureSidePanelBehavior);
+
+function recordHistory(res) {
+  if (!res || !res.ok || !res.mint) return;
+  LATEST_RESULT = res;
+  const idx = RECENT_HISTORY.findIndex((item) => item.mint === res.mint);
+  if (idx >= 0) RECENT_HISTORY.splice(idx, 1);
+  RECENT_HISTORY.unshift({
+    mint: res.mint,
+    symbol: res.symbol,
+    verdict: res.verdict,
+    score: res.score,
+    sourceHost: res.sourceHost || null,
+    fetchedAtUtc: res.fetchedAtUtc
+  });
+  if (RECENT_HISTORY.length > MAX_HISTORY) RECENT_HISTORY.length = MAX_HISTORY;
+}
+
+function broadcastLiveUpdate(res) {
+  try {
+    chrome.runtime.sendMessage(
+      { type: "SOLSCOPE_LIVE_UPDATE", result: res, history: RECENT_HISTORY.slice() },
+      () => { void chrome.runtime.lastError; }
+    );
+  } catch {}
+}
 
 function decodeB64(b64) {
   return Core.decodeBase64Strict(b64, { maxBytes: 131072 });
@@ -298,10 +338,13 @@ async function buildHolders1Hop(mintInfo, largestRes, rcRes) {
   };
 }
 
-async function auditMintLive(rawInput) {
+async function auditMintLive(rawInput, opts = {}) {
   const { mint, accountInfo, rawBytes } = await resolvePairToMint(rawInput);
   const cached = CACHE.get(mint);
-  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.result;
+  if (!opts.forceRefresh && cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    const out = opts.sourceHost ? { ...cached.result, sourceHost: opts.sourceHost } : cached.result;
+    return out;
+  }
 
   const val = accountInfo?.value;
   if (!val?.data?.[0]) throw new Error("Mint account not found on Solana Mainnet");
@@ -402,13 +445,52 @@ async function auditMintLive(rawInput) {
     effective10kBps: risk.effective10kRoundTripBps ?? slipMetrics.effective10kRoundTripBps,
     lpStatus: lpSafety?.status || "unknown",
     top10Pct: holders.ownerTop10Pct ?? holders.effectiveTop10Pct ?? holders.top10Pct,
-    topFactors: (risk.factors || []).filter((f) => f.points > 0 || f.severity === "high" || f.severity === "critical").slice(0, 5).map((f) => ({ id: f.id, severity: f.severity, points: f.points, title: f.title })),
+    topFactors: (risk.factors || []).filter((f) => f.points > 0 || f.severity === "high" || f.severity === "critical").slice(0, 6).map((f) => ({ id: f.id, severity: f.severity, points: f.points, title: f.title })),
     fullReportUrl: `https://solanasolscope.com/?mint=${encodeURIComponent(mint)}`,
+    sourceHost: typeof opts.sourceHost === "string" ? opts.sourceHost.slice(0, 64) : null,
     fetchedAtUtc: new Date().toISOString()
   };
 
   CACHE.set(mint, { at: Date.now(), result });
   return result;
+}
+
+function buildDemoDrainerBase64() {
+  const victim = Core.decodeBase58("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
+  const attacker = Core.decodeBase58("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin");
+  const tokenProg = Core.decodeBase58(Core.TOKEN_PROGRAM_ID);
+  // Instruction 1: SPL Token SetAuthority (opcode 6, authorityType=2 AccountOwner, COption=Some(1), newAuth=attacker)
+  const setAuthData = new Uint8Array(35);
+  setAuthData[0] = 6;
+  setAuthData[1] = 2;
+  setAuthData[2] = 1;
+  setAuthData.set(attacker, 3);
+  // Instruction 2: SPL Token CloseAccount (opcode 9) draining rent/dust to attacker
+  const closeData = new Uint8Array([9]);
+
+  const chunks = [
+    new Uint8Array([1]),
+    new Uint8Array(64),
+    new Uint8Array([1, 0, 1]),
+    new Uint8Array([3]),
+    victim,
+    attacker,
+    tokenProg,
+    new Uint8Array(32),
+    new Uint8Array([2]),
+    new Uint8Array([2, 2, 0, 0, setAuthData.length]),
+    setAuthData,
+    new Uint8Array([2, 3, 0, 1, 0, closeData.length]),
+    closeData
+  ];
+  const total = chunks.reduce((s, c) => s + c.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return Core.bytesToB64(out);
 }
 
 function inspectTxLocal(rawBase64) {
@@ -450,21 +532,69 @@ function updateActionBadge(tabId, res) {
   } catch {}
 }
 
+function isTrustedExtensionPage(sender) {
+  const extOrigin = `chrome-extension://${chrome.runtime.id}/`;
+  const urlOk = typeof sender.url === "string" && sender.url.startsWith(extOrigin);
+  const originOk = !sender.origin || sender.origin === `chrome-extension://${chrome.runtime.id}`;
+  return urlOk && originOk;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!sender || sender.id !== chrome.runtime.id) return false;
   if (!msg || typeof msg !== "object") return false;
+
   if (msg.type === "SOLSCOPE_AUDIT_MINT") {
-    auditMintLive(msg.input)
+    auditMintLive(msg.input, {
+      forceRefresh: Boolean(msg.forceRefresh),
+      sourceHost: typeof msg.sourceHost === "string" ? msg.sourceHost : null
+    })
       .then((res) => {
         if (sender.tab?.id !== undefined) updateActionBadge(sender.tab.id, res);
+        recordHistory(res);
+        broadcastLiveUpdate(res);
         sendResponse(res);
       })
       .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;
   }
+
+  if (msg.type === "SOLSCOPE_GET_LATEST") {
+    if (!isTrustedExtensionPage(sender)) {
+      sendResponse({ ok: false, error: "Restricted to SolScope extension pages" });
+      return false;
+    }
+    sendResponse({ ok: true, latest: LATEST_RESULT, history: RECENT_HISTORY.slice() });
+    return false;
+  }
+
+  if (msg.type === "SOLSCOPE_OPEN_SIDEPANEL") {
+    const tabId = sender.tab?.id;
+    if (typeof tabId === "number" && chrome.sidePanel && typeof chrome.sidePanel.open === "function") {
+      chrome.sidePanel.open({ tabId })
+        .then(() => sendResponse({ ok: true, opened: true }))
+        .catch(() => sendResponse({ ok: true, opened: false }));
+      return true;
+    }
+    sendResponse({ ok: true, opened: false });
+    return false;
+  }
+
+  if (msg.type === "SOLSCOPE_DEMO_DRAINER") {
+    if (!isTrustedExtensionPage(sender)) {
+      sendResponse({ ok: false, error: "Restricted to SolScope extension pages" });
+      return false;
+    }
+    try {
+      const rawBase64 = buildDemoDrainerBase64();
+      sendResponse({ ok: true, rawBase64, audit: inspectTxLocal(rawBase64) });
+    } catch (err) {
+      sendResponse({ ok: false, error: String(err?.message || err) });
+    }
+    return false;
+  }
+
   if (msg.type === "SOLSCOPE_AUDIT_TX") {
-    const extOrigin = `chrome-extension://${chrome.runtime.id}/`;
-    if (sender.tab || typeof sender.url !== "string" || !sender.url.startsWith(extOrigin)) {
+    if (!isTrustedExtensionPage(sender)) {
       sendResponse({ ok: false, error: "SOLSCOPE_AUDIT_TX is restricted to SolScope extension pages" });
       return false;
     }
@@ -475,5 +605,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     return false;
   }
+
   return false;
 });

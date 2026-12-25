@@ -2,16 +2,22 @@
   "manifest_version": 3,
   "name": "SolScope \u2014 Solana Pre-Execution Firewall & Token-2022 X-Ray",
   "short_name": "SolScope",
-  "version": "2.0.0",
-  "description": "Zero-API-key Solana Token-2022 TLV X-Ray, 1-hop PDA & LP risk badge, and pre-sign transaction drainer firewall (DRN-001..014).",
+  "version": "2.1.0",
+  "minimum_chrome_version": "116",
+  "description": "Persistent Solana Token-2022 TLV X-Ray sidebar, 1-hop PDA & LP risk badge, and pre-sign transaction drainer firewall (DRN-001..014).",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "permissions": [
+    "sidePanel"
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "action": {
-    "default_title": "SolScope v2.0.0 \u2014 Solana Token & Tx Firewall",
-    "default_popup": "popup.html",
+    "default_title": "Open SolScope Sidebar \u2014 Token X-Ray & Tx Firewall",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

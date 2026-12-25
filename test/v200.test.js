@@ -2632,14 +2632,14 @@ test("v2.0.0 [140/140] Chrome / Brave Extension MV3 Integrity, Zero-XSS Static G
   const extDir = path.resolve("extensions/solscope-chrome");
   const manifest = JSON.parse(fs.readFileSync(path.join(extDir, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "2.0.0");
+  assert.match(manifest.version, /^2\.\d+\.\d+$/);
   assert.ok(Array.isArray(manifest.content_scripts) && manifest.content_scripts.length >= 1);
   // Exact SHA-256 parity between docs/live-core.js and extensions/solscope-chrome/lib/live-core.js
   const hDocs = Buffer.from(sha256Bytes(fs.readFileSync(path.resolve("docs/live-core.js")))).toString("hex");
   const hExt = Buffer.from(sha256Bytes(fs.readFileSync(path.join(extDir, "lib/live-core.js")))).toString("hex");
   assert.equal(hExt, hDocs, "Extension lib/live-core.js must match docs/live-core.js byte-for-byte");
   // Zero unsafe DOM/eval sinks + valid JS syntax on every extension JS file
-  for (const rel of ["background.js", "content.js", "popup.js"]) {
+  for (const rel of ["background.js", "content.js", "popup.js", "sidepanel.js"]) {
     const fp = path.join(extDir, rel);
     const src = fs.readFileSync(fp, "utf8");
     assert.ok(!/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\s*\(|new\s+Function)\b/.test(src), `Unsafe sink in extension ${rel}`);
@@ -3010,4 +3010,27 @@ test("v2.0.0 [155/155] Final Release Integrity: Core SHA-256 sync across docs/li
   const hDocs = Buffer.from(sha256Bytes(fs.readFileSync(path.resolve("docs/live-core.js")))).toString("hex");
   const hExt = Buffer.from(sha256Bytes(fs.readFileSync(path.resolve("extensions/solscope-chrome/lib/live-core.js")))).toString("hex");
   assert.equal(hExt, hDocs);
+});
+
+test("v2.0.0 [156/156] Chrome Extension v2.1.0 Sider-Style Persistent Side Panel & Right-Edge Dock Integrity", () => {
+  const extDir = path.resolve("extensions/solscope-chrome");
+  const manifest = JSON.parse(fs.readFileSync(path.join(extDir, "manifest.json"), "utf8"));
+  assert.deepEqual(manifest.permissions, ["sidePanel"], "Minimal permission: only sidePanel allowed");
+  assert.equal(manifest.side_panel?.default_path, "sidepanel.html");
+  assert.equal(manifest.action?.default_popup, undefined, "Action click must open Side Panel, not popup");
+
+  const spHtml = fs.readFileSync(path.join(extDir, "sidepanel.html"), "utf8");
+  assert.ok(spHtml.includes('<script src="sidepanel.js"></script>'));
+  assert.ok(!/<script>/.test(spHtml), "sidepanel.html must have zero inline scripts");
+
+  const spJs = fs.readFileSync(path.join(extDir, "sidepanel.js"), "utf8");
+  assert.ok(spJs.includes("SOLSCOPE_LIVE_UPDATE") && spJs.includes("SOLSCOPE_GET_LATEST") && spJs.includes("SOLSCOPE_DEMO_DRAINER"));
+  assert.ok(spJs.includes("reqSeq"), "sidepanel.js must guard async responses with reqSeq");
+
+  const bg = fs.readFileSync(path.join(extDir, "background.js"), "utf8");
+  assert.ok(bg.includes("openPanelOnActionClick: true"));
+  assert.ok(bg.includes("SOLSCOPE_OPEN_SIDEPANEL") && bg.includes("SOLSCOPE_LIVE_UPDATE"));
+
+  const ct = fs.readFileSync(path.join(extDir, "content.js"), "utf8");
+  assert.ok(ct.includes("edge-handle") && ct.includes("SOLSCOPE_OPEN_SIDEPANEL"));
 });
