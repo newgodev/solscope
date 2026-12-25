@@ -288,7 +288,7 @@ export function formatDiffMarkdown(diff) {
   }
   const ec = diff.extensionChanges;
   if (ec.added.length || ec.removed.length) {
-    out.push(`| Extensions | ${ec.removed.map(mdEscape).join(", ") || "—"} removed | ${ec.added.map(mdEscape).join(", ") || "—"} added | changed |`);
+    out.push(`| Extensions | ${ec.removed.map((n) => mdEscape(n)).join(", ") || "—"} removed | ${ec.added.map((n) => mdEscape(n)).join(", ") || "—"} added | changed |`);
   }
   out.push("");
   out.push(`### Regressions (${diff.regressions.length})`);

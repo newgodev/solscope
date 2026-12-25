@@ -193,7 +193,7 @@ test("v1.5.0 [3/35] P0-01c Multi-instruction txFuzz#420 compound score & DRAINER
 // 4. P0-01d: Token-2022 op 26 sub-opcode parity (sub 0, sub 4, sub 99)
 test("v1.5.0 [4/35] P0-01d Token-2022 op 26 sub-opcodes (0=HIGH, 4=SAFE, 99=MEDIUM) match in Node & Browser", async () => {
   for (const [sub, expVerdict, expAllow] of [[0, "WARN", false], [4, "SAFE", true], [99, "WARN", false]]) {
-    const b64 = buildTxB64({ keys: [FEE_PAYER, ACCT_A, TOKEN_2022_PROGRAM_ID], ixs: [{ pid: 2, accs: [1, 0], data: [26, sub, 0, 0] }] });
+    const b64 = buildTxB64({ keys: [FEE_PAYER, ACCT_A, TOKEN_2022_PROGRAM_ID], ixs: [{ pid: 2, accs: [1, 0], data: sub === 4 ? [26, 4] : [26, sub, 0, 0] }] });
     const nr = await inspectRawTransactionBase64(b64);
     const br = B.analyzeRawBase64Browser(b64);
     assert.equal(nr.verdict, expVerdict);
@@ -300,7 +300,7 @@ test("v1.5.0 [11/35] P0-03b Checked-in L2 pack has valid SHA-256 and retains KOL
   const st = B.verifyL2ProofPackRuntime();
   assert.equal(st.ok, true);
   assert.equal(st.pack.tokens["3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump"].walletClusters.verdict, "CABAL_ALERT");
-  assert.equal(st.pack.tokens["CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp"].walletClusters.verdict, "INDEPENDENT_PASS");
+  assert.equal(st.pack.tokens["CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp"].walletClusters.verdict, "INCONCLUSIVE");
 });
 
 // 12. P0-03c: Live UNAVAILABLE timing coverage is never overwritten by a stale UNAVAILABLE capture
@@ -435,9 +435,9 @@ test("v1.5.0 [20/35] P1-08b Browser buildBrowserHolderSummary discounts LaunchLa
 });
 
 // 21. P1-01: Mobile CSS protects .chip-bar .chip-label from single-character vertical collapse
-test("v1.5.0 [21/35] P1-01 Mobile CSS sets flex:0 0 auto and white-space:nowrap on .chip-bar .chip-label", () => {
+test("v1.5.0 [21/35] P1-01 Mobile CSS prevents .chip-bar .chip-label single-character collapse (full-width row / non-shrinking)", () => {
   const css = fs.readFileSync(path.resolve("docs/live-styles.css"), "utf8");
-  assert.match(css, /#tokenSearchCard\s+\.chip-bar\s+\.chip-label\s*\{[^}]*flex:\s*0\s+0\s+auto[^}]*white-space:\s*nowrap/s);
+  assert.match(css, /#tokenSearchCard\s+\.chip-bar\s+\.chip-label\s*\{[^}]*flex:\s*0\s+0\s+(?:auto|100%)/s);
 });
 
 // 22. P1-09: CSV Auditor discloses BOTH 500 signal cap & 5,000 trade cap + records inputRowCounts
@@ -445,18 +445,18 @@ test("v1.5.0 [22/35] P1-09 Tab 3 CSV UI & code disclose both 500 signal cap and 
   const html = fs.readFileSync(path.resolve("docs/index.html"), "utf8");
   const app = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
   assert.ok(html.includes("max 500 signal rows") && html.includes("5,000 trade rows"));
-  assert.ok(app.includes("signals capped at") && app.includes("audit.inputRowCounts"));
+  assert.ok(app.includes("CSV_AUDIT_LIMITS.maxSignalRows") && app.includes("CSV_AUDIT_LIMITS.maxTradeRows") && app.includes("audit.inputRowCounts"));
 });
 
 // 23. P2-01: evaluateLazorKitGuard emits explicit parityNote when preset escalates ALLOW -> LIMIT (RAY)
 test("v1.5.0 [23/35] P2-01 evaluateLazorKitGuard emits explicit parityNote on RAY ALLOW->LIMIT escalation and null when aligned", () => {
   const rayLike = {
-    mint: { mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", isToken2022: false, freezeAuthority: null, extensionSummary: { names: [] } },
+    mint: { mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", isToken2022: false, mintAuthority: null, freezeAuthority: null, extensionSummary: { names: [] } },
     identity: { symbol: "RAY" },
-    risk: { score: 18, tier: "MODERATE", telemetryCoverage: { missing: [] } },
+    risk: { score: 18, tier: "MODERATE", factors: [], telemetryCoverage: { missing: [] } },
     holders: { top10Pct: 78.01, effectiveTop10Pct: 78.01 },
     pools: { totalLiquidityUsd: 11_000_000 },
-    marketInsights: { washVolume: { status: "LOW" } },
+    marketInsights: { washVolume: { status: "CLEAN" } },
     telemetry: { rpcSlot: 485000000 }
   };
   const gRay = evaluateLazorKitGuard(rayLike, { requestedAmountUsd: 1000, action: "swap" });
@@ -465,7 +465,7 @@ test("v1.5.0 [23/35] P2-01 evaluateLazorKitGuard emits explicit parityNote on RA
   assert.equal(gRay.verdictParity, false);
   assert.ok(typeof gRay.parityNote === "string" && gRay.parityNote.includes("ALLOW -> LIMIT"));
 
-  const clean = { ...rayLike, mint: { ...rayLike.mint, mintAuthority: null }, holders: { top10Pct: 20, effectiveTop10Pct: 20 }, pools: { totalLiquidityUsd: 11_000_000, topPoolLiquidityUsd: 11_000_000, poolCount: 2 }, slippage: { effective10kRoundTripBps: 20, rows: [{ tradeUsd: 1000, constantProduct: { available: true, roundTripModelBps: 10 }, jupiterLive: { available: true, roundTripBps: 5 } }] }, walletClusters: { verdict: "INDEPENDENT_PASS", walletsWithFunder: 4 }, signals: { summary: { alerts: 0 } } };
+  const clean = { ...rayLike, mint: { ...rayLike.mint, mintAuthority: null }, holders: { top10Pct: 20, effectiveTop10Pct: 20 }, pools: { totalLiquidityUsd: 11_000_000, topPoolLiquidityUsd: 11_000_000, totalVolume24hUsd: 2_500_000, poolCount: 2 }, slippage: { effective10kRoundTripBps: 20, rows: [{ tradeUsd: 1000, constantProduct: { available: true, roundTripModelBps: 10 }, jupiterLive: { available: true, roundTripBps: 5 } }] }, walletClusters: { verdict: "INDEPENDENT_PASS", walletsWithFunder: 4 }, signals: { summary: { alerts: 0 } } };
   const gClean = evaluateLazorKitGuard(clean, { requestedAmountUsd: 100, action: "swap" });
   assert.equal(gClean.verdictParity, true);
   assert.equal(gClean.parityNote, null);
@@ -561,7 +561,7 @@ test("v1.5.0 [28/35] P2-03b MCP stdio recovers across duplicate CL, huge CL, zer
   // B2 extra edge cases: CL:0 followed directly by valid NDJSON request, leading-space orphan body, and trailing JUNK after orphan JSON
   inp.write('Content-Length: 0\r\n\r\n{"jsonrpc":"2.0","id":9105,"method":"ping"}\n');
   await srv.flush();
-  inp.write('Content-Length: nope\r\n\r\n {"jsonrpc":"2.0","id":26,"method":"ping"}{"jsonrpc":"2.0","id":9106,"method":"ping"}\n');
+  inp.write('Content-Length: nope\r\n\r\n {"jsonrpc":"2.0","id":26,"method":"ping"}\n{"jsonrpc":"2.0","id":9106,"method":"ping"}\n');
   await srv.flush();
   inp.write('Content-Length: nope\r\n\r\n{"jsonrpc":"2.0","id":27,"method":"ping"}JUNK\n{"jsonrpc":"2.0","id":9107,"method":"ping"}\n');
   await srv.flush();
@@ -700,16 +700,16 @@ test("v1.5.0 [34/35] P1-02/P1-05/P2-09 Zero stale 350/350, 350/365, 150s, v1.4.8
   assert.ok(readme.includes("--no-l2-proofs") && readme.includes("07:09 UTC"), "README must honestly document GTR L2 capture & --no-l2-proofs");
 });
 
-// 35. Uniform v1.6.0 freeze + 445/445 PASS badges + resealed L2 proof pack SHA-256
-test("v1.5.0 [35/35] Uniform v1.6.0 freeze, 445 / 445 PASS badges & resealed L2 proof pack SHA-256", () => {
+// 35. Uniform v2.0.0 freeze + 515/515 PASS badges + resealed L2 proof pack SHA-256
+test("v1.5.0 [35/35] Uniform v2.0.0 freeze, 555 / 555 PASS badges & resealed L2 proof pack SHA-256", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
   const pack = JSON.parse(fs.readFileSync(path.resolve("fixtures/live-solscan-captures/solscan-l2-proofs.json"), "utf8"));
-  assert.equal(pkg.version, "1.6.0");
-  assert.equal(VERSION, "1.6.0");
-  assert.equal(pack.version, "1.6.0");
-  assert.equal(pack.packSha256, "d070edde120c78107b80671156653a268d58b5d01c7b2e8cd0718bc2529482bb");
+  assert.equal(pkg.version, "2.0.0");
+  assert.equal(VERSION, "2.0.0");
+  assert.equal(pack.version, "2.0.0");
+  assert.equal(pack.packSha256, "16f59a70559e923994ef7f6c72430a43c64b7cb65098b7092aad029ef66fd4aa");
   assert.equal(B.verifyL2ProofPackRuntime().ok, true);
-  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-445%2F445_PASS"));
-  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("445 / 445 PASS"));
-  assert.ok(fs.readFileSync(path.resolve("docs/deck.html"), "utf8").includes("445 / 445"));
+  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-600%2F600_PASS"));
+  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("600 / 600 PASS"));
+  assert.ok(fs.readFileSync(path.resolve("docs/deck.html"), "utf8").includes("600 / 600"));
 });

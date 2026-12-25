@@ -429,10 +429,9 @@ test("token-account-decoder: decodes Token-2022 account TLV extensions, stops at
   assert.deepEqual(dec.extensions[4].data, { transferring: true });
   assert.deepEqual(dec.extensions[5].data, { pausable: true });
 
-  // Truncated TLV length stops cleanly without throwing
+  // Truncated TLV length fails closed (matching decodeMintBytes parity)
   const trunc = Buffer.concat([buildTokenAccountBuf({ accountType: 2 }), Buffer.from([2, 0, 200, 0, 1, 2])]);
-  const decTrunc = decodeTokenAccount("Trunc", trunc.toString("base64"), TOKEN_2022_PROGRAM_ID);
-  assert.deepEqual(decTrunc.extensions, []);
+  assert.throws(() => decodeTokenAccount("Trunc", trunc.toString("base64"), TOKEN_2022_PROGRAM_ID), /Malformed Token-2022 account TLV/);
 });
 
 // =============================================================================================
@@ -492,7 +491,7 @@ test("classifyHolderOwner: strict 5-category precedence & never emits SYSTEM_PRO
     Object.keys(VERIFIED_PROTOCOL_REGISTRY.signerPdas).length +
       Object.keys(VERIFIED_PROTOCOL_REGISTRY.defiPrograms).length +
       Object.keys(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms).length,
-    25
+    27
   );
 });
 
@@ -660,7 +659,7 @@ test("decodeExtraAccountMetaList: decodes static, dynamic PDA, pubkey-data, exte
 // =============================================================================================
 
 test("risk-engine: all 6 new v0.3 risk factors + ScaledUiAmount future vs past + PermissionedBurn ID 28", () => {
-  assert.equal(RISK_FACTOR_IDS.length, 41);
+  assert.equal(RISK_FACTOR_IDS.length, 47);
 
   // Decode PermissionedBurn (28) + InterestBearingConfig (10) + ConfidentialTransferFeeConfig (16)
   const permBurn = Buffer.from(decodeBase58(USDC_MINT));
@@ -752,7 +751,7 @@ test("policy-engine: requireImmutableTransferHook catches mutable TransferHook.a
     isToken2022: true,
     extensions: [{ name: "TransferHook", data: { authority: USDC_MINT, programId: RAYDIUM_V4_PROG } }],
     extensionSummary: { transferHookProgram: RAYDIUM_V4_PROG },
-    transferHookProgram: { programId: RAYDIUM_V4_PROG, immutable: true, upgradeAuthority: null }
+    transferHookProgram: { programId: RAYDIUM_V4_PROG, executable: true, immutable: true, upgradeAuthority: null }
   });
   assert.equal(getHookAuthority(report), USDC_MINT);
   const verdict = evaluatePolicy(report, { requireImmutableTransferHook: true });
@@ -764,7 +763,7 @@ test("policy-engine: requireImmutableTransferHook catches mutable TransferHook.a
   const pyusdLike = makeStubReport({
     mint: PYUSD_MINT,
     isToken2022: true,
-    extensions: [{ name: "TransferHook", data: { authority: USDC_MINT, programId: null } }],
+    extensions: [{ name: "TransferHook", data: { authority: "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk", programId: null } }],
     extensionSummary: { transferHookProgram: null },
     transferHookProgram: null
   });
@@ -820,7 +819,7 @@ test("integration-readiness: schema, T22-CONF-005 vs 006, PYUSD null hook safe, 
 // =============================================================================================
 
 test("policy-engine: 11 rules, POLICY_PRESETS round-trip, maxEffectiveTop10Pct skip & fail", () => {
-  assert.equal(POLICY_RULE_KEYS.length, 11);
+  assert.equal(POLICY_RULE_KEYS.length, 14);
   assert.ok(POLICY_RULE_KEYS.includes("maxEffectiveTop10Pct"));
   assert.deepEqual(POLICY_PRESET_NAMES, ["strict-listing", "defi-collateral", "regulated-stable", "agent-wallet"]);
   assert.equal(listPolicyPresets().length, 4);
@@ -831,7 +830,7 @@ test("policy-engine: 11 rules, POLICY_PRESETS round-trip, maxEffectiveTop10Pct s
   }
   assert.throws(() => getPolicyPreset("unknown-preset"), PolicyValidationError);
 
-  const nullEff = makeStubReport({ holders: { top10Pct: 40, effectiveTop10Pct: null } });
+  const nullEff = makeStubReport({ holders: { top10Pct: null, effectiveTop10Pct: null } }); nullEff.mint.mint = "So11111111111111111111111111111111111111112"; nullEff.mint.address = "So11111111111111111111111111111111111111112"; nullEff.mint.isNativeWrappedSol = true; nullEff.mint.isToken2022 = false; nullEff.mint.programId = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"; nullEff.identity = { ...nullEff.identity, mint: "So11111111111111111111111111111111111111112" };
   const skipRes = evaluatePolicy(nullEff, { maxEffectiveTop10Pct: 50 });
   assert.equal(skipRes.passed, true);
   assert.equal(skipRes.skipped[0].rule, "maxEffectiveTop10Pct");
@@ -956,7 +955,7 @@ test("github-action: runGithubAction offline tests (single mint, SARIF, batch, p
     assert.equal(logs[0], "::add-mask::https://rpc.example.com/?api-key=secret123");
     const sarif = JSON.parse(await readFile(sarifFile, "utf8"));
     assert.equal(sarif.version, "2.1.0");
-    assert.equal(sarif.runs[0].tool.driver.version, "1.6.0");
+    assert.equal(sarif.runs[0].tool.driver.version, "2.0.0");
     assert.match(await readFile(outFile, "utf8"), /exit-code=0\npassed=true\nviolation-count=0/);
     assert.match(await readFile(sumFile, "utf8"), /## SolScope — PYUSD/);
 
@@ -990,7 +989,7 @@ test("ui-contract: static check of pinned v0.3 DOM IDs and zero unsafe HTML sink
   const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
   const js = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
 
-  assert.match(html, /v1\.6\.0 · Local Hybrid API Console/);
+  assert.match(html, /v2\.0\.0 · Local Hybrid API Console/);
   for (const id of [
     "effectiveTop10Pill",
     "readinessCard",
@@ -1114,8 +1113,8 @@ test("classifyHolderOwner: label-based protocol detection blocks team/treasury/f
     knownLabel: "Orca Whirlpool Liquidity",
     ownerAccount: { owner: SYSTEM_PROGRAM_ID }
   });
-  assert.equal(pool.ownerType, "verified-protocol-pda");
-  assert.equal(pool.isKnownProtocolOrExchange, true);
+  assert.equal(pool.ownerType, "unverified-pda");
+  assert.equal(pool.isKnownProtocolOrExchange, false);
 });
 
 test("classifyHolderOwner: multisig label overrides even when ownerAccount is System-owned", () => {
@@ -1125,7 +1124,7 @@ test("classifyHolderOwner: multisig label overrides even when ownerAccount is Sy
     knownLabel: "DAO Squads Multisig Vault",
     ownerAccount: { owner: SYSTEM_PROGRAM_ID }
   });
-  assert.equal(cls.ownerType, "multisig-pda");
+  assert.equal(cls.ownerType, "unverified-pda");
   assert.equal(cls.pdaKind, "signer-only");
   assert.equal(cls.pdaControllerProgram, null);
 });
@@ -1265,7 +1264,7 @@ test("risk-engine: regulated stablecoin skips t22-transfer-fee-mutable when acti
       {
         typeId: 1,
         payload: buildTransferFeePayload({
-          configAuth: USDC_MINT,
+          configAuth: "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk",
           olderBps: 0,
           newerBps: 0,
           olderEpoch: 100n,

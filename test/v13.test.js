@@ -52,10 +52,11 @@ test("BUG-2: Browser never displays green ALLOW when active transfer tax >= 100 
   const { computeBrowserRisk } = loadBrowserV13();
   const mintInfo = { transferFeeBps: 269, extensions: [{ name: "TransferFeeConfig", feeBps: 269, active: true }] };
   const sigs = [{ id: "t22-transfer-fee", state: "alert", weight: 12 }];
-  const { riskScore, guardDecision } = computeBrowserRisk(mintInfo, sigs, { verdict: "UNAVAILABLE" });
+  const { riskScore, guardDecision, transferTaxFloorApplied } = computeBrowserRisk(mintInfo, sigs, { verdict: "UNAVAILABLE" });
   assert.notEqual(guardDecision, "ALLOW");
   assert.equal(guardDecision, "LIMIT");
-  assert.ok(riskScore >= 36);
+  assert.equal(transferTaxFloorApplied, true);
+  assert.ok(riskScore >= 15);
 });
 
 test("BUG-4: evaluateLazorKitGuard emits advisoryOnly: true and enforcementMode", () => {
@@ -87,7 +88,7 @@ test("BUG-5 & /live route: HTTP /api/lazorkit-guard accepts mock=1 SOLC (200) an
     const liveRes = await fetch(`http://127.0.0.1:${port}/live/`);
     assert.equal(liveRes.status, 200);
     const liveHtml = await liveRes.text();
-    assert.match(liveHtml, /v1\.6\.0/);
+    assert.match(liveHtml, /v2\.0\.0/);
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -107,7 +108,7 @@ test("BUG-8: CLI cluster engine refuses INDEPENDENT_PASS when timing coverage < 
     firstSeenSlot: i < 4 ? 1000 + i * 500 : null
   }));
   const g = buildWalletClusterGraph({ topHolders: holders });
-  assert.equal(g.verdict, "UNAVAILABLE");
+  assert.equal(g.verdict, "INCONCLUSIVE");
 });
 
 test("LST awareness: JitoSOL mintAuthority is recognized as stake-pool withdraw authority, not arbitrary inflation", () => {

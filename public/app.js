@@ -250,10 +250,25 @@ function extensionPill(ext) {
   let extra = "";
   let hot = false;
   const d = ext.data || {};
-  if (ext.name === "TransferFeeConfig") {
-    const bps = d.activeBasisPoints || 0;
-    extra = ` (${(bps / 100).toFixed(2)}%)`;
-    hot = bps > 0;
+  if (ext.decodeError) {
+    extra = " (MALFORMED)";
+    hot = true;
+  } else if (ext.name === "TransferFeeConfig") {
+    const bps = Number(d.activeBasisPoints || 0);
+    const newerBps = Number(d.newerTransferFee?.transferFeeBasisPoints ?? d.newerBasisPoints ?? 0);
+    if (newerBps > bps) {
+      extra = ` (${(bps / 100).toFixed(2)}% -> ${(newerBps / 100).toFixed(2)}% PENDING)`;
+      hot = true;
+    } else {
+      extra = ` (${(bps / 100).toFixed(2)}%)`;
+      hot = bps > 0 || Boolean(d.transferFeeConfigAuthority);
+    }
+  } else if (ext.name === "NonTransferable") {
+    extra = " (Soulbound)";
+    hot = true;
+  } else if (ext.name === "PermissionedBurn" && d.authority) {
+    extra = ` (${shortAddr(d.authority)})`;
+    hot = true;
   } else if (ext.name === "PermanentDelegate" && d.delegate) {
     extra = ` (${shortAddr(d.delegate)})`;
     hot = true;
@@ -270,9 +285,14 @@ function extensionPill(ext) {
     hot = d.authority != null || d.multiplier !== 1;
   } else if (ext.name === "InterestBearingConfig" && typeof d.currentRateBps === "number") {
     extra = ` (${(d.currentRateBps / 100).toFixed(2)}% APR)`;
-  } else if (ext.name === "Pausable" && d.paused) {
-    extra = " (PAUSED)";
-    hot = true;
+  } else if (ext.name === "Pausable") {
+    if (d.paused) {
+      extra = " (PAUSED)";
+      hot = true;
+    } else if (d.authority) {
+      extra = " (ARMED)";
+      hot = true;
+    }
   }
   return h(
     "span",
@@ -322,34 +342,60 @@ function t22DetailRows(r) {
   return rows;
 }
 
-function slippageRow(row) {
+function slippageRow(row, eff10kFromReport, transferFeeBpsUsed = 0) {
   const cp = row.constantProduct || {};
   const live = row.jupiterLive;
+  const feeBps = Number(transferFeeBpsUsed || 0);
+  const minFeeRt = Number.isFinite(feeBps) && feeBps > 0 ? Math.round((1 - Math.pow(1 - feeBps / 10000, 2)) * 10000 * 100) / 100 : 0;
 
   const cp1 = cp.available ? `${fmtNum(cp.oneWayImpactBps)} bps (${fmtNum(cp.oneWayImpactBps / 100, 2)}%)` : "N/A";
-  const cpRt = cp.available
-    ? [h("strong", null, `${fmtNum(cp.roundTripModelBps)} bps`), " ", h("span", { class: "muted" }, `($${fmtNum(cp.roundTripLossUsd, 2)})`)]
+  const cpRtBps = cp.available && typeof cp.roundTripModelBps === "number" ? Math.max(cp.roundTripModelBps, minFeeRt) : null;
+  const cpRt = cp.available && cpRtBps !== null
+    ? [h("strong", null, `${fmtNum(cpRtBps)} bps`), " ", h("span", { class: "muted" }, `($${fmtNum(cp.roundTripLossUsd, 2)})`)]
     : "N/A";
 
   let liveCell = h("span", { class: "dim" }, live?.error || "Unavailable");
   let routeCell = h("span", { class: "dim" }, "—");
-  if (live?.available) {
-    const cls = live.roundTripBps >= 200 ? "neg" : live.roundTripBps <= 40 ? "pos" : "";
+  const isAnom = Boolean(
+    live?.quoteAnomaly ||
+    row.quoteAnomaly ||
+    (typeof live?.rawRoundTripBps === "number" && live.rawRoundTripBps < 0) ||
+    (typeof live?.roundTripBps === "number" && live.roundTripBps < 0)
+  );
+  let floorOverridden = false;
+  if (live?.available && isAnom) {
+    liveCell = [
+      h("strong", { class: "neg" }, "Anomaly — reverted to x·y=k"),
+      " ",
+      h("span", { class: "muted" }, `(raw ${fmtNum(live.rawRoundTripBps ?? live.roundTripBps)} bps)`)
+    ];
+    routeCell = [h("span", { class: "route-pill" }, "Reverted (quoteAnomaly)")];
+  } else if (live?.available) {
+    const eff10Val = typeof eff10kFromReport === "number" ? eff10kFromReport : row.effective10kRoundTripBps;
+    let floorBps = minFeeRt > live.roundTripBps ? minFeeRt : null;
+    if (row.tradeUsd === 10000 && typeof eff10Val === "number" && eff10Val > live.roundTripBps) {
+      floorBps = floorBps !== null ? Math.max(floorBps, eff10Val) : eff10Val;
+    }
+    floorOverridden = floorBps !== null;
+    const effDisp = floorBps ?? live.roundTripBps;
+    const cls = effDisp >= 200 ? "neg" : live.roundTripBps <= 40 && !floorOverridden ? "pos" : "";
     liveCell = [
       h("strong", { class: cls }, `${fmtNum(live.roundTripBps)} bps`),
       " ",
-      h("span", { class: "muted" }, `($${fmtNum(live.roundTripLossUsd, 2)} via ${live.quoteSymbol})`)
+      h("span", { class: "muted" }, `($${fmtNum(live.roundTripLossUsd, 2)} via ${live.quoteSymbol}${floorBps ? ` · floor ${fmtNum(floorBps)} bps` : ""})`)
     ];
     routeCell = (live.buyRoute || []).map((lbl) => h("span", { class: "route-pill" }, lbl));
   }
 
   let deltaCell = h("span", { class: "dim" }, "—");
-  if (typeof row.modelVsLiveDeltaBps === "number") {
+  if (!isAnom && !floorOverridden && typeof row.modelVsLiveDeltaBps === "number") {
     const d = row.modelVsLiveDeltaBps;
     deltaCell =
       d <= 0
         ? h("span", { class: "delta-good" }, `${d.toFixed(1)} bps (CLMM/Agg better)`)
         : h("span", { class: "delta-bad" }, `+${d.toFixed(1)} bps worse than x·y=k`);
+  } else if (floorOverridden) {
+    deltaCell = h("span", { class: "muted" }, "Risk floor applied");
   }
 
   return h(
@@ -639,7 +685,14 @@ function renderV05GuardPanel(report) {
   const t5El = $("v06Top5Traders");
   if (t5El) t5El.textContent = typeof t5 === "number" ? `${t5.toFixed(1)}% of 24h vol` : "Unavailable (no key)";
   const dmEl = $("v06DataMode");
-  if (dmEl) dmEl.textContent = report?.telemetry?.dataMode || "zero-key-live";
+  const isCachedL2 = Boolean(report?.walletClusters?.provenance?.isCached || report?.walletClusters?.provenance?.mode === "cached-solscan-l2");
+  if (dmEl) {
+    dmEl.textContent = report?.mockMode
+      ? "OFFLINE MOCK FIXTURE"
+      : isCachedL2
+        ? `LIVE RPC + CACHED L2 (${String(report?.walletClusters?.provenance?.capturedAtUtc || "").slice(0, 16).replace("T", " ")} UTC)`
+        : (report?.telemetry?.dataMode || "zero-key-live");
+  }
 
   const evEl = $("v05EvidenceList");
   if (evEl) {
@@ -783,7 +836,7 @@ function renderReport(r) {
   // Slippage Table
   $("slippageSubtitle").textContent =
     `Top pool depth ${fmtUsd(r.slippage.topPoolLiquidityUsd)} · LP fee ${r.slippage.lpFeeBpsUsed} bps · Token-2022 transfer tax ${r.slippage.transferFeeBpsUsed} bps`;
-  $("slippageBody").replaceChildren(...r.slippage.rows.map(slippageRow));
+  $("slippageBody").replaceChildren(...r.slippage.rows.map((row) => slippageRow(row, r.risk?.effective10kRoundTripBps ?? r.slippage.effective10kRoundTripBps, r.slippage.transferFeeBpsUsed ?? r.mint?.extensionSummary?.transferFeeBps ?? 0)));
 
   // Token-2022 Integration Readiness
   const readinessCard = $("readinessCard");
@@ -861,9 +914,19 @@ function renderReport(r) {
 
 function roundTripBps(r, tradeUsd) {
   const row = (r.slippage?.rows || []).find((x) => x.tradeUsd === tradeUsd);
-  if (row?.jupiterLive?.available && typeof row.jupiterLive.roundTripBps === "number") return row.jupiterLive.roundTripBps;
-  if (row?.constantProduct?.available && typeof row.constantProduct.roundTripModelBps === "number") return row.constantProduct.roundTripModelBps;
-  return null;
+  const live = row?.jupiterLive;
+  const cpBps = row?.constantProduct?.available && typeof row.constantProduct.roundTripModelBps === "number" ? row.constantProduct.roundTripModelBps : null;
+  const isAnom = Boolean(live?.quoteAnomaly || row?.quoteAnomaly || (typeof live?.rawRoundTripBps === "number" && live.rawRoundTripBps < 0) || (typeof live?.roundTripBps === "number" && live.roundTripBps < 0));
+  const feeBps = Number(r?.slippage?.transferFeeBpsUsed ?? r?.mint?.extensionSummary?.transferFeeBps ?? 0);
+  const minFeeRt = Number.isFinite(feeBps) && feeBps > 0 ? Math.round((1 - Math.pow(1 - feeBps / 10000, 2)) * 10000 * 100) / 100 : 0;
+  if (live?.available && !isAnom && typeof live.roundTripBps === "number") {
+    let bps = live.roundTripBps;
+    if (tradeUsd === 10000 && typeof r?.slippage?.effective10kRoundTripBps === "number") {
+      bps = Math.max(bps, r.slippage.effective10kRoundTripBps);
+    }
+    return Math.max(bps, minFeeRt);
+  }
+  return cpBps !== null ? Math.max(cpBps, minFeeRt) : null;
 }
 
 function reportToMarkdown(r) {
@@ -1317,19 +1380,22 @@ function renderWalletClusters(r) {
     return;
   }
 
+  const isCachedClu = Boolean(clu?.provenance?.isCached || clu?.provenance?.mode === "cached-solscan-l2");
   const verdictLabel =
     clu.verdict === "CABAL_ALERT"
       ? "CABAL ALERT"
       : clu.verdict === "COORDINATED_OBSERVATION"
         ? "COORDINATED"
-        : clu.verdict === "INDEPENDENT_PASS"
-          ? "INDEPENDENT"
-          : "UNAVAILABLE";
-  badge.textContent = verdictLabel;
+        : clu.verdict === "INCONCLUSIVE"
+          ? "INCONCLUSIVE"
+          : clu.verdict === "INDEPENDENT_PASS"
+            ? "INDEPENDENT"
+            : "UNAVAILABLE";
+  badge.textContent = isCachedClu ? `${verdictLabel} (CACHED L2)` : verdictLabel;
   badge.className = `badge ${
     clu.verdict === "CABAL_ALERT"
       ? "badge-danger"
-      : clu.verdict === "COORDINATED_OBSERVATION"
+      : clu.verdict === "COORDINATED_OBSERVATION" || clu.verdict === "INCONCLUSIVE"
         ? "badge-warn"
         : clu.verdict === "INDEPENDENT_PASS"
           ? "badge-ok"
@@ -1350,9 +1416,11 @@ function renderWalletClusters(r) {
   }
   const clusters = Array.isArray(clu.clusters) ? clu.clusters : [];
   if (clusters.length === 0) {
-    const note = clu.hasTelemetry
-      ? "No multi-wallet shared-funder or synchronized co-buyer clusters detected among analyzed top non-pool holders."
-      : "No funder or entry-slot telemetry resolved (public RPC rate limit or deep wallet history; optional Solscan Pro API v2 accelerates this).";
+    const note = clu.verdict === "INCONCLUSIVE"
+      ? (clu.headline || "INCONCLUSIVE (PARTIAL COVERAGE): no links found across covered holders, but incomplete coverage or CEX-filtered funders prevent proving independence.")
+      : clu.hasTelemetry
+        ? "No multi-wallet shared-funder or synchronized co-buyer clusters detected among analyzed top non-pool holders."
+        : "No funder or entry-slot telemetry resolved (public RPC rate limit or deep wallet history; optional Solscan Pro API v2 accelerates this).";
     body.replaceChildren(h("div", { class: "small-note" }, note));
     return;
   }
@@ -1416,9 +1484,10 @@ function buildClusterSvgGraph(clu, symbol) {
     posByWallet.set(n.wallet, { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry, n });
   });
 
+  const isUnverifiedClu = clu.verdict === "UNAVAILABLE" || clu.verdict === "INCONCLUSIVE";
   // Edges to mint (subtle)
   for (const { x, y, n } of posByWallet.values()) {
-    svg.appendChild(el("line", { x1: cx, y1: cy, x2: x, y2: y, stroke: clusterWalletSet.has(n.wallet) ? "rgba(244,63,94,0.35)" : "rgba(20,241,149,0.22)", "stroke-width": 1.2 }));
+    svg.appendChild(el("line", { x1: cx, y1: cy, x2: x, y2: y, stroke: clusterWalletSet.has(n.wallet) ? "rgba(244,63,94,0.35)" : (isUnverifiedClu ? "rgba(148,163,184,0.26)" : "rgba(20,241,149,0.22)"), "stroke-width": 1.2 }));
   }
 
   // Cluster edges (red = shared-funder, amber dashed = co-buy-slot/time)
@@ -1439,9 +1508,9 @@ function buildClusterSvgGraph(clu, symbol) {
   for (const { x, y, n } of posByWallet.values()) {
     const inCabal = clusterWalletSet.has(n.wallet);
     const r = Math.max(10, Math.min(20, 9 + (n.pct || 0) * 0.8));
-    svg.appendChild(el("circle", { cx: x, cy: y, r, fill: inCabal ? "rgba(244,63,94,0.22)" : "rgba(20,241,149,0.16)", stroke: inCabal ? "#f43f5e" : "#14f195", "stroke-width": 2 }));
+    svg.appendChild(el("circle", { cx: x, cy: y, r, fill: inCabal ? "rgba(244,63,94,0.22)" : (isUnverifiedClu ? "rgba(148,163,184,0.18)" : "rgba(20,241,149,0.16)"), stroke: inCabal ? "#f43f5e" : (isUnverifiedClu ? "#94a3b8" : "#14f195"), "stroke-width": 2 }));
     svg.appendChild(el("text", { x, y: y + 4, "text-anchor": "middle", fill: "#f8fafc", "font-size": 10, "font-weight": 700, "font-family": "ui-monospace, monospace" }, `${n.pct}%`));
-    svg.appendChild(el("text", { x, y: y + r + 12, "text-anchor": "middle", fill: "#94a3b8", "font-size": 9.5, "font-family": "ui-monospace, monospace" }, n.label || n.short.slice(0, 8)));
+    svg.appendChild(el("text", { x, y: y + r + 12, "text-anchor": "middle", fill: "#94a3b8", "font-size": 9.5, "font-family": "ui-monospace, monospace" }, n.label || (n.short || shortAddr(n.wallet || "")).slice(0, 8)));
   }
 
   // Center Mint Badge
@@ -1453,7 +1522,8 @@ function buildClusterSvgGraph(clu, symbol) {
   svg.appendChild(el("text", { x: 40, y: 22, fill: "#cbd5e1", "font-size": 10.5 }, "Shared SOL Funder"));
   svg.appendChild(el("line", { x1: 158, y1: 18, x2: 176, y2: 18, stroke: "#f59e0b", "stroke-width": 2, "stroke-dasharray": "4 3" }));
   svg.appendChild(el("text", { x: 182, y: 22, fill: "#cbd5e1", "font-size": 10.5 }, "Synchronized Co-Buy (<=30 slots)"));
-  svg.appendChild(el("circle", { cx: 382, cy: 18, r: 5, fill: "rgba(20,241,149,0.25)", stroke: "#14f195", "stroke-width": 1.5 }));
-  svg.appendChild(el("text", { x: 393, y: 22, fill: "#cbd5e1", "font-size": 10.5 }, "Independent Holder"));
+  const legUnverified = clu.verdict === "UNAVAILABLE" || clu.verdict === "INCONCLUSIVE";
+  svg.appendChild(el("circle", { cx: 382, cy: 18, r: 5, fill: legUnverified ? "rgba(148,163,184,0.25)" : "rgba(20,241,149,0.25)", stroke: legUnverified ? "#94a3b8" : "#14f195", "stroke-width": 1.5 }));
+  svg.appendChild(el("text", { x: 393, y: 22, fill: "#cbd5e1", "font-size": 10.5 }, clu.verdict === "UNAVAILABLE" ? "Unverified Holder (No Proof)" : clu.verdict === "INCONCLUSIVE" ? "Observed Holder (Partial)" : "Independent Holder"));
   return svg;
 }

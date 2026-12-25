@@ -33,7 +33,7 @@ test("v1.0 tx-firewall: decodes Legacy multi-instruction drainer (SetAuthority +
   const ids = rep.findings.map((f) => f.id);
   assert.ok(ids.includes("DRN-001"), "Must catch SPL Token SetAuthority AccountOwner takeover");
   assert.ok(ids.includes("DRN-002"), "Must catch System::Assign wallet ownership hijack");
-  assert.equal(rep.firewallDigest.length, 16);
+  assert.equal(rep.firewallDigest.length, 64);
 });
 
 test("v1.0 tx-firewall: decodes Versioned v0 tx with Address Lookup Table + Unlimited Approve -> DRAINER_BLOCK", async () => {

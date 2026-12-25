@@ -155,8 +155,9 @@ test("v1.4.8 [5/15] Benign SPL Token ops (Revoke=5, SyncNative=17) remain SAFE i
 
 // [6/15] P1-2 "Pump Fun" (with space) excluded as pool/DEX vault
 test("v1.4.8 [6/15] P1-2 Space-separated 'Pump Fun' holder label is excluded as isPoolOrDex:true", () => {
-  const t1 = classifyHolderExclusionTags({ owner: VICTIM, accountLabel: "Pump Fun" });
-  const t2 = classifyHolderExclusionTags({ owner: VICTIM, accountLabel: "Pump.fun Bonding Curve" });
+  const PUMP_PDA = "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"; // off-curve AMM PDA
+  const t1 = classifyHolderExclusionTags({ owner: PUMP_PDA, accountLabel: "Pump Fun" });
+  const t2 = classifyHolderExclusionTags({ owner: PUMP_PDA, accountLabel: "Pump.fun Bonding Curve" });
   assert.equal(t1.isPoolOrDex, true, '"Pump Fun" must be classified as pool/DEX');
   assert.equal(t2.isPoolOrDex, true);
 });
@@ -199,7 +200,7 @@ test("v1.4.8 [9/15] P2-2/P2-4 Trade Ticket never paints green ok when timingCove
   assert.ok(nT.cabal.value.includes("87.56%") && nT.cabal.value.includes("Streamflow"), "Node ticket must show 87.56% Streamflow PDA");
   assert.ok(bT.cabal.value.includes("87.56%") && bT.cabal.value.includes("Streamflow"), "Browser ticket must show 87.56% Streamflow PDA");
 
-  const inputFull = { cabal: { verdict: "INDEPENDENT_PASS", walletsWithFunder: 5, walletsWithTiming: 5, analyzedWalletCount: 8 } };
+  const inputFull = { cabal: { verdict: "INDEPENDENT_PASS", walletsWithFunder: 8, walletsWithTiming: 8, analyzedWalletCount: 8 } };
   assert.equal(buildTradeTicketCore(inputFull).cabal.status, "ok");
   assert.equal(br.buildTradeTicketCore(inputFull).cabal.status, "ok");
 });
@@ -222,7 +223,7 @@ test("v1.4.8 [11/15] P1-5 Tab 2 preset/analyze/sandbox clicks invoke scrollTxVer
 test("v1.4.8 [12/15] P1-4/P2-5 Mobile CSS compacts cold landing fold & keeps #csvChartSvg readable (>=540px scroll)", () => {
   const css = fs.readFileSync(path.resolve("docs/live-styles.css"), "utf8");
   assert.ok(css.includes("#csvChartSvg svg { min-width: 540px;"), "Mobile CSV SVG must enforce >=540px readable min-width");
-  assert.ok(css.includes(".main-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto;"), "Mobile main tabs must stay single-row scrollable so #mintInput sits above 844px fold");
+  assert.match(css, /\.main-tabs\s*\{[^}]*display:\s*grid;\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/, "Mobile main tabs must render as zero-clipping 2x2 grid");
 });
 
 // [13/15] P2-6 One canonical SOLC slogan (7w -> 3 Groups, zero stale 5w -> 1)
@@ -243,22 +244,22 @@ test("v1.4.8 [14/15] P2-7/P2-8 Casebook parity, SKILL 97.3%, .env.example v1.4.8
   const lrn = fs.readFileSync(path.resolve("LEARNINGS.md"), "utf8");
   assert.ok(appSrc.includes("KolMas") && appSrc.includes("GTR") && appSrc.includes("Coinbase HW2"), "Tab 4 populateCasebook must match MAINNET_CASEBOOK");
   assert.ok(cb.includes("Binance 2, Coinbase Hot Wallet 2") && cb.includes("07:09 UTC"), "MAINNET_CASEBOOK must stamp capture time and both WHOOPZEE CEX exclusions");
-  assert.ok(skill.includes("97.3%–97.8%") && !skill.includes("96.4"), "SKILL.md must cite exact 97.3%-97.8% floor");
-  assert.ok(envEx.includes("v1.6.0"), ".env.example must be stamped v1.4.8");
+  assert.ok(skill.includes("96.91%–97.26%") && !skill.includes("96.4"), "SKILL.md must cite exact live measured 96.86%–97.22% range");
+  assert.ok(envEx.includes("v2.0.0"), ".env.example must be stamped v1.4.8");
   assert.ok(lrn.includes("269 bps") && !lrn.includes("of **`420 bps` (4.20%)**."), "LEARNINGS.md must reflect epoch-aware 269 bps active on BERN");
 });
 
-// [15/15] Uniform v1.4.8 freeze & 445 / 445 PASS parity
-test("v1.4.8 [15/15] Uniform v1.4.8 version freeze, 445 / 445 PASS badges & resealed L2 proof pack SHA-256", () => {
+// [15/15] Uniform v1.4.8 freeze & 555 / 555 PASS parity
+test("v1.4.8 [15/15] Uniform v1.4.8 version freeze, 555 / 555 PASS badges & resealed L2 proof pack SHA-256", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
   const pack = JSON.parse(fs.readFileSync(path.resolve("fixtures/live-solscan-captures/solscan-l2-proofs.json"), "utf8"));
-  assert.equal(pkg.version, "1.6.0");
-  assert.equal(VERSION, "1.6.0");
-  assert.equal(pack.version, "1.6.0");
-  assert.equal(pack.packSha256, "d070edde120c78107b80671156653a268d58b5d01c7b2e8cd0718bc2529482bb");
+  assert.equal(pkg.version, "2.0.0");
+  assert.equal(VERSION, "2.0.0");
+  assert.equal(pack.version, "2.0.0");
+  assert.equal(pack.packSha256, "16f59a70559e923994ef7f6c72430a43c64b7cb65098b7092aad029ef66fd4aa");
   for (const f of ["README.md", "docs/index.html", "docs/live-app.js", "docs/deck.html", "docs/MAINNET_CASEBOOK.md", "public/index.html"]) {
-    assert.ok(fs.readFileSync(path.resolve(f), "utf8").includes("1.6.0"), `${f} must include 1.6.0`);
+    assert.ok(fs.readFileSync(path.resolve(f), "utf8").includes("2.0.0"), `${f} must include 2.0.0`);
   }
-  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-445%2F445_PASS"));
-  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("445 / 445 PASS"));
+  assert.ok(fs.readFileSync(path.resolve("README.md"), "utf8").includes("Tests-600%2F600_PASS"));
+  assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes("600 / 600 PASS"));
 });

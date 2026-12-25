@@ -160,7 +160,7 @@ test("F06: Node Analyst Brief reads .signals.items, tokenStandard, transferFeeBp
     mint: { tokenStandard: "Token-2022", isToken2022: true, accountBytes: 516, mintAuthority: null, freezeAuthority: null, extensions: [{ name: "TransferFeeConfig" }], extensionSummary: { transferFeeBps: 300 } },
     pools: { totalLiquidityUsd: 9000, poolCount: 1, totalVolume24hUsd: 4000 },
     holders: { topHolders: [], nonPoolTop10Pct: 22.5 },
-    walletClusters: { verdict: "INDEPENDENT_PASS", analyzedWalletCount: 8, effectiveActorCount: 8, collapsePct: 0, hhiDelta: 0 },
+    walletClusters: { verdict: "INDEPENDENT_PASS", analyzedWalletCount: 8, walletsWithFunder: 8, walletsWithTiming: 8, effectiveActorCount: 8, collapsePct: 0, hhiDelta: 0 },
     risk: { score: 75, tier: "CRITICAL" },
     lazorkitGuard: { decision: "BLOCK" },
     signals: { items: [{ id: "liquidity", state: "alert", title: "Thin liquidity", detail: "$9K" }] }

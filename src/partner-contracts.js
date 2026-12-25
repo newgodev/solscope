@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { encodeBase58 } from "./base58.js";
+import { decodeBase64Strict } from "./core/bytes.js";
 import { describeRpcEndpoint } from "./rpc-client.js";
 import { normalizeSolscanAccountMetadata, normalizeSolscanDefiActivities } from "./solscan-client.js";
 import { createHash } from "node:crypto";
@@ -227,7 +228,7 @@ export function replayBirdeyeContract(sample) {
   let rpcAuthorityRescue = { evaluated: false, rescuedFields: [], rpcMintAuthority: null, rpcFreezeAuthority: null, rawAccountSha256: null, rawAccountBytes: null };
   const rawB64 = cross.rawRpcMint?.dataBase64;
   if (typeof rawB64 === "string" && rawB64) {
-    const bytes = new Uint8Array(Buffer.from(rawB64, "base64"));
+    const bytes = decodeBase64Strict(rawB64, { maxBytes: 65536 });
     const hdr = decodeMintHeaderAuthorities(bytes);
     if (hdr) {
       const rescuedFields = [];

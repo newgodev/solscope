@@ -153,11 +153,11 @@ test("TLV: ConfidentialMintBurn (196B) reads pubkey @100 and non-zero ciphertext
   });
 });
 
-test("TLV: truncated ConfidentialMintBurn records rawByteLength instead of throwing", () => {
+test("TLV: truncated ConfidentialMintBurn records rawByteLength and decodeError fail-closed", () => {
   const ext = decodeT22(tlv(24, Buffer.alloc(195, 1))).extensions[0];
   assert.equal(ext.name, "ConfidentialMintBurn");
-  assert.deepEqual(ext.data, { rawByteLength: 195 });
-  assert.equal(ext.decodeError, undefined);
+  assert.equal(ext.data.rawByteLength, 195);
+  assert.ok(typeof ext.decodeError === "string" && ext.decodeError.includes("196"));
 });
 
 test("TLV: ScaledUiAmount is 56B (not 64B) — authority, f64 multiplier, i64 timestamp, f64 newMultiplier", () => {
@@ -363,25 +363,27 @@ function riskInput({ summary = {}, extensions, hook, omitSummary = false } = {})
 
 const factor = (risk, id) => risk.factors.find((f) => f.id === id);
 
-test("risk: upgradeable transfer hook adds +12 (high); verified-immutable adds a 0-point info factor", () => {
+test("risk: upgradeable transfer hook adds +12 (high); allowlisted verified-immutable adds a 0-point info factor; untrusted hooks fail closed", () => {
   const summary = { transferHookProgram: KEY_A };
-  const upgradeable = computeExecutionRisk(riskInput({ summary, hook: { isUpgradeable: true, immutable: false, upgradeAuthority: MINT } }));
+  const upgradeable = computeExecutionRisk({ ...riskInput({ summary, hook: { isUpgradeable: true, immutable: false, executable: true, loaderType: "bpf-loader-upgradeable", upgradeAuthority: MINT } }), trustedHookPrograms: [KEY_A] });
   assert.deepEqual(
     { ...factor(upgradeable, "t22-transfer-hook-upgradeable"), title: undefined, detail: undefined },
     { id: "t22-transfer-hook-upgradeable", severity: "high", points: 12, title: undefined, detail: undefined }
   );
-  assert.equal(upgradeable.score, 22);
+  assert.ok(Boolean(factor(upgradeable, "t22-transfer-hook-untrusted")), "upgradeable hook must also flag t22-transfer-hook-untrusted");
 
-  const immutable = computeExecutionRisk(riskInput({ summary, hook: { isUpgradeable: false, immutable: true, upgradeAuthority: null } }));
+  const immutable = computeExecutionRisk({ ...riskInput({ summary, hook: { isUpgradeable: false, immutable: true, executable: true, loaderType: "bpf-loader-upgradeable", upgradeAuthority: null } }), trustedHookPrograms: [KEY_A] });
   assert.equal(factor(immutable, "t22-transfer-hook-immutable").points, 0);
   assert.equal(factor(immutable, "t22-transfer-hook-immutable").severity, "info");
+  assert.equal(factor(immutable, "t22-transfer-hook-untrusted"), undefined);
   assert.equal(immutable.score, 10);
 
-  // Unverified (RPC failure) or absent hook info: neither factor, score unchanged from v0.1.0.
+  // Unverified (RPC failure) or absent hook info: neither upgradeable nor immutable factor; fails closed via t22-transfer-hook-untrusted.
   for (const hook of [undefined, null, { isUpgradeable: true, immutable: null }]) {
     const risk = computeExecutionRisk(riskInput({ summary, hook }));
-    assert.equal(risk.score, 10);
-    assert.equal(risk.factors.some((f) => f.id.startsWith("t22-transfer-hook-")), false);
+    assert.ok(Boolean(factor(risk, "t22-transfer-hook-untrusted")));
+    assert.equal(factor(risk, "t22-transfer-hook-upgradeable"), undefined);
+    assert.equal(factor(risk, "t22-transfer-hook-immutable"), undefined);
   }
 });
 
@@ -420,7 +422,7 @@ test("risk: missing extensions / extensionSummary never throw and every emitted 
   }
   const v01Ids = "concentration-elevated, concentration-extreme, concentration-healthy, concentration-moderate, freeze-authority-active, freeze-authority-regulated, freeze-authority-revoked, liquidity-deep, liquidity-mid, liquidity-none, liquidity-shallow, liquidity-thin, mint-authority-active, mint-authority-regulated, mint-authority-revoked, slippage-high, slippage-moderate, slippage-severe, slippage-tight, t22-close-authority, t22-default-frozen, t22-non-transferable, t22-paused, t22-permanent-delegate, t22-transfer-fee, t22-transfer-hook, unverified-token".split(", ");
   for (const id of v01Ids) assert.ok(Object.hasOwn(RISK_FACTOR_CATALOG, id), `v0.1.0 factor ${id} must remain`);
-  assert.equal(RISK_FACTOR_IDS.length, v01Ids.length + 14);
+  assert.equal(RISK_FACTOR_IDS.length, v01Ids.length + 20);
   assert.ok(RISK_FACTOR_IDS.every((id) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)), "IDs are kebab-case");
 });
 
@@ -492,7 +494,7 @@ test("policy: prototype-pollution and unknown keys are stripped; result has a nu
   for (const forbidden of ["__proto__", "constructor", "prototype"]) {
     assert.equal(ALLOWED_POLICY_KEYS.includes(forbidden), false);
   }
-  assert.equal(POLICY_RULE_KEYS.length, 11);
+  assert.equal(POLICY_RULE_KEYS.length, 14);
 });
 
 test("policy: wrong types and out-of-range values are rejected; null/undefined is an empty policy", () => {
@@ -579,7 +581,7 @@ test("policy rules maxTransferFeeBps, minLiquidityUsd, maxTop10Pct (skipped, not
   assert.deepEqual(result.violations.map((v) => v.actual), [150, 40_000, 85.5]);
   assert.equal(evaluatePolicy(report, { maxTransferFeeBps: 150, minLiquidityUsd: 40_000, maxTop10Pct: 85.5 }).passed, true);
 
-  const wsolLike = evaluatePolicy(makeReport({ holders: { top10Pct: null } }), { maxTop10Pct: 50 });
+  const _wsolRep = makeReport({ holders: { top10Pct: null } }); _wsolRep.mint.mint = "So11111111111111111111111111111111111111112"; _wsolRep.mint.address = "So11111111111111111111111111111111111111112"; _wsolRep.mint.isNativeWrappedSol = true; _wsolRep.mint.isToken2022 = false; _wsolRep.mint.programId = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"; _wsolRep.identity = { ..._wsolRep.identity, mint: "So11111111111111111111111111111111111111112" }; const wsolLike = evaluatePolicy(_wsolRep, { maxTop10Pct: 50 });
   assert.equal(wsolLike.passed, true);
   assert.deepEqual(wsolLike.skipped.map((s) => s.rule), ["maxTop10Pct"]);
   // Missing pool data counts as zero liquidity.
@@ -614,12 +616,13 @@ test("policy rules requireRevokedMint / requireRevokedFreeze", () => {
 test("policy rule requireImmutableTransferHook: upgradeable and unverified hooks fail; immutable or no hook passes", () => {
   const policy = { requireImmutableTransferHook: true };
   const withHook = (transferHookProgram) => makeReport({ summary: { transferHookProgram: KEY_A }, transferHookProgram });
-  const upgradeable = evaluatePolicy(withHook({ programId: KEY_A, immutable: false, upgradeAuthority: KEY_B }), policy);
+  const upgradeable = evaluatePolicy(withHook({ programId: KEY_A, executable: true, immutable: false, upgradeAuthority: KEY_B }), policy);
   assert.deepEqual([rules(upgradeable), upgradeable.violations[0].actual], [["requireImmutableTransferHook"], "upgradeable"]);
   for (const unverified of [null, { programId: KEY_A, immutable: null, error: "rpc down" }]) {
     assert.equal(evaluatePolicy(withHook(unverified), policy).violations[0].actual, "unverified");
   }
-  assert.equal(evaluatePolicy(withHook({ programId: KEY_A, immutable: true, upgradeAuthority: null }), policy).passed, true);
+  assert.equal(evaluatePolicy(withHook({ programId: KEY_A, executable: true, immutable: true, upgradeAuthority: null }), policy).passed, true);
+  assert.equal(evaluatePolicy(withHook({ programId: KEY_A, immutable: true, upgradeAuthority: null }), policy).passed, false);
   assert.equal(evaluatePolicy(makeReport(), policy).passed, true);
 });
 
@@ -632,7 +635,7 @@ test("SARIF 2.1.0: schema, driver metadata, one deduplicated rule per ruleId, ex
   assert.equal(sarif.version, "2.1.0");
   assert.equal(sarif.runs.length, 1);
   const { driver } = sarif.runs[0].tool;
-  assert.deepEqual([driver.name, driver.version, driver.informationUri], ["SolScope", "1.6.0", "https://github.com/newgodev/solscope"]);
+  assert.deepEqual([driver.name, driver.version, driver.informationUri], ["SolScope", "2.0.0", "https://github.com/newgodev/solscope"]);
 
   const { results } = sarif.runs[0];
   // Only active factors (points > 0) plus policy violations — never the 0-point info factor.
@@ -743,7 +746,7 @@ test("diff: transfer fee hike (active or scheduled), pause flip and extension ch
   assert.deepEqual(hike.extensionChanges.transferFee, {
     activeBpsBefore: 100, activeBpsAfter: 300, activeBpsDelta: 200, newerBpsBefore: 100, newerBpsAfter: 300, newerBpsDelta: 200
   });
-  assert.deepEqual([regressionTypes(hike), hike.hasCriticalRegression], [["transfer-fee-hike"], true]);
+  assert.deepEqual([regressionTypes(hike), hike.hasCriticalRegression], [["transfer-fee-hike", "slippage-1k-increase"], true]);
 
   const scheduled = diffReports(makeReport({ extensions: [feeExt(100, 100)] }), makeReport({ extensions: [feeExt(100, 900)] }));
   assert.deepEqual([scheduled.extensionChanges.transferFee.newerBpsDelta, scheduled.hasCriticalRegression], [800, true]);
@@ -1040,7 +1043,7 @@ describe("server", () => {
     assert.equal(health.status, 200);
     assert.deepEqual(
       { ...health.json, timestamp: null },
-      { ok: true, service: "solscope", version: "1.6.0", network: "solana-mainnet-beta", zeroApiKey: true, timestamp: null }
+      { ok: true, service: "solscope", version: "2.0.0", network: "solana-mainnet-beta", zeroApiKey: true, timestamp: null }
     );
     const presets = await get("/api/presets");
     assert.deepEqual([presets.status, presets.json.presets.length, presets.json.presets[0].symbol], [200, 13, "SOL"]);
@@ -1188,8 +1191,10 @@ describe("server", () => {
     assert.deepEqual([(await post("/api/policy", { report, policy: {}, rpcUrl: "http://10.0.0.1" })).json.error], [RPC_ERROR]);
 
     const polluted = await post("/api/policy", `{"report":${JSON.stringify(report)},"policy":{"__proto__":{"polluted":1},"constructor":{"prototype":{"polluted":1}},"evil":true,"maxRiskScore":50}}`);
-    assert.deepEqual([polluted.status, polluted.json.policy, polluted.json.result.passed], [200, { maxRiskScore: 50 }, true]);
+    assert.equal(polluted.status, 400);
     assert.equal({}.polluted, undefined);
+    const cleanPol = await post("/api/policy", JSON.stringify({ report, policy: { maxRiskScore: 50 } }));
+    assert.deepEqual([cleanPol.status, cleanPol.json.policy, cleanPol.json.result.passed], [200, { maxRiskScore: 50 }, true]);
 
     const tooBig = await post("/api/policy", JSON.stringify({ report, policy: {}, pad: "x".repeat(BODY_LIMITS.policy) }));
     assert.deepEqual([tooBig.status, /Payload Too Large/.test(tooBig.json.error)], [413, true]);
@@ -1206,9 +1211,9 @@ describe("server", () => {
 
 test("package: v0.2.0, zero dependencies, starter policy is valid, web UI never uses innerHTML", () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  assert.deepEqual([pkg.version, VERSION, pkg.type, pkg.engines.node], ["1.6.0", "1.6.0", "module", ">=20.0.0"]);
+  assert.deepEqual([pkg.version, VERSION, pkg.type, pkg.engines.node], ["2.0.0", "2.0.0", "module", ">=20.0.0"]);
   assert.equal(Object.keys(pkg.dependencies || {}).length + Object.keys(pkg.devDependencies || {}).length, 0);
-  assert.equal(pkg.scripts.test, "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js test/v06.test.js test/v07.test.js test/v10.test.js test/v11.test.js test/v12.test.js test/v13.test.js test/v14.test.js test/v145.test.js test/v146.test.js test/v147.test.js test/v1471.test.js test/v148.test.js test/v150.test.js test/v160.test.js");
+  assert.equal(pkg.scripts.test, "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js test/v06.test.js test/v07.test.js test/v10.test.js test/v11.test.js test/v12.test.js test/v13.test.js test/v14.test.js test/v145.test.js test/v146.test.js test/v147.test.js test/v1471.test.js test/v148.test.js test/v150.test.js test/v160.test.js test/v200.test.js");
 
   const starter = JSON.parse(readFileSync(join(ROOT, "solscope.policy.json"), "utf8"));
   assert.deepEqual(listRejectedPolicyKeys(starter), []);

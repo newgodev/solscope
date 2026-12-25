@@ -1,6 +1,10 @@
 // Resilient multi-RPC Solana JSON-RPC client with 429 Retry-After backoff,
 // endpoint failover, and custom SOLANA_RPC_URL support (zero API keys required).
 
+import dns from "node:dns/promises";
+
+const NATIVE_FETCH = globalThis.fetch;
+
 export const DEFAULT_PUBLIC_RPCS = [
   "https://solana-rpc.publicnode.com",
   "https://api.mainnet-beta.solana.com"
@@ -10,14 +14,16 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-const SECRET_PATH_SEGMENT_RE = /^[A-Za-z0-9_\-]{20,}$/;
+const SECRET_PATH_SEGMENT_RE = /^[A-Za-z0-9_\-.:%~]{16,}$/;
+const STATIC_RPC_PATH_RE = /^(v[0-9]+|rpc|mainnet|devnet|testnet|solana|jsonrpc|graphql)$/i;
+
+function isSecretPathSegment(seg) {
+  return SECRET_PATH_SEGMENT_RE.test(seg) && !STATIC_RPC_PATH_RE.test(seg);
+}
 
 /**
- * v1.4.0 — Strictly redact API keys / query tokens / basic-auth credentials from any RPC URL before it is
- * printed in telemetry, JSON reports, audit bundles, or error messages. Key-less public URLs pass through unchanged.
- *   https://mainnet.helius-rpc.com/?api-key=SECRET        -> https://mainnet.helius-rpc.com/?api-key=REDACTED
- *   https://user:pass@rpc.example.com/                    -> https://REDACTED@rpc.example.com/
- *   https://eu.fluxrpc.com/v1/0123456789abcdef0123456789  -> https://eu.fluxrpc.com/v1/REDACTED
+ * v2.0.0 — Strictly redact API keys / query tokens / bare query secrets / basic-auth credentials from any RPC URL
+ * before it is printed in telemetry, JSON reports, audit bundles, or error messages (1:1 parity with docs/audit-bundle.js).
  */
 export function redactRpcUrl(rawUrl) {
   const raw = String(rawUrl ?? "").trim();
@@ -30,11 +36,20 @@ export function redactRpcUrl(rawUrl) {
     return "invalid-rpc-url(REDACTED)";
   }
   const hasCreds = Boolean(u.username || u.password);
-  const segs = u.pathname.split("/").map((seg) => (SECRET_PATH_SEGMENT_RE.test(seg) ? "REDACTED" : seg));
+  const segs = u.pathname.split("/").map((seg) => (isSecretPathSegment(seg) ? "REDACTED" : seg));
   const pathChanged = segs.join("/") !== u.pathname;
-  const keys = [...new Set([...u.searchParams.keys()])];
-  if (!hasCreds && !pathChanged && keys.length === 0 && !u.hash) return raw;
-  const query = keys.length > 0 ? `?${keys.map((k) => `${encodeURIComponent(k)}=REDACTED`).join("&")}` : "";
+  const qParts = [];
+  const seenQ = new Set();
+  for (const [k, v] of u.searchParams.entries()) {
+    const isBare = v === "" || k.length >= 16;
+    const part = isBare ? "REDACTED" : `${encodeURIComponent(k)}=REDACTED`;
+    if (!seenQ.has(part)) {
+      seenQ.add(part);
+      qParts.push(part);
+    }
+  }
+  if (!hasCreds && !pathChanged && qParts.length === 0 && !u.hash) return raw;
+  const query = qParts.length > 0 ? `?${qParts.join("&")}` : "";
   return `${u.protocol}//${hasCreds ? "REDACTED@" : ""}${u.host}${segs.join("/")}${query}`;
 }
 
@@ -72,14 +87,25 @@ function redactSecretsInText(text, endpoint) {
   let out = String(text ?? "");
   const red = redactRpcUrl(endpoint);
   if (endpoint && red !== endpoint) out = out.split(endpoint).join(red);
+  const scrubToken = (tok, minLen) => {
+    if (!tok || tok.length < minLen) return;
+    out = out.split(tok).join("REDACTED");
+    try {
+      const dec = decodeURIComponent(tok);
+      if (dec && dec !== tok && dec.length >= minLen) out = out.split(dec).join("REDACTED");
+    } catch {}
+  };
   try {
     const u = new URL(String(endpoint || ""));
-    if (u.password && u.password.length >= 4) out = out.split(u.password).join("REDACTED");
-    for (const [, val] of u.searchParams.entries()) {
-      if (val && val.length >= 6) out = out.split(val).join("REDACTED");
+    scrubToken(u.username, 4);
+    scrubToken(u.password, 4);
+    if (u.hash && u.hash.length > 1) scrubToken(u.hash.slice(1), 5);
+    for (const [k, val] of u.searchParams.entries()) {
+      if (val) scrubToken(val, 6);
+      if (val === "" || k.length >= 16) scrubToken(k, 6);
     }
     for (const seg of u.pathname.split("/").filter(Boolean)) {
-      if (seg.length >= 16 && /[0-9]/.test(seg) && /[a-zA-Z]/.test(seg)) out = out.split(seg).join("REDACTED");
+      if (isSecretPathSegment(seg)) scrubToken(seg, 16);
     }
   } catch {}
   return out;
@@ -87,14 +113,15 @@ function redactSecretsInText(text, endpoint) {
 
 export function getRpcEndpoints(customRpcUrl, { allowPublicFallback = false } = {}) {
   const urls = [];
+  const cleanCustom = typeof customRpcUrl === "string" ? customRpcUrl.trim() : "";
   const envRpc = process.env.SOLANA_RPC_URL?.trim();
-  if (customRpcUrl && customRpcUrl.trim()) {
-    urls.push(customRpcUrl.trim());
+  if (cleanCustom) {
+    urls.push(cleanCustom);
     if (!allowPublicFallback) return urls;
   }
   if (envRpc && !urls.includes(envRpc)) {
     urls.push(envRpc);
-    if (!customRpcUrl && !allowPublicFallback) return urls;
+    if (!allowPublicFallback) return urls;
   }
   for (const u of DEFAULT_PUBLIC_RPCS) {
     if (!urls.includes(u)) urls.push(u);
@@ -108,23 +135,76 @@ export function getRpcEndpoints(customRpcUrl, { allowPublicFallback = false } = 
  * @param {Array<any>} params
  * @param {{ rpcUrl?: string, timeoutMs?: number, maxRetriesPerEndpoint?: number, skipBlockedMethods?: boolean }} [opts]
  */
+function parseIpv6Hextets(raw) {
+  let addr = raw;
+  const zoneIdx = addr.indexOf("%");
+  if (zoneIdx !== -1) addr = addr.slice(0, zoneIdx);
+  if (addr.includes(".")) {
+    const lastColon = addr.lastIndexOf(":");
+    if (lastColon === -1) return null;
+    const v4Parts = addr.slice(lastColon + 1).split(".");
+    if (v4Parts.length !== 4 || !v4Parts.every((p) => /^\d{1,3}$/.test(p))) return null;
+    const octs = v4Parts.map((p) => Number(p));
+    if (octs.some((o) => o < 0 || o > 255)) return null;
+    addr = `${addr.slice(0, lastColon)}:${((octs[0] << 8) | octs[1]).toString(16)}:${((octs[2] << 8) | octs[3]).toString(16)}`;
+  }
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0 || (halves.length === 2 && missing < 1)) return null;
+  const groups = halves.length === 2 ? [...left, ...Array(missing).fill("0"), ...right] : left;
+  if (groups.length !== 8) return null;
+  const out = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    out.push(parseInt(g, 16));
+  }
+  return out;
+}
+
+function isLoopbackHost(hostname) {
+  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  return h === "localhost" || h === "127.0.0.1" || h === "::1";
+}
+
+function isIpLiteral(hostname) {
+  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  return h.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(h);
+}
+
 function isBlockedPrivateHost(hostname) {
   const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-  if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h === "metadata" || h === "metadata.google.internal" || h.endsWith(".internal")) return true;
+  if (
+    !h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") ||
+    h === "metadata" || h === "metadata.goog" || h === "metadata.google.internal" || h.endsWith(".internal")
+  ) return true;
   if (h.includes(":")) {
-    if (
-      h === "::" || h === "::1" || h.startsWith("::ffff:") ||
-      /^::[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(h) ||
-      /^64:ff9b:/.test(h) || /^100::/.test(h) ||
-      /^fe[89ab][0-9a-f]:/.test(h) || /^f[cd][0-9a-f]{2}:/.test(h) || /^ff[0-9a-f]{2}:/.test(h) ||
-      /^0+:0+:0+:0+:0+:0+:0+:[01]$/.test(h)
-    ) return true;
+    const hextets = parseIpv6Hextets(h);
+    if (!hextets) return true;
+    const [h0, h1, h2, h3, h4, h5] = hextets;
+    if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) return true;
+    if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) return true;
+    if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) return true;
+    if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) return true;
+    if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0x0001) return true;
+    if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true;
+    if (h0 === 0x2001 && (h1 & 0xfe00) === 0) return true;
+    if (h0 === 0x2001 && h1 === 0x0db8) return true;
+    if (h0 === 0x2002) return true;
+    if ((h0 & 0xfe00) === 0xfc00) return true;
+    if ((h0 & 0xffc0) === 0xfe80) return true;
+    if ((h0 & 0xffc0) === 0xfec0) return true;
+    if ((h0 & 0xff00) === 0xff00) return true;
     return false;
   }
   if (/^(0x[0-9a-f]+|0[0-7]+|\d+)$/.test(h)) return true;
   const parts = h.split(".");
   if (parts.length === 4 && parts.every((p) => /^(0x[0-9a-f]+|0[0-7]*|\d+)$/.test(p))) {
     const nums = parts.map((p) => (p.startsWith("0x") ? parseInt(p, 16) : p.length > 1 && p.startsWith("0") ? parseInt(p, 8) : parseInt(p, 10)));
+    if (nums.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) return true;
     const [a, b, c] = nums;
     if (
       a === 0 || a === 10 || a === 127 || a >= 224 ||
@@ -132,6 +212,7 @@ function isBlockedPrivateHost(hostname) {
       (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) ||
       (a === 198 && (b === 18 || b === 19)) ||
       (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+      (a === 192 && b === 88 && c === 99) ||
       (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)
     ) return true;
   }
@@ -143,30 +224,47 @@ export function validateRpcEndpointUrl(rawUrl, { allowLocalRpc = false } = {}) {
   if (!s || /[\r\n\0]/.test(s)) throw new Error("Invalid RPC URL (empty or control characters)");
   let u;
   try { u = new URL(s); } catch { throw new Error("Invalid RPC URL syntax"); }
-  if (u.protocol !== "https:" && !(allowLocalRpc && u.protocol === "http:")) {
+  const loopbackOk = Boolean(allowLocalRpc) && isLoopbackHost(u.hostname);
+  if (u.protocol !== "https:" && !(loopbackOk && u.protocol === "http:")) {
     throw new Error(`Unsupported RPC URL protocol "${u.protocol}" (https required)`);
   }
-  if (!allowLocalRpc && isBlockedPrivateHost(u.hostname)) {
+  if (!loopbackOk && isBlockedPrivateHost(u.hostname)) {
     throw new Error(`Blocked private/loopback RPC host "${u.hostname}"`);
   }
   return u.toString();
 }
 
 export async function rpcCall(method, params, opts = {}) {
-  const rawEndpoints = getRpcEndpoints(opts.rpcUrl, { allowPublicFallback: Boolean(opts.allowPublicFallback) });
+  const cleanCustom = typeof opts.rpcUrl === "string" ? opts.rpcUrl.trim() : "";
+  if (cleanCustom) {
+    try {
+      validateRpcEndpointUrl(cleanCustom, { allowLocalRpc: Boolean(opts.allowLocalRpc) });
+    } catch (err) {
+      return {
+        ok: false,
+        result: null,
+        error: err.message,
+        endpoint: redactRpcUrl(cleanCustom),
+        latencyMs: 0,
+        attempts: [{ endpoint: redactRpcUrl(cleanCustom), ok: false, error: err.message }]
+      };
+    }
+  }
+  const rawEndpoints = getRpcEndpoints(cleanCustom || undefined, { allowPublicFallback: Boolean(opts.allowPublicFallback) });
   const endpoints = [];
+  const attempts = [];
   for (const ep of rawEndpoints) {
     try {
       endpoints.push(validateRpcEndpointUrl(ep, { allowLocalRpc: Boolean(opts.allowLocalRpc) }));
     } catch (err) {
+      attempts.push({ endpoint: redactRpcUrl(ep), ok: false, error: err.message });
       if (rawEndpoints.length === 1) {
-        return { ok: false, error: err.message, endpoint: redactRpcUrl(ep), latencyMs: 0, attempts: [{ endpoint: redactRpcUrl(ep), ok: false, error: err.message }] };
+        return { ok: false, result: null, error: err.message, endpoint: redactRpcUrl(ep), latencyMs: 0, attempts };
       }
     }
   }
   const timeoutMs = opts.timeoutMs ?? 8000;
   const maxRetries = opts.maxRetriesPerEndpoint ?? 1;
-  const attempts = [];
 
   for (const endpoint of endpoints) {
     // PublicNode explicitly blocks getTokenLargestAccounts with -32602; skip to avoid wasted round-trip
@@ -187,6 +285,32 @@ export async function rpcCall(method, params, opts = {}) {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       const t0 = Date.now();
       try {
+        const parsedEp = new URL(endpoint);
+        const shouldCheckDns = globalThis.fetch === NATIVE_FETCH || typeof opts.dnsLookup === "function" || opts.enforceDnsLookup === true;
+        if (shouldCheckDns && !(opts.allowLocalRpc && isLoopbackHost(parsedEp.hostname)) && !isIpLiteral(parsedEp.hostname)) {
+          const lookupFn = typeof opts.dnsLookup === "function" ? opts.dnsLookup : dns.lookup;
+          let resolved;
+          try {
+            resolved = await Promise.race([
+              lookupFn(parsedEp.hostname, { all: true }),
+              new Promise((_, rej) => setTimeout(() => rej(new Error("DNS lookup timed out")), Math.min(timeoutMs, 3000)).unref?.())
+            ]);
+          } catch (dnsErr) {
+            const e = new Error(`Blocked RPC host "${parsedEp.hostname}": DNS lookup failed (${dnsErr.message})`);
+            e.noRetry = true;
+            throw e;
+          }
+          if (!Array.isArray(resolved) || resolved.length === 0) {
+            const e = new Error(`Blocked RPC host "${parsedEp.hostname}": empty DNS resolution`);
+            e.noRetry = true;
+            throw e;
+          }
+          if (resolved.some((r) => isBlockedPrivateHost(r.address))) {
+            const e = new Error(`Blocked private/loopback DNS resolution for RPC host "${parsedEp.hostname}"`);
+            e.noRetry = true;
+            throw e;
+          }
+        }
         const res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -195,7 +319,10 @@ export async function rpcCall(method, params, opts = {}) {
           signal: AbortSignal.timeout(timeoutMs)
         });
         if (res.status >= 300 && res.status < 400) {
-          throw new Error(`RPC HTTP redirect (${res.status}) blocked for egress safety`);
+          res.body?.cancel?.().catch?.(() => {});
+          const e = new Error(`RPC HTTP redirect (${res.status}) blocked for egress safety`);
+          e.noRetry = true;
+          throw e;
         }
 
         const latencyMs = Date.now() - t0;
@@ -230,7 +357,7 @@ export async function rpcCall(method, params, opts = {}) {
           };
         }
 
-        const errMsg = json?.error?.message || `HTTP ${res.status}: ${text.slice(0, 120)}`;
+        const errMsg = json?.error?.message || `HTTP ${res.status}: ${redactSecretsInText(text, endpoint).slice(0, 120)}`;
         attempts.push({
           endpoint: redactRpcUrl(endpoint),
           ok: false,
@@ -240,14 +367,21 @@ export async function rpcCall(method, params, opts = {}) {
           error: redactSecretsInText(errMsg, endpoint)
         });
 
-        // Respect rate limit backoff only if bounded and retryable
+        // Respect rate limit backoff only if bounded and retryable (supports both delta-seconds & RFC 9110 HTTP-date)
         if (res.status === 429 && attempt < maxRetries) {
-          const retrySec = Number(retryAfterHeader);
-          // Cap wait at 1500ms so interactive UX never hangs; if server asks for 10s+, failover immediately
-          if (Number.isFinite(retrySec) && retrySec > 2) {
+          let retryAfterMs = null;
+          if (retryAfterHeader) {
+            const num = Number(retryAfterHeader);
+            if (Number.isFinite(num) && num >= 0) retryAfterMs = num * 1000;
+            else {
+              const parsedDate = Date.parse(retryAfterHeader);
+              if (Number.isFinite(parsedDate)) retryAfterMs = Math.max(0, parsedDate - Date.now());
+            }
+          }
+          if (retryAfterMs !== null && retryAfterMs > 2000) {
             break;
           }
-          await sleep(Math.min(1500, (attempt + 1) * 600));
+          await sleep(retryAfterMs !== null ? Math.min(1500, Math.max(200, retryAfterMs)) : Math.min(1500, (attempt + 1) * 600));
           continue;
         }
         break;
@@ -259,6 +393,7 @@ export async function rpcCall(method, params, opts = {}) {
           latencyMs: Date.now() - t0,
           error: err?.name === "TimeoutError" ? "Request timed out" : redactSecretsInText(err.message, endpoint)
         });
+        if (err?.noRetry) break;
         if (attempt < maxRetries) {
           await sleep(350);
           continue;
@@ -282,9 +417,9 @@ export async function rpcCall(method, params, opts = {}) {
  */
 export async function fetchMintAccountRaw(mint, opts = {}) {
   const res = await rpcCall("getAccountInfo", [mint, { encoding: "base64" }], {
-    ...opts,
     timeoutMs: 9000,
-    maxRetriesPerEndpoint: 1
+    maxRetriesPerEndpoint: 1,
+    ...opts
   });
   if (!res.ok) {
     throw new Error(`Solana RPC getAccountInfo failed: ${res.error}`);
@@ -308,10 +443,23 @@ export async function fetchMintAccountRaw(mint, opts = {}) {
  * Fetch any raw base64 account (used by the program inspector). Returns null when the account does not exist.
  */
 export async function fetchAccountRaw(address, opts = {}) {
-  const res = await rpcCall("getAccountInfo", [address, { encoding: "base64" }], {
-    ...opts,
+  const accCfg = { encoding: "base64" };
+  if (opts && opts.dataSlice !== undefined && opts.dataSlice !== null) {
+    const ds = opts.dataSlice;
+    if (
+      typeof ds !== "object" ||
+      Array.isArray(ds) ||
+      !Number.isSafeInteger(ds.offset) || ds.offset < 0 ||
+      !Number.isSafeInteger(ds.length) || ds.length < 0
+    ) {
+      throw new TypeError("fetchAccountRaw dataSlice must be an object with non-negative safe integer offset and length");
+    }
+    accCfg.dataSlice = { offset: ds.offset, length: ds.length };
+  }
+  const res = await rpcCall("getAccountInfo", [address, accCfg], {
     timeoutMs: 9000,
-    maxRetriesPerEndpoint: 1
+    maxRetriesPerEndpoint: 1,
+    ...opts
   });
   if (!res.ok) {
     throw new Error(`Solana RPC getAccountInfo failed: ${res.error}`);
@@ -336,9 +484,9 @@ export async function fetchAccountRaw(address, opts = {}) {
  */
 export async function fetchLargestAccountsRpc(mint, opts = {}) {
   const res = await rpcCall("getTokenLargestAccounts", [mint], {
-    ...opts,
     timeoutMs: 6000,
-    maxRetriesPerEndpoint: 0
+    maxRetriesPerEndpoint: 0,
+    ...opts
   });
   if (!res.ok) {
     return {
@@ -364,15 +512,34 @@ export async function fetchLargestAccountsRpc(mint, opts = {}) {
 /**
  * Fetch up to 20 raw base64 accounts in a single Solana JSON-RPC getMultipleAccounts round trip.
  */
+export async function fetchTokenSupplyRpc(mint, opts = {}) {
+  const res = await rpcCall("getTokenSupply", [mint], {
+    timeoutMs: 1200,
+    maxRetriesPerEndpoint: 0,
+    ...opts
+  });
+  if (!res.ok) {
+    return { ok: false, amount: null, decimals: null, endpoint: null, latencyMs: 0, error: res.error };
+  }
+  const v = res.result?.value || null;
+  return {
+    ok: Boolean(v && typeof v.amount === "string"),
+    amount: v?.amount ?? null,
+    decimals: v?.decimals ?? null,
+    endpoint: res.endpoint,
+    latencyMs: res.latencyMs
+  };
+}
+
 export async function fetchMultipleAccountsRaw(addresses, opts = {}) {
   if (!Array.isArray(addresses) || addresses.length === 0) {
     return { ok: true, accounts: [], endpoint: null, latencyMs: 0 };
   }
-  const slice = addresses.slice(0, 20);
+  const slice = addresses.slice(0, 100);
   const res = await rpcCall("getMultipleAccounts", [slice, { encoding: "base64" }], {
-    ...opts,
     timeoutMs: 9000,
-    maxRetriesPerEndpoint: 1
+    maxRetriesPerEndpoint: 1,
+    ...opts
   });
   if (!res.ok) {
     return { ok: false, accounts: [], endpoint: null, latencyMs: 0, error: res.error };
@@ -396,9 +563,9 @@ export async function fetchMultipleAccountsRaw(addresses, opts = {}) {
  */
 export async function fetchEpochInfo(opts = {}) {
   const res = await rpcCall("getEpochInfo", [], {
-    ...opts,
     timeoutMs: 6000,
-    maxRetriesPerEndpoint: 0
+    maxRetriesPerEndpoint: 0,
+    ...opts
   });
   if (!res.ok) return null;
   const epoch = res.result?.epoch;
@@ -479,7 +646,10 @@ export async function fetchParsedTransactionRpc(signature, { rpcUrl, timeoutMs =
 export async function simulateTransactionRpc(base64Tx, { rpcUrl, timeoutMs = 6000, accountAddresses = null, innerInstructions = false } = {}) {
   const config = { encoding: "base64", replaceRecentBlockhash: true, sigVerify: false };
   if (Array.isArray(accountAddresses) && accountAddresses.length > 0) {
-    config.accounts = { encoding: "base64", addresses: accountAddresses.slice(0, 32) };
+    if (accountAddresses.length > 64) {
+      return { ok: false, value: null, endpoint: null, latencyMs: 0, error: "watch_list_exceeds_rpc_limit" };
+    }
+    config.accounts = { encoding: "base64", addresses: accountAddresses };
   }
   if (innerInstructions) config.innerInstructions = true;
   const res = await rpcCall("simulateTransaction", [base64Tx, config], {
@@ -504,23 +674,28 @@ export async function simulateTransactionRpc(base64Tx, { rpcUrl, timeoutMs = 600
  * so simulated post-state can be diffed against decoded instruction outflow. Never throws.
  */
 export async function fetchPreSimulationAccounts(addresses, { rpcUrl, timeoutMs = 5000 } = {}) {
-  const list = (Array.isArray(addresses) ? addresses : []).slice(0, 32);
-  if (list.length === 0) return { ok: true, accounts: [], endpoint: null, latencyMs: 0 };
+  const list = (Array.isArray(addresses) ? addresses : []).slice(0, 64);
+  if (list.length === 0) return { ok: true, rows: [], accounts: [], endpoint: null, latencyMs: 0 };
   const res = await rpcCall("getMultipleAccounts", [list, { encoding: "base64" }], {
     rpcUrl,
     timeoutMs,
     maxRetriesPerEndpoint: 0
   });
-  if (!res.ok) return { ok: false, accounts: [], endpoint: null, latencyMs: 0, error: res.error };
-  const raw = Array.isArray(res.result?.value) ? res.result.value : [];
+  if (!res.ok) return { ok: false, rows: [], accounts: [], endpoint: null, latencyMs: 0, error: res.error };
+  const raw = Array.isArray(res.result?.value) ? res.result.value : null;
+  if (!raw || raw.length !== list.length) {
+    return { ok: false, rows: [], accounts: [], endpoint: res.endpoint, latencyMs: res.latencyMs, error: `RPC getMultipleAccounts returned ${raw ? raw.length : 0} entries for ${list.length} requested accounts` };
+  }
+  const rows = list.map((address, i) => {
+    const v = raw[i];
+    return v
+      ? { address, lamports: v.lamports, owner: v.owner, data: Array.isArray(v.data) ? v.data[0] : v.data }
+      : { address, lamports: 0, owner: null, data: null };
+  });
   return {
     ok: true,
-    accounts: list.map((address, i) => {
-      const v = raw[i];
-      return v
-        ? { address, lamports: v.lamports, owner: v.owner, data: Array.isArray(v.data) ? v.data[0] : v.data }
-        : { address, lamports: 0, owner: null, data: null };
-    }),
+    rows,
+    accounts: rows,
     endpoint: res.endpoint,
     latencyMs: res.latencyMs
   };
@@ -578,10 +753,22 @@ export async function fetchAddressLookupTableRpc(tableAddress, { rpcUrl, timeout
   if (!res.ok || !res.result?.value?.data) {
     return { ok: false, addresses: [], error: res.error || "ALT account not found" };
   }
+  const ALT_PROGRAM_ID = "AddressLookupTab1e1111111111111111111111111";
+  if (res.result.value.owner !== ALT_PROGRAM_ID) {
+    return { ok: false, addresses: [], error: `Invalid ALT account owner "${res.result.value.owner || "null"}" (expected ${ALT_PROGRAM_ID})` };
+  }
   const rawB64 = Array.isArray(res.result.value.data) ? res.result.value.data[0] : res.result.value.data;
   const buf = Buffer.from(String(rawB64 || ""), "base64");
   if (buf.length < 56 || (buf.length - 56) % 32 !== 0) {
     return { ok: false, addresses: [], error: `Malformed ALT account length (${buf.length}B)` };
+  }
+  const stateDisc = buf.readUInt32LE(0);
+  if (stateDisc !== 1) {
+    return { ok: false, addresses: [], error: `Invalid ALT LookupTableState discriminator ${stateDisc} (expected 1)` };
+  }
+  const entryCount = (buf.length - 56) / 32;
+  if (entryCount > 256) {
+    return { ok: false, addresses: [], error: `ALT account entry count ${entryCount} exceeds Solana 256-entry cap` };
   }
   const { encodeBase58 } = await import("./base58.js");
   const addresses = [];

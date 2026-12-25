@@ -28,8 +28,12 @@ export function hasSolscanApiKey() {
 
 async function solscanGet(pathWithQuery, { apiKey = getSolscanApiKey(), base = SOLSCAN_PRO_BASE, timeoutMs = 8000 } = {}) {
   const t0 = Date.now();
+  const cleanKey = typeof apiKey === "string" ? apiKey.trim() : "";
+  if (cleanKey && !/^[\x21-\x7E]+$/.test(cleanKey)) {
+    return { ok: false, status: 0, latencyMs: 0, data: null, error: "Invalid Solscan API key header characters" };
+  }
   const headers = { Accept: "application/json", "User-Agent": `SolScope/${VERSION}` };
-  if (apiKey) headers.token = apiKey;
+  if (cleanKey) headers.token = cleanKey;
   try {
     const res = await fetch(`${base}${pathWithQuery}`, {
       headers,
@@ -40,22 +44,40 @@ async function solscanGet(pathWithQuery, { apiKey = getSolscanApiKey(), base = S
       return { ok: false, status: res.status, latencyMs, data: null, error: `HTTP ${res.status}` };
     }
     const json = await res.json();
+    const redact = (msg) => (cleanKey ? String(msg).split(cleanKey).join("[REDACTED]") : String(msg));
     if (json && json.success === false) {
-      return { ok: false, status: res.status, latencyMs, data: null, error: json.errors?.message || "Solscan API error" };
+      return { ok: false, status: res.status, latencyMs, data: null, error: redact(json.errors?.message || "Solscan API error") };
     }
-    return { ok: true, status: res.status, latencyMs, data: json?.data ?? json, error: null };
+    if (!json || typeof json !== "object") {
+      return { ok: false, status: res.status, latencyMs, data: null, error: "Solscan returned empty payload" };
+    }
+    if (Object.prototype.hasOwnProperty.call(json, "data")) {
+      if (json.data === null || json.data === undefined) {
+        return { ok: false, status: res.status, latencyMs, data: null, error: "Solscan returned empty data" };
+      }
+      return { ok: true, status: res.status, latencyMs, data: json.data, error: null };
+    }
+    if (Object.prototype.hasOwnProperty.call(json, "success")) {
+      return { ok: false, status: res.status, latencyMs, data: null, error: "Solscan envelope missing data" };
+    }
+    if (!Array.isArray(json) && Object.keys(json).length === 0) {
+      return { ok: false, status: res.status, latencyMs, data: null, error: "Solscan returned empty object" };
+    }
+    return { ok: true, status: res.status, latencyMs, data: json, error: null };
   } catch (err) {
     return {
       ok: false,
       status: 0,
       latencyMs: Date.now() - t0,
       data: null,
-      error: err?.name === "TimeoutError" ? "Timeout" : err.message
+      error: err?.name === "TimeoutError" ? "Timeout" : (cleanKey ? String(err?.message || "Network error").split(cleanKey).join("[REDACTED]") : String(err?.message || "Network error"))
     };
   }
 }
 
 function toNum(v) {
+  if (typeof v !== "number" && typeof v !== "string") return null;
+  if (typeof v === "string" && v.trim() === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
@@ -83,8 +105,10 @@ export function parseAmountStr(value) {
 /** Exact base-unit string -> UI decimal string via BigInt math (no float rounding). */
 export function formatRawAmount(rawStr, decimals) {
   const raw = parseAmountStr(rawStr);
+  if (raw === null || (typeof decimals !== "number" && typeof decimals !== "string")) return null;
+  if (typeof decimals === "string" && !/^\d+$/.test(decimals.trim())) return null;
   const d = Number(decimals);
-  if (raw === null || !Number.isInteger(d) || d < 0 || d > 30) return null;
+  if (!Number.isInteger(d) || d < 0 || d > 30) return null;
   const big = BigInt(raw);
   if (d === 0) return big.toString();
   const scale = 10n ** BigInt(d);
@@ -124,8 +148,15 @@ function normalizeRouterLeg(routers) {
   const last = arr[arr.length - 1];
   const amount1Raw = parseAmountStr(first.amount1_str ?? first.amount1);
   const amount2Raw = parseAmountStr(last.amount2_str ?? last.amount2);
-  const d1 = Number.isInteger(Number(first.token1_decimals)) ? Number(first.token1_decimals) : null;
-  const d2 = Number.isInteger(Number(last.token2_decimals)) ? Number(last.token2_decimals) : null;
+  const parseDec = (v) => {
+    if (v === null || v === undefined || typeof v === "boolean") return null;
+    if (typeof v !== "number" && typeof v !== "string") return null;
+    if (typeof v === "string" && !/^\d+$/.test(v.trim())) return null;
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 0 && n <= 18 ? n : null;
+  };
+  const d1 = parseDec(first.token1_decimals);
+  const d2 = parseDec(last.token2_decimals);
   const childCount = arr.reduce((s, r) => s + (Array.isArray(r.child_routers) ? r.child_routers.length : 0), 0) + Math.max(0, arr.length - 1);
   return {
     token1: first.token1 || null,
@@ -157,7 +188,7 @@ export function normalizeSolscanDefiActivities(rows) {
   const byTx = new Map();
   const duplicateTransIds = [];
   let skippedNoTransId = 0;
-  const rawByType = {};
+  const rawByType = Object.create(null);
 
   const usdWithProv = (act) => {
     const direct = Number(act.value ?? act.amount_usd);
@@ -171,11 +202,18 @@ export function normalizeSolscanDefiActivities(rows) {
     if (routedSum > 0) return { usd: routedSum, provenance: "router-value" };
     // Fallback: documented Solscan v2 routers[] stablecoin leg exact amount (USDC/USDT/PYUSD/USDG = $1)
     for (const r of arr) {
+      const parseLegDec = (v) => {
+        if (v === null || v === undefined || typeof v === "boolean") return null;
+        if (typeof v !== "number" && typeof v !== "string") return null;
+        if (typeof v === "string" && !/^\d+$/.test(v.trim())) return null;
+        const n = Number(v);
+        return Number.isInteger(n) && n >= 0 && n <= 12 ? n : null;
+      };
       for (const [tok, raw, dec] of [
-        [r.token1, parseAmountStr(r.amount1_str ?? r.amount1), Number(r.token1_decimals)],
-        [r.token2, parseAmountStr(r.amount2_str ?? r.amount2), Number(r.token2_decimals)]
+        [r.token1, parseAmountStr(r.amount1_str ?? r.amount1), parseLegDec(r.token1_decimals)],
+        [r.token2, parseAmountStr(r.amount2_str ?? r.amount2), parseLegDec(r.token2_decimals)]
       ]) {
-        if (STABLE_LEG_MINTS.has(String(tok || "")) && raw !== null && Number.isInteger(dec) && dec >= 0 && dec <= 12) {
+        if (STABLE_LEG_MINTS.has(String(tok || "")) && raw !== null && dec !== null) {
           const ui = Number(formatRawAmount(raw, dec));
           if (Number.isFinite(ui) && ui > 0) return { usd: ui, provenance: "stable-leg" };
         }
@@ -188,7 +226,8 @@ export function normalizeSolscanDefiActivities(rows) {
 
   for (const act of input) {
     if (!act || typeof act !== "object") continue;
-    const type = String(act.activity_type || "UNKNOWN");
+    const rawType = typeof act.activity_type === "string" && act.activity_type ? act.activity_type : "UNKNOWN";
+    const type = (rawType === "__proto__" || rawType === "constructor" || rawType === "prototype") ? `TYPE_${rawType}` : rawType;
     rawByType[type] = (rawByType[type] || 0) + 1;
     const txId = String(act.trans_id || act.tx_hash || "").trim();
     if (!txId) {
@@ -666,7 +705,10 @@ export async function fetchNetworkPulse({ mock = false, rpcUrl } = {}) {
         dexVolume24hUsd: toNum(latestDex?.spot_dex_volume_usd ?? latestDex?.volume_usd),
         activeDexCount: toNum(latestDex?.active_dex_count),
         dailyNonVoteTxns: toNum(chainRes.data?.transactionCount),
-        endpointsCalled: ["solscan:/chaininfo", "solscan:/analytics/dex/activity"]
+        endpointsCalled: [
+          ...(chainRes.ok ? ["solscan:/chaininfo"] : []),
+          ...(dexRes.ok ? ["solscan:/analytics/dex/activity"] : [])
+        ]
       };
     }
   }
@@ -858,9 +900,9 @@ export async function scanTokens(filters = {}) {
       const endpointsCalled = ["solscan:/v2.0/token/list-v2"];
       if (mints.length > 0) {
         const mq = mints.map((m) => `address[]=${encodeURIComponent(m)}`).join("&");
-        endpointsCalled.push("solscan:/v2.0/token/meta/multi");
         const metaRes = await solscanGet(`/token/meta/multi?${mq}`, { apiKey });
         if (metaRes.ok && Array.isArray(metaRes.data)) {
+          endpointsCalled.push("solscan:/v2.0/token/meta/multi");
           for (const m of metaRes.data) {
             if (m?.address) metaMap.set(m.address, m);
           }

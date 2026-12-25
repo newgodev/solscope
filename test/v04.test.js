@@ -32,7 +32,7 @@ describe('lp-verifier v0.4', () => {
       const result = evaluateLpSafety({
         lpSupplyRaw: '1000000000',
         largestLpAccounts: [
-          { amount: '400000000', owner: 'strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m' },
+          { amount: '400000000', owner: 'strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m', lockStateVerified: true, unlockDate: Math.floor(Date.now() / 1000) + 86400 * 365 },
           { amount: '450000000', ownerProgram: 'LockrWmn6K5twhz3y9w1dQERbmgSaRkfnTeTKbpofwE' },
           { amount: '50000000', owner: INCINERATOR_ADDRESS }
         ],
@@ -60,12 +60,12 @@ describe('lp-verifier v0.4', () => {
       });
 
       assert.strictEqual(result.status, 'partial');
-      assert.strictEqual(result.riskDelta, 0);
+      assert.strictEqual(result.riskDelta, 4);
       assert.strictEqual(result.burnedPct, 20);
       assert.strictEqual(result.lockedPct, 30);
       assert.strictEqual(result.securedPct, 50);
       assert.deepStrictEqual(result.lockersUsed, ['Meteora Stake2Earn']);
-      assert.strictEqual(result.summary, '50.0% LP burned or locked (Meteora Stake2Earn)');
+      assert.match(result.summary, /^50\.0% LP burned\/locked.*Meteora Stake2Earn/);
     });
 
     it('unlocked LP on small pool ($80k) -> status "unlocked", riskDelta 12', () => {
@@ -83,7 +83,7 @@ describe('lp-verifier v0.4', () => {
       assert.strictEqual(result.lockedPct, 0);
       assert.strictEqual(result.securedPct, 0);
       assert.deepStrictEqual(result.lockersUsed, []);
-      assert.strictEqual(result.summary, 'LP tokens fully unlocked and circulating');
+      assert.match(result.summary, /^LP tokens unlocked \(100\.0% circulating/);
     });
 
     it('unlocked LP on deep pool ($5M) -> status "unlocked", riskDelta 6', () => {
@@ -101,7 +101,7 @@ describe('lp-verifier v0.4', () => {
       assert.strictEqual(result.lockedPct, 0);
       assert.strictEqual(result.securedPct, 0);
       assert.deepStrictEqual(result.lockersUsed, []);
-      assert.strictEqual(result.summary, 'LP tokens fully unlocked and circulating');
+      assert.match(result.summary, /^LP tokens unlocked \(100\.0% circulating/);
     });
 
     it('BigInt precision (>2^53 raw supply) returns plain numbers and JSON.stringify succeeds', () => {

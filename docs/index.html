@@ -2,9 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
-  <title>SolScope v1.6.0 — Live Solana Pre-Execution Firewall, Solscan L2 Radar, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
+  <meta name="theme-color" content="#070b14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SolScope" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+  <title>SolScope v2.0.0 — Live Solana Pre-Execution Firewall, Solscan L2 Radar, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./live-styles.css" />
 </head>
@@ -14,13 +20,13 @@
       <div>
         <div class="brand-row">
           <span class="brand-title">SolScope</span>
-          <span class="ver-pill">v1.6.0 · Full-Stack Solana Pre-Execution Firewall + Solscan L2</span>
+          <span class="ver-pill">v2.0.0 · Full-Stack Solana Pre-Execution Firewall + Solscan L2</span>
         </div>
         <div class="brand-sub">Paste a mint. See Token-2022 traps, $1k/$10k exit cost, cabal clusters &amp; pre-sign drainers — then gate an AI agent's signer and export a SHA-256 audit bundle. Browser is zero-key; server-side Solscan Pro v2 + Birdeye Data cross-check when keys are set.</div>
       </div>
       <nav class="nav-links">
         <button class="btn btn-tour" id="startTourBtn" type="button" title="4 proofs in 30 seconds (Esc closes)">▶ Start 30s Judge Tour</button>
-        <a class="btn btn-primary" href="./demo.mp4" target="_blank" rel="noopener">74s Launch Film</a>
+        <a class="btn btn-primary" href="./demo.mp4" target="_blank" rel="noopener">100s Launch Film</a>
         <a class="btn btn-purple" href="./deck.pdf" target="_blank" rel="noopener">Pitch Deck (PDF)</a>
         <a class="btn" href="https://github.com/newgodev/solscope/blob/main/docs/MAINNET_CASEBOOK.md" target="_blank" rel="noopener">Mainnet Casebook</a>
         <a class="btn" href="https://github.com/newgodev/solscope" target="_blank" rel="noopener">GitHub Repo</a>
@@ -31,17 +37,30 @@
       <div class="kpi-card"><div class="kpi-k">Zero Runtime Deps</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
       <div class="kpi-card"><div class="kpi-k">5-State Transparency</div><div class="kpi-v">16 Rules</div><div class="kpi-s">Missing data = Unavailable (never faked as safe)</div></div>
       <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Policy</div><div class="kpi-v">10 Tools · Advisory</div><div class="kpi-s">Token-2022, Clusters, Tx Firewall, Policy Gate &amp; Audit Bundle</div></div>
-      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">445 / 445 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
+      <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">600 / 600 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
     </section>
     <div class="partner-strip">
       <strong>Best Integration (Solscan Pro L2 Live):</strong> Browser RPC runs zero-key here · <strong>Solscan Pro v2 Level 2</strong> (<span class="mono">150M CU</span>: 2-hop CEX filter, Creator-Link, Trending Radar, 30D OHLCV) + <strong>Birdeye Data</strong> + <strong>10-Tool MCP</strong> run live on CLI/API &amp; ship SHA-256 verified mainnet proofs below (plus optional memory-only BYOK). Keyboard: <span class="mono">/</span> focus mint · <span class="mono">1–4</span> switch tabs · <span class="mono">Esc</span> close tour.
     </div>
 
     <div class="main-tabs" role="tablist">
-      <button class="main-tab active" id="tabBtnToken" type="button" role="tab">1. Live Mainnet Token &amp; Cabal Graph</button>
-      <button class="main-tab" id="tabBtnTx" type="button" role="tab">2. Pre-Sign Tx Drainer Firewall</button>
-      <button class="main-tab" id="tabBtnCsv" type="button" role="tab">3. Browser CSV Signal Auditor</button>
-      <button class="main-tab" id="tabBtnCasebook" type="button" role="tab">4. Partner Replay, Bundle &amp; Casebook</button>
+      <button class="main-tab active" id="tabBtnToken" type="button" role="tab" aria-selected="true">1. Live Mainnet Token &amp; Cabal Graph</button>
+      <button class="main-tab" id="tabBtnTx" type="button" role="tab" aria-selected="false">2. Pre-Sign Tx Drainer Firewall</button>
+      <button class="main-tab" id="tabBtnCsv" type="button" role="tab" aria-selected="false">3. Browser CSV Signal Auditor</button>
+      <button class="main-tab" id="tabBtnCasebook" type="button" role="tab" aria-selected="false">4. Partner Replay, Bundle &amp; Casebook</button>
+    </div>
+
+    <div class="tour-ribbon hidden" id="tourRibbon" role="dialog" aria-label="30-second judge guided tour">
+      <div class="tour-main">
+        <div class="tour-title" id="tourTitle">—</div>
+        <div class="tour-body" id="tourBody">—</div>
+      </div>
+      <div class="tour-actions">
+        <span class="tour-dots mono" id="tourDots">1 / 4</span>
+        <button class="btn btn-sm" id="tourBackBtn" type="button">← Back</button>
+        <button class="btn btn-sm btn-primary" id="tourNextBtn" type="button">Next →</button>
+        <button class="btn btn-sm" id="tourCloseBtn" type="button" aria-label="Close tour">✕</button>
+      </div>
     </div>
 
     <section id="panelToken">
@@ -54,8 +73,14 @@
           <span class="badge b-info" id="rpcModeBadge">LIVE BROWSER RPC · ZERO KEYS</span>
         </div>
         <form id="liveMintForm" class="search-row">
-          <input id="mintInput" class="input" type="text" placeholder="Paste any Solana mainnet mint address (e.g. USDG, NVDAx, PYUSD, WHOOPZEE)..." value="" />
-          <button id="inspectLiveBtn" class="btn btn-primary" type="submit">Inspect Live on Mainnet</button>
+          <div class="input-wrap">
+            <input id="mintInput" class="input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Paste mint or Solscan link..." value="" />
+            <button id="clearMintBtn" class="input-clear-btn hidden" type="button" aria-label="Clear mint address" title="Clear">✕</button>
+          </div>
+          <div class="search-actions">
+            <button id="pasteMintBtn" class="btn btn-paste" type="button" title="Paste mint address from clipboard and inspect immediately">📋 Paste</button>
+            <button id="inspectLiveBtn" class="btn btn-primary" type="submit">Inspect Live</button>
+          </div>
         </form>
         <div class="chip-bar">
           <span class="chip-label">1-Click Live Mainnet:</span>
@@ -106,7 +131,8 @@
             </div>
             <span class="badge b-info" id="ticketModeBadge">LIVE TICKET</span>
           </div>
-          <div class="ticket-bottomline" id="ticketBottomLine">Paste a mint to get a 1-second plain-English verdict.</div>
+          <div class="status-banner hidden" id="ticketProvenanceBanner" style="margin-bottom:8px;"></div>
+          <div class="ticket-bottomline" id="ticketBottomLine">Paste a mint to get a 3-second plain-English verdict.</div>
           <div class="ticket-grid" id="tradeTicketGrid"></div>
           <div class="ticket-foot">
             <div class="ticket-exit-note mono" id="ticketExitNote">Exit cost: x*y=k constant-product model · live Jupiter CLMM quote pending…</div>
@@ -156,7 +182,7 @@
           <div class="card" id="resClusterCard">
             <div class="card-head">
               <div>
-                <h3 class="card-title" id="resClusterTitle">Live Cabal &amp; Wallet-Cluster Network Graph</h3>
+                <h3 class="card-title" id="resClusterTitle">Wallet-Cluster Forensics &amp; Actor Collapse Graph</h3>
                 <div class="card-sub" id="resClusterSub">Shared SOL funder + synchronized slot co-buying collapse</div>
               </div>
               <span class="badge b-muted" id="resClusterBadge">—</span>
@@ -204,7 +230,7 @@
             <div class="analyst-list" id="resAnalystGaps"></div>
           </div>
         </div>
-        <div class="analyst-foot">Research telemetry only (SolScope v1.6.0 + Solscan Pro v2 Level 2 / Birdeye Data hybrid) - not financial advice.</div>
+        <div class="analyst-foot">Research telemetry only (SolScope v2.0.0 + Solscan Pro v2 Level 2 / Birdeye Data hybrid) - not financial advice.</div>
       </div>
 
 <div class="card" id="riskBreakdownCard">
@@ -238,7 +264,14 @@
             <h2 class="card-title">Pre-Sign Solana Transaction Drainer Firewall &amp; Judge Replay Workbench (<span class="mono">solscope tx</span>)</h2>
             <div class="card-sub">Strict fail-closed wire decoder (Legacy + v0 + ALT + inner CPI on signature lookup). Raw Base64 stays 100% local in-browser; Base58 signature lookup queries public Solana RPC.</div>
           </div>
-          <span class="badge b-danger" id="txModeBadge">DRN-001..008 · FAIL-CLOSED</span>
+          <span class="badge b-danger" id="txModeBadge">DRN-001..014 · FAIL-CLOSED</span>
+        </div>
+        <textarea id="txInput" class="input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Paste raw Base64 Legacy/v0 transaction OR live mainnet Base58 tx signature..."></textarea>
+        <div class="tx-action-bar" style="margin-top:10px;margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button id="pasteTxBtn" class="btn btn-paste" type="button" title="Paste Base64 transaction or signature from clipboard and scan">📋 Paste Tx</button>
+          <button id="analyzeTxBtn" class="btn btn-primary" type="button">Analyze Transaction Before Signing</button>
+          <button id="runReplaySuiteBtn" class="btn btn-purple" type="button">Run All 12 Judge Replay Scenarios (SHA-256 Chain)</button>
+          <span id="txStatus" class="mono" style="font-size:12px;color:#94a3b8;"></span>
         </div>
         <div class="chip-bar" style="margin-top:0;margin-bottom:10px;">
           <span class="chip-label">1-Click Real Wire-Byte Scenarios (Synthetic Fixtures):</span>
@@ -269,9 +302,15 @@
             <div class="sb-field"><label for="apReserve">Reserve Floor (SOL)</label><input id="apReserve" type="text" inputmode="decimal" value="0.5" /></div>
             <div class="sb-field"><label for="apBalance">Configured Wallet Balance (SOL)</label><input id="apBalance" type="text" inputmode="decimal" value="10" /></div>
             <div class="sb-field"><label for="apMaxPrio">Max Priority Fee (lamports)</label><input id="apMaxPrio" type="text" inputmode="numeric" value="500000" /></div>
+            <div class="sb-field"><label for="apMaxUsd">Max USD / Tx ($)</label><input id="apMaxUsd" type="text" inputmode="decimal" value="1000" /></div>
+            <div class="sb-field"><label for="apDailyUsdCap">Daily USD Cap ($)</label><input id="apDailyUsdCap" type="text" inputmode="decimal" value="5000" /></div>
             <div class="sb-field policy-wide"><label for="apAllowlist">Recipient Allowlist (comma-separated Base58 · empty = any)</label><input id="apAllowlist" type="text" value="" placeholder="e.g. 9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" /></div>
+            <div class="sb-field policy-wide"><label for="apMintAllowlist">Token Mint Allowlist (comma-separated Base58 · empty = any)</label><input id="apMintAllowlist" type="text" value="" placeholder="e.g. EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" /></div>
           </div>
-          <label class="policy-check"><input id="apBlockUnknown" type="checkbox" checked /> Block non-allowlisted programs</label>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;margin:6px 0 8px;">
+            <label class="policy-check"><input id="apBlockUnknown" type="checkbox" checked /> Block non-allowlisted programs</label>
+            <label class="policy-check"><input id="apBlockOpaqueDex" type="checkbox" checked /> Block undecodable / opaque DEX payloads</label>
+          </div>
           <div class="spend-meter" aria-label="Session spend meter">
             <div class="spend-track"><div class="spend-fill" id="apSpendMeterFill"></div></div>
             <div class="spend-label mono" id="apSpendLabel">Session spend: 0 / 5 SOL</div>
@@ -288,7 +327,7 @@
         <div style="background:rgba(4,8,18,0.72);border:1px solid rgba(0,209,255,0.28);border-radius:11px;padding:12px 14px;margin-bottom:12px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px;">
             <strong style="font-size:13px;color:#7dd3fc;">Interactive Build &amp; Break Tx Sandbox — Mutate Fields &amp; Rebuild Real Solana Wire Bytes</strong>
-            <span class="mono" style="font-size:11px;color:#94a3b8;">Edits rebuild genuine Legacy wire bytes → live DRN-001..008 → policy gate → SHA-256 chain</span>
+            <span class="mono" style="font-size:11px;color:#94a3b8;">Edits rebuild genuine Legacy wire bytes → live DRN-001..014 → policy gate → SHA-256 chain</span>
           </div>
           <div class="sandbox-grid">
             <div class="sb-field">
@@ -322,12 +361,6 @@
             <button id="sbSimFixtureBtn" class="btn btn-sm btn-purple" type="button">Run Hidden-CPI Balance-Delta Sim Fixture (Offline)</button>
           </div>
           <div id="sbSimOutput" class="status-banner hidden" style="margin-top:8px;"></div>
-        </div>
-        <textarea id="txInput" class="input" placeholder="Paste raw Base64 Legacy/v0 transaction OR live mainnet Base58 tx signature..."></textarea>
-        <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-          <button id="analyzeTxBtn" class="btn btn-primary" type="button">Analyze Transaction Before Signing</button>
-          <button id="runReplaySuiteBtn" class="btn btn-purple" type="button">Run All 12 Judge Replay Scenarios (SHA-256 Chain)</button>
-          <span id="txStatus" class="mono" style="font-size:12px;color:#94a3b8;"></span>
         </div>
       </div>
 
@@ -406,7 +439,7 @@
           <button id="runCsvAuditBtn" class="btn btn-primary" type="button">Run Cabal &amp; Co-Buyer Audit</button>
           <label class="policy-check" style="margin:0;"><input id="csvGateToggle" type="checkbox" checked /> Strict pre-signal co-buy gating</label>
           <label class="policy-check" style="margin:0;">Fee / side % <input id="csvFeeSide" class="mini-input" type="text" inputmode="decimal" value="2" /></label>
-          <span class="mono" style="font-size:11.5px;color:#94a3b8;">RFC-4180 quoted CSV · max 500 signal rows · 5,000 trade rows · 600 unique wallets</span>
+          <span class="mono" style="font-size:11.5px;color:#94a3b8;">RFC-4180 quoted CSV · max 500 signal rows · 5,000 trade rows · 500 unique wallets</span>
         </div>
         <div id="csvStatus" class="status-banner hidden"></div>
       </div>
@@ -437,11 +470,11 @@
       <div class="card card-l2-radar" id="solscanLiveL2Card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Solscan Pro API v2 Level 2 (150M CU) — Live Trending Cabal Radar &amp; Verified On-Chain Proofs</h2>
+            <h2 class="card-title" id="l2RadarTitle">Solscan Pro API v2 Level 2 (150M CU) — Cabal Radar &amp; SHA-256 Verified L2 Snapshots</h2>
             <div class="card-sub">Every proof below was captured live via Solscan Pro v2 Level 2 (<span class="mono">/token/trending</span>, <span class="mono">/token/meta</span>, 2-hop <span class="mono">/account/metadata/multi</span>, <span class="mono">/historical-data</span>, <span class="mono">/price-ohlcv</span>), sealed with SHA-256, and includes direct <span class="mono">solscan.io/tx/</span> links for 1-click independent verification.</div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <span class="badge b-ok" id="l2RadarModeBadge">VERIFIED L2 CAPTURE</span>
+            <span class="badge b-warn" id="l2RadarModeBadge">CACHED L2 SNAPSHOT</span>
             <button class="btn btn-sm" id="jumpByokBtn" type="button">BYOK Key</button>
             <button class="btn btn-sm btn-primary" id="refreshLiveRadarBtn" type="button">Refresh Live Radar</button>
           </div>
@@ -472,7 +505,7 @@
         </div>
         <div class="status-banner hidden" id="bundleStatus"></div>
         <div id="partnerReplayOut" class="hidden">
-          <div class="grid-eq" style="margin-top:12px;">
+          <div class="grid-eq" id="partnerReplaySummaryGrid" style="margin-top:12px;">
             <div class="partner-box"><div class="analyst-h h-fact">Solscan Pro v2 — DeFi routers + funded_by</div><div class="analyst-list" id="partnerSolscanBox"></div></div>
             <div class="partner-box"><div class="analyst-h h-inf">Birdeye — token_overview + token_security cross-check</div><div class="analyst-list" id="partnerBirdeyeBox"></div><div class="analyst-h h-gap" style="margin-top:10px;">RPC provider (redacted endpoint)</div><div class="analyst-list" id="partnerRpcBox"></div></div>
           </div>
@@ -506,16 +539,16 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">SolScope v1.6.0 vs Ecosystem Tools</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">SolScope v2.0.0 vs Ecosystem Tools</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Capability</th><th>SolScope v1.6.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
+            <thead><tr><th>Capability</th><th>SolScope v2.0.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
         <pre># Run everything locally with zero npm install (Node.js >= 20):
 git clone https://github.com/newgodev/solscope &amp;&amp; cd solscope
-npm test                                    # Automated deterministic test suite (445/445 tests, ~13s)
+npm test                                    # Automated deterministic test suite (600 tests, ~10s)
 npm start                                   # Dashboard + this UI at http://127.0.0.1:8797/live/
 node bin/solscope.js USDG                   # Live Token-2022 Configured vs Active TLV audit
 node bin/solscope.js clusters SOLC --mock   # Offline cabal fixture: 7 wallets -&gt; 3 groups (HHI +1,171)
@@ -554,23 +587,11 @@ node bin/solscope.js mcp                    # 10-tool compact AI Agent MCP serve
     </section>
 
     <footer class="foot">
-      SolScope v1.6.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice
+      SolScope v2.0.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice · <a href="./privacy.html" style="color:#38bdf8;">Privacy Policy</a>
     </footer>
   </div>
 
-  <div class="tour-ribbon hidden" id="tourRibbon" role="dialog" aria-label="30-second judge guided tour">
-    <div class="tour-main">
-      <div class="tour-title" id="tourTitle">—</div>
-      <div class="tour-body" id="tourBody">—</div>
-    </div>
-    <div class="tour-actions">
-      <span class="tour-dots mono" id="tourDots">1 / 4</span>
-      <button class="btn btn-sm" id="tourBackBtn" type="button">← Back</button>
-      <button class="btn btn-sm btn-primary" id="tourNextBtn" type="button">Next →</button>
-      <button class="btn btn-sm" id="tourCloseBtn" type="button" aria-label="Close tour">✕</button>
-    </div>
-  </div>
-
+  <script src="./live-core.js"></script>
   <script src="./receipt-card.js"></script>
   <script src="./partner-fixtures.js"></script>
   <script src="./live-solscan-proofs.js"></script>

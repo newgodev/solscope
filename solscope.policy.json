@@ -8,9 +8,12 @@
     "t22-paused",
     "t22-default-frozen",
     "t22-transfer-hook-upgradeable",
-    "liquidity-none"
+    "liquidity-none",
+    "t22-transfer-hook-untrusted"
   ],
-  "denyExtensions": ["NonTransferable"],
+  "denyExtensions": [
+    "NonTransferable"
+  ],
   "maxTransferFeeBps": 100,
   "maxSlippageBps1k": 300,
   "minLiquidityUsd": 50000,
@@ -18,5 +21,8 @@
   "maxEffectiveTop10Pct": 65,
   "requireRevokedMint": false,
   "requireRevokedFreeze": false,
-  "requireImmutableTransferHook": true
+  "requireImmutableTransferHook": true,
+  "blockExecutionHardBlocks": true,
+  "maxExecutionVerdict": "LIMIT",
+  "maxSlippageBps10k": 500
 }

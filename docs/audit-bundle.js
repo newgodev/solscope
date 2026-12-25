@@ -51,7 +51,23 @@
     }
     return Uint8Array.from(out);
   }
-  function sha256Bytes(bytes) {
+  function normalizeInputBytes(input) {
+    if (input instanceof Uint8Array) return input;
+    if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    if (input instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && input instanceof SharedArrayBuffer)) return new Uint8Array(input);
+    if (Array.isArray(input)) {
+      var out = new Uint8Array(input.length);
+      for (var i = 0; i < input.length; i++) {
+        var v = input[i];
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 255) throw new TypeError("sha256Bytes byte array elements must be integers in 0..255");
+        out[i] = v;
+      }
+      return out;
+    }
+    throw new TypeError("sha256Bytes requires Uint8Array, ArrayBuffer, ArrayBufferView, or byte array");
+  }
+  function sha256RawWords(input) {
+    var bytes = normalizeInputBytes(input);
     var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
     var len = bytes.length;
     var padLen = (((len + 9) + 63) >> 6) << 6;
@@ -88,36 +104,129 @@
       H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
       H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + hh) >>> 0;
     }
+    return H;
+  }
+  function sha256Bytes(bytes) {
+    if (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.sha256Bytes === "function") {
+      return globalThis.SolScopeCore.sha256Bytes(bytes);
+    }
+    var H = sha256RawWords(bytes);
+    var out = new Uint8Array(32);
+    for (var i = 0; i < 8; i++) {
+      out[i * 4] = (H[i] >>> 24) & 255;
+      out[i * 4 + 1] = (H[i] >>> 16) & 255;
+      out[i * 4 + 2] = (H[i] >>> 8) & 255;
+      out[i * 4 + 3] = H[i] & 255;
+    }
+    return out;
+  }
+  function sha256BytesHex(bytes) {
+    if (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.sha256BytesHex === "function") {
+      return globalThis.SolScopeCore.sha256BytesHex(bytes);
+    }
+    var H = sha256RawWords(bytes);
     return H.map(function (v) { return v.toString(16).padStart(8, "0"); }).join("");
   }
-  function sha256Hex(text) { return sha256Bytes(utf8Bytes(text)); }
-  function canonicalJson(value) {
+  function sha256Hex(text) { return sha256BytesHex(utf8Bytes(text)); }
+  var FORBIDDEN_CANON_KEYS = ["__proto__", "constructor", "prototype"];
+  var AB_BYTE_LEN_GET = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength") && Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get || null;
+  var SAB_BYTE_LEN_GET = typeof SharedArrayBuffer !== "undefined" && Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength") ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength").get : null;
+  function hasBrand(v, fn) {
+    if (typeof fn !== "function") return false;
+    try { fn.call(v); return true; } catch (e) { return false; }
+  }
+  function canonicalJsonInner(value, ancestors) {
     if (value === null) return "null";
+    if (value === undefined) throw new TypeError("Cannot canonicalize top-level undefined");
     var t = typeof value;
     if (t === "string") return JSON.stringify(value);
     if (t === "boolean") return value ? "true" : "false";
     if (t === "number") {
       if (!Number.isFinite(value)) throw new TypeError("canonicalJson: non-finite number is not serializable");
-      return JSON.stringify(value);
+      return Object.is(value, -0) ? "0" : JSON.stringify(value);
     }
     if (t === "bigint") throw new TypeError("canonicalJson: raw BigInt is forbidden (serialize as a decimal string)");
-    if (Array.isArray(value)) return "[" + value.map(function (v) { return v === undefined ? "null" : canonicalJson(v); }).join(",") + "]";
     if (t === "object") {
-      var keys = Object.keys(value).filter(function (k) { return value[k] !== undefined; }).sort();
-      for (var ki = 0; ki < keys.length; ki++) {
-        if (keys[ki] === "__proto__" || keys[ki] === "constructor" || keys[ki] === "prototype") {
-          throw new TypeError('canonicalJson: forbidden prototype key "' + keys[ki] + '"');
+      if (ancestors.has(value)) throw new TypeError("Cannot canonicalize circular reference");
+      for (var fi = 0; fi < FORBIDDEN_CANON_KEYS.length; fi++) {
+        if (Object.prototype.hasOwnProperty.call(value, FORBIDDEN_CANON_KEYS[fi])) {
+          throw new TypeError('canonicalJson: forbidden prototype key "' + FORBIDDEN_CANON_KEYS[fi] + '"');
         }
       }
-      return "{" + keys.map(function (k) { return JSON.stringify(k) + ":" + canonicalJson(value[k]); }).join(",") + "}";
+      if (Array.isArray(value)) {
+        ancestors.add(value);
+        try {
+          var parts = new Array(value.length);
+          for (var ai = 0; ai < value.length; ai++) {
+            var el = value[ai];
+            parts[ai] = el === undefined ? "null" : canonicalJsonInner(el, ancestors);
+          }
+          return "[" + parts.join(",") + "]";
+        } finally {
+          ancestors.delete(value);
+        }
+      }
+      var tag = Object.prototype.toString.call(value);
+      if (tag === "[object BigInt]" || hasBrand(value, BigInt.prototype.valueOf)) {
+        throw new TypeError("Cannot canonicalize boxed BigInt");
+      }
+      var nonPlain =
+        value instanceof Date || hasBrand(value, Date.prototype.getTime) ||
+        value instanceof Map || hasBrand(value, Map.prototype.has) ||
+        value instanceof Set || hasBrand(value, Set.prototype.has) ||
+        value instanceof RegExp || hasBrand(value, RegExp.prototype.exec) ||
+        ArrayBuffer.isView(value) ||
+        value instanceof ArrayBuffer || hasBrand(value, AB_BYTE_LEN_GET) ||
+        (typeof SharedArrayBuffer !== "undefined" && (value instanceof SharedArrayBuffer || hasBrand(value, SAB_BYTE_LEN_GET))) ||
+        hasBrand(value, Number.prototype.valueOf) ||
+        hasBrand(value, String.prototype.valueOf) ||
+        hasBrand(value, Boolean.prototype.valueOf) ||
+        tag === "[object Number]" || tag === "[object String]" || tag === "[object Boolean]";
+      if (nonPlain) throw new TypeError("Cannot canonicalize non-plain object (" + tag + ")");
+      ancestors.add(value);
+      try {
+        var keys = Object.keys(value).filter(function (k) { return value[k] !== undefined; }).sort();
+        return "{" + keys.map(function (k) { return JSON.stringify(k) + ":" + canonicalJsonInner(value[k], ancestors); }).join(",") + "}";
+      } finally {
+        ancestors.delete(value);
+      }
     }
     throw new TypeError('canonicalJson: unsupported value type "' + t + '"');
   }
-  function assertNoBigInt(value, path) {
+  function canonicalJson(value) {
+    if (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.canonicalJson === "function") {
+      return globalThis.SolScopeCore.canonicalJson(value);
+    }
+    return canonicalJsonInner(value, new Set());
+  }
+  function assertNoBigInt(value, path, seen) {
+    if (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.assertNoBigInt === "function" && !seen) {
+      return globalThis.SolScopeCore.assertNoBigInt(value, path || "$");
+    }
     var p = path || "$";
     if (typeof value === "bigint") throw new TypeError("Raw BigInt found at " + p);
-    if (Array.isArray(value)) value.forEach(function (v, i) { assertNoBigInt(v, p + "[" + i + "]"); });
-    else if (value && typeof value === "object") Object.keys(value).forEach(function (k) { assertNoBigInt(value[k], p + "." + k); });
+    if (value && typeof value === "object") {
+      if (!Array.isArray(value) && (Object.prototype.toString.call(value) === "[object BigInt]" || hasBrand(value, BigInt.prototype.valueOf))) {
+        throw new TypeError("Boxed BigInt leaked at " + p);
+      }
+      var s = seen || new WeakSet();
+      if (s.has(value)) return true;
+      s.add(value);
+      if (Array.isArray(value)) {
+        for (var i = 0; i < value.length; i++) assertNoBigInt(value[i], p + "[" + i + "]", s);
+      } else if (value instanceof Set || hasBrand(value, Set.prototype.has)) {
+        var si2 = 0;
+        Set.prototype.forEach.call(value, function (item) { assertNoBigInt(item, p + "<Set>[" + (si2++) + "]", s); });
+      } else if (value instanceof Map || hasBrand(value, Map.prototype.has)) {
+        var mi2 = 0;
+        Map.prototype.forEach.call(value, function (mv, mk) {
+          assertNoBigInt(mk, p + "<MapKey>[" + mi2 + "]", s);
+          assertNoBigInt(mv, p + "<MapVal>[" + (mi2++) + "]", s);
+        });
+      } else {
+        Object.keys(value).forEach(function (k) { assertNoBigInt(value[k], p + "." + k, s); });
+      }
+    }
     return true;
   }
 
@@ -138,14 +247,40 @@
     for (var k = digits.length - 1; k >= 0; k--) out += B58[digits[k]];
     return out;
   }
+  var B64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var B64_LUT = new Int16Array(128).fill(-1);
+  for (var _bi = 0; _bi < B64_ALPHA.length; _bi++) B64_LUT[B64_ALPHA.charCodeAt(_bi)] = _bi;
   function b64ToBytes(b64) {
-    var bin = atob(String(b64 || "").replace(/\s+/g, ""));
-    var out = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    if (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.decodeBase64Strict === "function") {
+      return globalThis.SolScopeCore.decodeBase64Strict(b64, { maxBytes: 65536 });
+    }
+    if (typeof b64 !== "string") throw new TypeError("Base64 input must be a string");
+    var s = b64.replace(/[\r\n]/g, "").trim();
+    if (!s || s.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(s)) throw new RangeError("Invalid Base64 string");
+    var pad = s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0;
+    var outLen = (s.length / 4) * 3 - pad;
+    if (outLen > 65536) throw new RangeError("Base64 payload exceeds 65536 bytes");
+    var out = new Uint8Array(outLen);
+    var oi = 0;
+    for (var i = 0; i < s.length; i += 4) {
+      var c0 = s.charCodeAt(i), c1 = s.charCodeAt(i + 1), c2 = s.charCodeAt(i + 2), c3 = s.charCodeAt(i + 3);
+      var v0 = c0 < 128 ? B64_LUT[c0] : -1;
+      var v1 = c1 < 128 ? B64_LUT[c1] : -1;
+      var isLast = i + 4 === s.length;
+      var v2 = c2 === 61 && isLast && pad === 2 ? 0 : (c2 < 128 ? B64_LUT[c2] : -1);
+      var v3 = c3 === 61 && isLast && pad >= 1 ? 0 : (c3 < 128 ? B64_LUT[c3] : -1);
+      if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) throw new RangeError("Invalid Base64 character or padding");
+      if (isLast && pad === 2 && (v1 & 0x0f) !== 0) throw new RangeError("Non-canonical Base64 padding bits");
+      if (isLast && pad === 1 && (v2 & 0x03) !== 0) throw new RangeError("Non-canonical Base64 padding bits");
+      var n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+      if (oi < outLen) out[oi++] = (n >>> 16) & 255;
+      if (oi < outLen) out[oi++] = (n >>> 8) & 255;
+      if (oi < outLen) out[oi++] = n & 255;
+    }
     return out;
   }
   function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
-  function toNum(v) { var n = Number(v); return Number.isFinite(n) ? n : null; }
+  function toNum(v) { if (typeof v !== "number" && typeof v !== "string") return null; if (typeof v === "string" && v.trim() === "") return null; var n = Number(v); return Number.isFinite(n) ? n : null; }
   function finiteOrNull(v) {
     if (v === undefined || v === null || v === "") return null;
     var n = Number(v);
@@ -184,12 +319,18 @@
     }
     return out;
   }
-  var STABLE_LEG_MINTS = {
+  var STABLE_LEG_MINTS = Object.assign(Object.create(null), {
     "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": 1,
     "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": 1,
     "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo": 1,
     "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH": 1
-  };
+  });
+  function parseStrictDec(v, maxDec) {
+    if (v === null || v === undefined || v === "" || typeof v === "boolean" || Array.isArray(v)) return null;
+    if (typeof v === "string" && !/^\d+$/.test(v.trim())) return null;
+    var n = Number(v);
+    return Number.isInteger(n) && n >= 0 && n <= maxDec ? n : null;
+  }
   function extractRouterArray(routers) {
     if (Array.isArray(routers)) return routers.filter(function (r) { return r && typeof r === "object"; });
     if (routers && typeof routers === "object") return [routers];
@@ -202,8 +343,8 @@
     var last = arr[arr.length - 1];
     var amount1Raw = parseAmountStr(first.amount1_str !== undefined && first.amount1_str !== null ? first.amount1_str : first.amount1);
     var amount2Raw = parseAmountStr(last.amount2_str !== undefined && last.amount2_str !== null ? last.amount2_str : last.amount2);
-    var d1 = Number.isInteger(Number(first.token1_decimals)) ? Number(first.token1_decimals) : null;
-    var d2 = Number.isInteger(Number(last.token2_decimals)) ? Number(last.token2_decimals) : null;
+    var d1 = parseStrictDec(first.token1_decimals, 18);
+    var d2 = parseStrictDec(last.token2_decimals, 18);
     var childCount = Math.max(0, arr.length - 1);
     for (var i = 0; i < arr.length; i++) {
       if (Array.isArray(arr[i].child_routers)) childCount += arr[i].child_routers.length;
@@ -236,12 +377,12 @@
     for (var j = 0; j < arr.length; j++) {
       var r = arr[j];
       var legs = [
-        [r.token1, parseAmountStr(r.amount1_str !== undefined && r.amount1_str !== null ? r.amount1_str : r.amount1), Number(r.token1_decimals)],
-        [r.token2, parseAmountStr(r.amount2_str !== undefined && r.amount2_str !== null ? r.amount2_str : r.amount2), Number(r.token2_decimals)]
+        [r.token1, parseAmountStr(r.amount1_str !== undefined && r.amount1_str !== null ? r.amount1_str : r.amount1), parseStrictDec(r.token1_decimals, 12)],
+        [r.token2, parseAmountStr(r.amount2_str !== undefined && r.amount2_str !== null ? r.amount2_str : r.amount2), parseStrictDec(r.token2_decimals, 12)]
       ];
       for (var k = 0; k < legs.length; k++) {
         var tok = legs[k][0], raw = legs[k][1], dec = legs[k][2];
-        if (STABLE_LEG_MINTS[String(tok || "")] && raw !== null && Number.isInteger(dec) && dec >= 0 && dec <= 12) {
+        if (typeof tok === "string" && Object.prototype.hasOwnProperty.call(STABLE_LEG_MINTS, tok) && raw !== null && dec !== null) {
           var ui = Number(formatRawAmount(raw, dec));
           if (Number.isFinite(ui) && ui > 0) return { usd: ui, provenance: "stable-leg" };
         }
@@ -255,12 +396,13 @@
     var byTx = new Map();
     var duplicateTransIds = [];
     var skippedNoTransId = 0;
-    var rawByType = {};
+    var rawByType = Object.create(null);
     var rank = function (act) { return act.activity_type === "ACTIVITY_AGG_TOKEN_SWAP" ? 1 : 0; };
     for (var i = 0; i < input.length; i++) {
       var act = input[i];
       if (!act || typeof act !== "object") continue;
-      var type = String(act.activity_type || "UNKNOWN");
+      var rawType = typeof act.activity_type === "string" && act.activity_type ? act.activity_type : "UNKNOWN";
+      var type = (rawType === "__proto__" || rawType === "constructor" || rawType === "prototype") ? ("TYPE_" + rawType) : rawType;
       rawByType[type] = (rawByType[type] || 0) + 1;
       var txId = String(act.trans_id || act.tx_hash || "").trim();
       if (!txId) { skippedNoTransId += 1; continue; }
@@ -280,7 +422,8 @@
         platforms: normalizeSolscanPlatforms(a.platform),
         sources: normalizeSolscanPlatforms(a.sources),
         router: normalizeRouterLeg(a.routers),
-        valueUsd: usdOf(a) > 0 ? Math.round(usdOf(a) * 100) / 100 : null
+        valueUsd: usdOf(a) > 0 ? Math.round(usdOf(a) * 100) / 100 : null,
+        usdProvenance: usdWithProv(a).provenance
       };
     });
     var totalSwapUsd = Math.round(activities.reduce(function (s, a) { return s + (a.valueUsd || 0); }, 0) * 100) / 100;
@@ -314,7 +457,8 @@
         accountType: item.account_type || null,
         fundedBy: isObj ? fb.funded_by || null : typeof fb === "string" && fb ? fb : null,
         fundedByTx: isObj ? fb.tx_hash || null : null,
-        fundedByBlockTime: isObj ? toNum(fb.block_time) : null
+        fundedByBlockTime: isObj ? toNum(fb.block_time) : null,
+        activeAgeDays: toNum(item.active_age)
       });
     }
     return out;
@@ -501,7 +645,7 @@
           rescuedFields: rescuedFields,
           rpcMintAuthority: hdr.mintAuthority,
           rpcFreezeAuthority: hdr.freezeAuthority,
-          rawAccountSha256: sha256Bytes(bytes),
+          rawAccountSha256: sha256BytesHex(bytes),
           rawAccountBytes: hdr.accountBytes
         };
       }
@@ -546,12 +690,20 @@
     var u;
     try { u = new URL(raw); } catch (e) { return "invalid-rpc-url(REDACTED)"; }
     var hasCreds = Boolean(u.username || u.password);
-    var segs = u.pathname.split("/").map(function (seg) { return /^[A-Za-z0-9_\-]{20,}$/.test(seg) ? "REDACTED" : seg; });
+    var segs = u.pathname.split("/").map(function (seg) {
+      if (/^[A-Za-z0-9_\-.:%~]{16,}$/.test(seg) && !/^(v[0-9]+|rpc|mainnet|devnet|testnet|solana|jsonrpc|graphql)$/i.test(seg)) return "REDACTED";
+      return seg;
+    });
     var pathChanged = segs.join("/") !== u.pathname;
-    var keys = [];
-    u.searchParams.forEach(function (_v, k) { if (keys.indexOf(k) === -1) keys.push(k); });
-    if (!hasCreds && !pathChanged && keys.length === 0 && !u.hash) return raw;
-    var query = keys.length > 0 ? "?" + keys.map(function (k) { return encodeURIComponent(k) + "=REDACTED"; }).join("&") : "";
+    var qParts = [];
+    var seenQ = {};
+    u.searchParams.forEach(function (v, k) {
+      var isBare = v === "" || k.length >= 16;
+      var part = isBare ? "REDACTED" : (encodeURIComponent(k) + "=REDACTED");
+      if (!seenQ[part]) { seenQ[part] = true; qParts.push(part); }
+    });
+    if (!hasCreds && !pathChanged && qParts.length === 0 && !u.hash) return raw;
+    var query = qParts.length > 0 ? "?" + qParts.join("&") : "";
     return u.protocol + "//" + (hasCreds ? "REDACTED@" : "") + u.host + segs.join("/") + query;
   }
   function detectRpcProvider(rawUrl) {
@@ -592,14 +744,70 @@
   function computeBundleSha256(o) {
     return sha256Hex(canonicalJson({ schema: o.schema, toolVersion: o.toolVersion, generatedAt: o.generatedAt, subject: o.subject, layerHashes: o.layerHashes }));
   }
+  function safeStr(v) { return typeof v === "string" ? v : ""; }
+  function safeDisp(v) {
+    if (typeof v === "string") return v;
+    if (typeof v === "number" || typeof v === "boolean" || v === null || v === undefined) return String(v);
+    return "[" + typeof v + "]";
+  }
+  var STANDARD_OBJ_PROTO = Object.create(null);
+  ["constructor", "__defineGetter__", "__defineSetter__", "hasOwnProperty", "__lookupGetter__", "__lookupSetter__", "isPrototypeOf", "propertyIsEnumerable", "toString", "valueOf", "__proto__", "toLocaleString"].forEach(function (k) { STANDARD_OBJ_PROTO[k] = 1; });
+  var REQUIRED_BUILTIN_PROTO_METHODS = [
+    ["constructor", /^function\s+Object\s*\(\)\s*\{\s*\[native code\]\s*\}$/],
+    ["hasOwnProperty", /^function\s+hasOwnProperty\s*\(\)\s*\{\s*\[native code\]\s*\}$/],
+    ["isPrototypeOf", /^function\s+isPrototypeOf\s*\(\)\s*\{\s*\[native code\]\s*\}$/],
+    ["propertyIsEnumerable", /^function\s+propertyIsEnumerable\s*\(\)\s*\{\s*\[native code\]\s*\}$/],
+    ["toString", /^function\s+toString\s*\(\)\s*\{\s*\[native code\]\s*\}$/],
+    ["valueOf", /^function\s+valueOf\s*\(\)\s*\{\s*\[native code\]\s*\}$/],
+    ["toLocaleString", /^function\s+toLocaleString\s*\(\)\s*\{\s*\[native code\]\s*\}$/]
+  ];
+  function isBuiltinObjectProto(proto) {
+    if (proto === Object.prototype) return true;
+    if (!proto || Object.getPrototypeOf(proto) !== null) return false;
+    if (Object.keys(proto).length !== 0) return false;
+    var ctorDesc = Object.getOwnPropertyDescriptor(proto, "constructor");
+    if (!ctorDesc || ctorDesc.enumerable || typeof ctorDesc.value !== "function" || ctorDesc.value.name !== "Object" || ctorDesc.value.prototype !== proto) return false;
+    for (var mi = 0; mi < REQUIRED_BUILTIN_PROTO_METHODS.length; mi++) {
+      var d = Object.getOwnPropertyDescriptor(proto, REQUIRED_BUILTIN_PROTO_METHODS[mi][0]);
+      if (!d || d.enumerable || typeof d.value !== "function") return false;
+      try {
+        if (!REQUIRED_BUILTIN_PROTO_METHODS[mi][1].test(Function.prototype.toString.call(d.value))) return false;
+      } catch (e) {
+        return false;
+      }
+    }
+    var names = Object.getOwnPropertyNames(proto);
+    for (var i = 0; i < names.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(STANDARD_OBJ_PROTO, names[i])) return false;
+    }
+    return Object.getOwnPropertySymbols(proto).length === 0;
+  }
+  function isPlainBundleObj(v) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+    if (Object.prototype.toString.call(v) !== "[object Object]") return false;
+    var proto = Object.getPrototypeOf(v);
+    return proto === null || isBuiltinObjectProto(proto);
+  }
+  function makeNullSet(keys) {
+    var m = Object.create(null);
+    for (var i = 0; i < keys.length; i++) m[keys[i]] = 1;
+    return m;
+  }
+  function hasKey(map, k) {
+    return typeof k === "string" && Object.prototype.hasOwnProperty.call(map, k);
+  }
   function isForbiddenProtoKey(k) { return k === "__proto__" || k === "constructor" || k === "prototype"; }
-  function hasForbiddenProtoKey(obj) {
+  function hasForbiddenProtoKey(obj, seen, depth) {
     if (!obj || typeof obj !== "object") return false;
-    if (Array.isArray(obj)) return obj.some(hasForbiddenProtoKey);
+    var d = depth || 0;
+    if (d > 64) throw new Error("Audit bundle nesting exceeds maximum depth");
+    var s = seen || new WeakSet();
+    if (s.has(obj)) return false;
+    s.add(obj);
     var ks = Object.keys(obj);
     for (var i = 0; i < ks.length; i++) {
       if (isForbiddenProtoKey(ks[i])) return true;
-      if (hasForbiddenProtoKey(obj[ks[i]])) return true;
+      if (hasForbiddenProtoKey(obj[ks[i]], s, d + 1)) return true;
     }
     return false;
   }
@@ -612,7 +820,22 @@
     return body;
   }
   function sealAuditBundle(o) {
-    var bodies = { mintLayer: o.mintLayer, clusterLayer: o.clusterLayer, executionLayer: o.executionLayer, partnerLayer: o.partnerLayer, notConfirmed: { items: o.notConfirmed } };
+    if (!isPlainBundleObj(o)) throw new TypeError("sealAuditBundle requires an options object");
+    if (!isPlainBundleObj(o.subject)) throw new TypeError("sealAuditBundle requires a plain subject object");
+    if (!Array.isArray(o.notConfirmed)) throw new TypeError("sealAuditBundle requires a notConfirmed array");
+    function cleanLayer(l, name) {
+      if (!isPlainBundleObj(l)) throw new TypeError("sealAuditBundle requires a plain " + name + " object");
+      return layerBody(l);
+    }
+    var defaultVer = (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.VERSION === "string") ? globalThis.SolScopeCore.VERSION : "2.0.0";
+    var toolVersion = o.toolVersion !== undefined ? o.toolVersion : defaultVer;
+    var bodies = {
+      mintLayer: cleanLayer(o.mintLayer, "mintLayer"),
+      clusterLayer: cleanLayer(o.clusterLayer, "clusterLayer"),
+      executionLayer: cleanLayer(o.executionLayer, "executionLayer"),
+      partnerLayer: cleanLayer(o.partnerLayer, "partnerLayer"),
+      notConfirmed: { items: o.notConfirmed }
+    };
     assertNoBigInt(bodies);
     var prev = GENESIS_HASH;
     var chain = [];
@@ -623,18 +846,18 @@
       chain.push({ index: index, name: name, layerHash: hash });
       prev = hash;
     });
-    var bundleSha256 = computeBundleSha256({ schema: AUDIT_BUNDLE_SCHEMA, toolVersion: o.toolVersion, generatedAt: o.generatedAt, subject: o.subject, layerHashes: chain.map(function (c) { return c.layerHash; }) });
+    var bundleSha256 = computeBundleSha256({ schema: AUDIT_BUNDLE_SCHEMA, toolVersion: toolVersion, generatedAt: o.generatedAt, subject: o.subject, layerHashes: chain.map(function (c) { return c.layerHash; }) });
     return {
       schema: AUDIT_BUNDLE_SCHEMA,
-      toolVersion: o.toolVersion,
+      toolVersion: toolVersion,
       generatedAt: o.generatedAt,
       hashAlgorithm: "sha256",
       canonicalization: "json-sorted-keys-utf8",
       subject: o.subject,
-      mintLayer: Object.assign({}, o.mintLayer, sealed.mintLayer),
-      clusterLayer: Object.assign({}, o.clusterLayer, sealed.clusterLayer),
-      executionLayer: Object.assign({}, o.executionLayer, sealed.executionLayer),
-      partnerLayer: Object.assign({}, o.partnerLayer, sealed.partnerLayer),
+      mintLayer: Object.assign({}, bodies.mintLayer, sealed.mintLayer),
+      clusterLayer: Object.assign({}, bodies.clusterLayer, sealed.clusterLayer),
+      executionLayer: Object.assign({}, bodies.executionLayer, sealed.executionLayer),
+      partnerLayer: Object.assign({}, bodies.partnerLayer, sealed.partnerLayer),
       notConfirmed: o.notConfirmed,
       notConfirmedSeal: sealed.notConfirmed,
       chain: chain,
@@ -644,28 +867,29 @@
   function verifyAuditBundle(bundle) {
     var errors = [];
     var layers = [];
-    if (!bundle || typeof bundle !== "object") return { ok: false, bundleSha256Matches: false, brokenAt: "bundle", layers: layers, errors: ["Bundle is not an object"] };
+    if (!isPlainBundleObj(bundle)) return { ok: false, bundleSha256Matches: false, brokenAt: "bundle", layers: layers, errors: ["Bundle is not an object"] };
     var brokenAt = null;
-    if (bundle.schema !== AUDIT_BUNDLE_SCHEMA) { errors.push('Unexpected schema "' + bundle.schema + '"'); brokenAt = "schema"; }
+    if (bundle.schema !== AUDIT_BUNDLE_SCHEMA) { errors.push('Unexpected schema "' + safeDisp(bundle.schema) + '"'); brokenAt = "schema"; }
     var prev = GENESIS_HASH;
     var recomputed = [];
     AUDIT_LAYER_ORDER.forEach(function (name, index) {
       var body, stored, storedPrev;
       try {
         if (name === "notConfirmed") {
+          if (!isPlainBundleObj(bundle.notConfirmedSeal)) throw new Error("Missing or non-plain notConfirmedSeal");
           body = { items: bundle.notConfirmed };
-          stored = bundle.notConfirmedSeal ? bundle.notConfirmedSeal.layerHash : undefined;
-          storedPrev = bundle.notConfirmedSeal ? bundle.notConfirmedSeal.prevLayerHash : undefined;
+          stored = bundle.notConfirmedSeal.layerHash;
+          storedPrev = bundle.notConfirmedSeal.prevLayerHash;
         } else {
           var layer = bundle[name];
-          if (!layer || typeof layer !== "object") throw new Error("Missing layer " + name);
+          if (!isPlainBundleObj(layer)) throw new Error("Missing or non-plain layer " + name);
           body = layerBody(layer);
           stored = layer.layerHash;
           storedPrev = layer.prevLayerHash;
         }
         var expected = computeLayerHash(index, name, prev, body);
         var ok = expected === stored && storedPrev === prev;
-        layers.push({ index: index, name: name, ok: ok, expectedHash: expected, storedHash: stored || null });
+        layers.push({ index: index, name: name, ok: ok, expectedHash: expected, storedHash: typeof stored === "string" ? stored : null });
         if (!ok && brokenAt === null) {
           brokenAt = name;
           errors.push('Layer "' + name + '" hash mismatch (expected hash != stored hash)');
@@ -675,7 +899,7 @@
       } catch (err) {
         layers.push({ index: index, name: name, ok: false, expectedHash: null, storedHash: null });
         if (brokenAt === null) brokenAt = name;
-        errors.push(name + ": " + err.message);
+        errors.push(name + ": " + safeDisp(err && err.message || "layer error"));
         recomputed.push(null);
       }
     });
@@ -683,7 +907,7 @@
     try {
       expectedBundle = computeBundleSha256({ schema: bundle.schema, toolVersion: bundle.toolVersion, generatedAt: bundle.generatedAt, subject: bundle.subject, layerHashes: recomputed });
     } catch (err2) {
-      errors.push("bundleSha256: " + err2.message);
+      errors.push("bundleSha256: " + safeDisp(err2 && err2.message || "hash error"));
     }
     var bundleSha256Matches = expectedBundle !== null && expectedBundle === bundle.bundleSha256;
     if (!bundleSha256Matches && brokenAt === null) {
@@ -694,17 +918,383 @@
       errors.push("Invalid bundle hashAlgorithm or canonicalization metadata");
       if (brokenAt === null) brokenAt = "metadata";
     }
-    if (hasForbiddenProtoKey(bundle)) {
-      errors.push("Forbidden prototype-polluting key detected in audit bundle");
+    try {
+      if (hasForbiddenProtoKey(bundle)) {
+        errors.push("Forbidden prototype-polluting key detected in audit bundle");
+        if (brokenAt === null) brokenAt = "prototype";
+      }
+    } catch (err3) {
+      errors.push("Prototype/structure scan failed: " + safeDisp(err3 && err3.message || "invalid object graph"));
       if (brokenAt === null) brokenAt = "prototype";
     }
-    var chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every(function (c, i) { return c && c.index === i && c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i]; });
+    var chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every(function (c, i) { return isPlainBundleObj(c) && c.index === i && c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i]; });
     if (!chainOk && brokenAt === null) {
       brokenAt = "chain";
       errors.push("chain[] index does not match recomputed layer hashes");
     }
-    var ok2 = errors.length === 0 && layers.every(function (l) { return l.ok; }) && bundleSha256Matches && chainOk;
-    return { ok: ok2, bundleSha256Matches: bundleSha256Matches, expectedBundleSha256: expectedBundle, brokenAt: brokenAt, layers: layers, errors: errors };
+    var hashChainOk = errors.length === 0 && layers.every(function (l) { return l.ok; }) && bundleSha256Matches && chainOk;
+    var semanticErrors;
+    try {
+      semanticErrors = validateAuditBundleSemantics(bundle);
+    } catch (err4) {
+      semanticErrors = ["Semantic validation failed: " + safeDisp(err4 && err4.message || "malformed bundle")];
+    }
+    var semanticOk = semanticErrors.length === 0;
+    if (!semanticOk) {
+      for (var si = 0; si < semanticErrors.length; si++) errors.push(semanticErrors[si]);
+      if (brokenAt === null) brokenAt = "semantics";
+    }
+    var ok2 = hashChainOk && semanticOk;
+    var trustLevel = !ok2
+      ? "INVALID"
+      : (bundle.subject && bundle.subject.mockMode ? "HASH_AND_SEMANTICS_VERIFIED_OFFLINE_MOCK" : "HASH_AND_SEMANTICS_VERIFIED_UNSIGNED");
+    return { ok: ok2, hashChainOk: hashChainOk, semanticOk: semanticOk, trustLevel: trustLevel, bundleSha256Matches: bundleSha256Matches, expectedBundleSha256: expectedBundle, brokenAt: brokenAt, layers: layers, errors: errors, semanticErrors: semanticErrors };
+  }
+  function validateAuditBundleSemantics(bundle) {
+    var errs = [];
+    if (!isPlainBundleObj(bundle)) return ["Bundle is not an object"];
+    if (!isPlainBundleObj(bundle.subject)) {
+      errs.push("Bundle subject must be a non-null plain object");
+    } else if (typeof bundle.subject.mockMode !== "boolean") {
+      errs.push("Bundle subject.mockMode must be a boolean");
+    }
+    if (!Array.isArray(bundle.notConfirmed)) {
+      errs.push("Bundle notConfirmed must be an array");
+    }
+    var ml = bundle.mintLayer;
+    var cl = bundle.clusterLayer;
+    var el = bundle.executionLayer;
+    var pl = bundle.partnerLayer;
+    var isMock = Boolean(bundle.subject && bundle.subject.mockMode === true);
+    var VALID_VERDICTS = makeNullSet(["ALLOW", "LIMIT", "BLOCK"]);
+    var VALID_CL_VERDICTS = makeNullSet(["CABAL_ALERT", "COORDINATED_OBSERVATION", "INDEPENDENT_PASS", "INCONCLUSIVE", "UNAVAILABLE"]);
+    var VALID_FW_V = makeNullSet(["SAFE", "WARN", "DRAINER_BLOCK", "REJECTED"]);
+    var VALID_FW_SEVS = makeNullSet(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]);
+    var VALID_GD = makeNullSet(["ALLOW", "WARN", "DENY"]);
+    var OFFLINE_MARKER_RE = /offline|mock|fixture/i;
+    var UNCONDITIONAL_HARDBLOCK_FACTORS = makeNullSet(["t22-paused", "t22-non-transferable", "t22-default-frozen", "t22-malformed-extension", "t22-transfer-hook-untrusted", "liquidity-none"]);
+    var FORBIDDEN_LIVE_NOT_CONFIRMED = makeNullSet(["live_mainnet_state_not_queried_mock_mode", "partner_payloads_are_offline_contract_fixtures", "tx_firewall_verdict_from_offline_fixture", "simulate_transaction_offline_fixture"]);
+
+    var _subjMint = bundle.subject && typeof bundle.subject.mint === "string" ? bundle.subject.mint : "";
+    var _hasMintClaims = Boolean(isPlainBundleObj(ml) && (ml.included === true || ml.risk !== undefined || ml.mint != null || ml.tradeTicket !== undefined || ml.rawAccountHashSource !== undefined || ml.rawAccountSha256 != null || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(_subjMint)));
+    if (isPlainBundleObj(ml) && ml.included === false && _hasMintClaims) {
+      errs.push("mintLayer.included=false cannot coexist with mint/risk/tradeTicket/subject.mint claims");
+    }
+    if (!isMock && Array.isArray(bundle.notConfirmed)) {
+      for (var nci = 0; nci < bundle.notConfirmed.length; nci++) {
+        var ncv = bundle.notConfirmed[nci];
+        var ncc = typeof ncv === "string" ? ncv : (ncv && typeof ncv === "object" && typeof ncv.code === "string" ? ncv.code : null);
+        if (ncc && hasKey(FORBIDDEN_LIVE_NOT_CONFIRMED, ncc)) {
+          errs.push('Live audit bundle cannot contain offline/mock notConfirmed marker "' + ncc + '"');
+        }
+      }
+    }
+    if (isMock && ml && ml.tradeTicket && ml.tradeTicket.provenance && ml.tradeTicket.provenance.sourceMode === "live-rpc") {
+      errs.push("Mock audit bundle cannot claim tradeTicket.provenance.sourceMode=live-rpc");
+    }
+    if (
+      !isMock &&
+      isPlainBundleObj(ml) &&
+      (ml.mockMode === true ||
+        OFFLINE_MARKER_RE.test(safeStr(ml.sourceMode)) ||
+        (ml.tlvByteOffsetTable && OFFLINE_MARKER_RE.test(safeStr(ml.tlvByteOffsetTable.offsetsSource))) ||
+        (ml.tradeTicket && (ml.tradeTicket.mockMode === true || /^FIXTURE\b/i.test(safeStr(ml.tradeTicket.exitCost && ml.tradeTicket.exitCost.value)))) ||
+        (ml.tradeTicket && ml.tradeTicket.provenance && (ml.tradeTicket.provenance.mockMode === true || OFFLINE_MARKER_RE.test(safeStr(ml.tradeTicket.provenance.sourceMode)) || OFFLINE_MARKER_RE.test(safeStr(ml.tradeTicket.provenance.mode)))))
+    ) {
+      errs.push("Live audit bundle cannot carry offline/mock mintLayer or tradeTicket provenance markers");
+    }
+    var _isRealMint = Boolean(isPlainBundleObj(ml) && ml.included !== false && _hasMintClaims);
+    if (_isRealMint) {
+      if (_subjMint && ml.mint !== _subjMint) errs.push('mintLayer.mint "' + safeDisp(ml.mint) + '" disagrees with subject.mint "' + _subjMint + '"');
+      else if (!_subjMint && typeof ml.mint === "string" && ml.mint.length > 0) errs.push('mintLayer.mint "' + ml.mint + '" requires matching subject.mint');
+      if (ml.rawAccountSha256 !== undefined && ml.rawAccountSha256 !== null) {
+        if (typeof ml.rawAccountSha256 !== "string" || !/^[0-9a-f]{64}$/.test(ml.rawAccountSha256)) {
+          errs.push("mintLayer.rawAccountSha256 must be a valid 64-character lowercase hex SHA-256 string");
+        }
+      }
+      var r = isPlainBundleObj(ml.risk) ? ml.risk : {};
+      var score = typeof r.score === "number" && Number.isFinite(r.score) ? r.score : null;
+      var roundedScore = null;
+      if (score === null || score < 0 || score > 100) {
+        errs.push("mintLayer.risk.score must be a finite number in 0..100");
+      } else {
+        roundedScore = Math.max(0, Math.min(100, Math.round(score)));
+        var expectedTier = roundedScore >= 70 ? "CRITICAL" : roundedScore >= 50 ? "HIGH" : roundedScore >= 30 ? "ELEVATED" : roundedScore >= 15 ? "MODERATE" : "LOW";
+        if (typeof r.tier !== "string" || r.tier !== expectedTier) errs.push('mintLayer.risk.tier "' + safeDisp(r.tier) + '" contradicts score ' + score + " (expected " + expectedTier + ")");
+        if (!hasKey(VALID_VERDICTS, r.verdict)) {
+          errs.push('mintLayer.risk.verdict "' + safeDisp(r.verdict) + '" must be one of ALLOW, LIMIT, BLOCK');
+        } else {
+          if (roundedScore >= 50 && r.verdict !== "BLOCK") errs.push('mintLayer.risk.verdict "' + r.verdict + '" contradicts rounded score ' + roundedScore + " (must be BLOCK)");
+          if (roundedScore >= 30 && roundedScore < 50 && r.verdict !== "LIMIT" && r.verdict !== "BLOCK") errs.push('mintLayer.risk.verdict "' + r.verdict + '" contradicts rounded score ' + roundedScore + " (must be LIMIT or BLOCK)");
+        }
+      }
+      if (isPlainBundleObj(ml.tlvByteOffsetTable)) {
+        var tlvEntries = Array.isArray(ml.tlvByteOffsetTable.entries) ? ml.tlvByteOffsetTable.entries : [];
+        var hasMalformedTlv = Boolean(ml.tlvByteOffsetTable.decodeError);
+        for (var tei = 0; tei < tlvEntries.length && !hasMalformedTlv; tei++) {
+          var te = tlvEntries[tei];
+          if (te && typeof te === "object" && (te.truncated === true || Boolean(te.decodeError))) hasMalformedTlv = true;
+        }
+        if (hasMalformedTlv && r.verdict !== "BLOCK") {
+          errs.push('mintLayer.risk.verdict "' + safeDisp(r.verdict) + '" contradicts malformed/truncated TLV table (must be BLOCK)');
+        }
+      }
+      var hasValidHardBlocks = Array.isArray(r.hardBlocks) && r.hardBlocks.length > 0;
+      if (r.hardBlocks !== undefined && !Array.isArray(r.hardBlocks)) {
+        errs.push("mintLayer.risk.hardBlocks must be an array when present");
+      } else if (Array.isArray(r.hardBlocks)) {
+        for (var hbi = 0; hbi < r.hardBlocks.length; hbi++) {
+          if (typeof r.hardBlocks[hbi] !== "string" || r.hardBlocks[hbi].trim().length === 0) {
+            errs.push("mintLayer.risk.hardBlocks elements must be non-empty strings");
+            break;
+          }
+        }
+        if (r.hardBlocks.length > 0 && r.verdict !== "BLOCK") {
+          errs.push('mintLayer.risk.verdict "' + safeDisp(r.verdict) + '" contradicts active hardBlocks [' + r.hardBlocks.map(safeDisp).join(", ") + "]");
+        }
+      }
+      if (r.transferTaxFloorApplied === true && r.verdict === "ALLOW") {
+        errs.push("mintLayer.risk.verdict ALLOW contradicts transferTaxFloorApplied=true");
+      }
+      var hasUnconditionalHbFactor = false;
+      if (r.activeFactors !== undefined && !Array.isArray(r.activeFactors)) {
+        errs.push("mintLayer.risk.activeFactors must be an array when present");
+      } else if (Array.isArray(r.activeFactors) && score !== null) {
+        var factorSum = 0;
+        var badFactor = false;
+        for (var fi = 0; fi < r.activeFactors.length; fi++) {
+          var af = r.activeFactors[fi];
+          if (!af || typeof af !== "object" || Array.isArray(af) || typeof af.points !== "number" || !Number.isFinite(af.points) || af.points < 0) { badFactor = true; break; }
+          if (hasKey(UNCONDITIONAL_HARDBLOCK_FACTORS, af.id)) hasUnconditionalHbFactor = true;
+          factorSum += af.points;
+        }
+        if (badFactor) errs.push("mintLayer.risk.activeFactors contains non-finite or negative points");
+        else if (Math.min(100, factorSum) > score + 1 && score < 100) errs.push("mintLayer.risk.score (" + score + ") is lower than sum of activeFactors (" + factorSum + ")");
+        if (hasUnconditionalHbFactor && r.verdict !== "BLOCK") errs.push('mintLayer.risk.verdict "' + safeDisp(r.verdict) + '" contradicts unconditional hard-block factor in activeFactors (must be BLOCK)');
+      }
+      if (r.verdict === "BLOCK" && roundedScore !== null && roundedScore < 50 && !hasValidHardBlocks && !hasUnconditionalHbFactor && (!cl || cl.verdict !== "CABAL_ALERT")) {
+        errs.push('mintLayer.risk.verdict "BLOCK" with score ' + score + " < 50 requires non-empty hardBlocks or CABAL_ALERT");
+      }
+      if (ml.tradeTicket !== undefined && ml.tradeTicket !== null) {
+        if (!isPlainBundleObj(ml.tradeTicket)) {
+          errs.push("mintLayer.tradeTicket must be a plain object when present");
+        } else {
+          var tt = ml.tradeTicket;
+          if (typeof tt.mint === "string" && typeof ml.mint === "string" && tt.mint !== ml.mint) {
+            errs.push('mintLayer.tradeTicket.mint "' + tt.mint + '" disagrees with mintLayer.mint "' + ml.mint + '"');
+          }
+          if ("verdict" in tt && (!tt.verdict || typeof tt.verdict !== "string" || (r.verdict && tt.verdict !== r.verdict))) {
+            errs.push('mintLayer.tradeTicket.verdict "' + safeDisp(tt.verdict) + '" disagrees with mintLayer.risk.verdict "' + safeDisp(r.verdict) + '"');
+          }
+          if ("executionVerdict" in tt && (!tt.executionVerdict || typeof tt.executionVerdict !== "string" || (r.verdict && tt.executionVerdict !== r.verdict))) {
+            errs.push('mintLayer.tradeTicket.executionVerdict "' + safeDisp(tt.executionVerdict) + '" disagrees with mintLayer.risk.verdict "' + safeDisp(r.verdict) + '"');
+          }
+          if ("riskScore" in tt && (typeof tt.riskScore !== "number" || !Number.isFinite(tt.riskScore) || (score !== null && tt.riskScore !== score))) {
+            errs.push("mintLayer.tradeTicket.riskScore (" + safeDisp(tt.riskScore) + ") disagrees with mintLayer.risk.score (" + score + ")");
+          }
+          if ("riskTier" in tt && (!tt.riskTier || typeof tt.riskTier !== "string" || (r.tier && tt.riskTier !== r.tier))) {
+            errs.push('mintLayer.tradeTicket.riskTier "' + safeDisp(tt.riskTier) + '" disagrees with mintLayer.risk.tier "' + safeDisp(r.tier) + '"');
+          }
+          if ("hardBlocks" in tt) {
+            var badTtHb = !Array.isArray(tt.hardBlocks);
+            if (!badTtHb) {
+              for (var thbi = 0; thbi < tt.hardBlocks.length; thbi++) {
+                if (typeof tt.hardBlocks[thbi] !== "string" || tt.hardBlocks[thbi].trim().length === 0) { badTtHb = true; break; }
+              }
+            }
+            if (badTtHb) errs.push("mintLayer.tradeTicket.hardBlocks must be an array of non-empty strings when present");
+            else if (tt.hardBlocks.length > 0 && r.verdict !== "BLOCK") errs.push('mintLayer.tradeTicket.hardBlocks [' + tt.hardBlocks.map(safeDisp).join(", ") + '] contradicts mintLayer.risk.verdict "' + safeDisp(r.verdict) + '"');
+          }
+          if (r.verdict === "ALLOW" && ((tt.drain && tt.drain.status === "danger") || (tt.cabal && tt.cabal.status === "danger"))) {
+            errs.push("mintLayer.risk.verdict ALLOW contradicts danger drain/cabal status in tradeTicket");
+          }
+        }
+      }
+      if (isMock && ml.rawAccountHashSource === "live-rpc-account-bytes") errs.push("Mock audit bundle cannot claim rawAccountHashSource=live-rpc-account-bytes");
+      if (!isMock && (ml.mockMode === true || OFFLINE_MARKER_RE.test(safeStr(ml.rawAccountHashSource)) || OFFLINE_MARKER_RE.test(safeStr(ml.tradeTicket && ml.tradeTicket.exitCost && ml.tradeTicket.exitCost.live && ml.tradeTicket.exitCost.live.source)))) {
+        errs.push("Live audit bundle cannot carry offline/mock mintLayer markers");
+      }
+    }
+    if (isPlainBundleObj(cl)) {
+      var clHasClaims = Boolean(cl.verdict !== undefined || (Array.isArray(cl.clusters) && cl.clusters.length > 0) || cl.largestCluster != null || (cl.creatorLink && cl.creatorLink.detected === true));
+      if (cl.included === false && clHasClaims) {
+        errs.push("clusterLayer.included=false cannot coexist with cluster verdict or cluster findings");
+      } else if (cl.included !== false) {
+        if (!hasKey(VALID_CL_VERDICTS, cl.verdict)) {
+          errs.push('clusterLayer.verdict "' + safeDisp(cl.verdict) + '" must be one of CABAL_ALERT, COORDINATED_OBSERVATION, INDEPENDENT_PASS, INCONCLUSIVE, UNAVAILABLE');
+        }
+      }
+      if (!isMock && (cl.mockMode === true || (cl.provenance && cl.provenance.mockMode === true) || OFFLINE_MARKER_RE.test(safeStr(cl.sourceMode)) || OFFLINE_MARKER_RE.test(safeStr(cl.provenance && cl.provenance.mode)) || OFFLINE_MARKER_RE.test(safeStr(cl.provenance && cl.provenance.sourceMode)) || OFFLINE_MARKER_RE.test(safeStr(cl.solscanSourceLabel)))) {
+        errs.push("Live audit bundle mixes an offline-fixture clusterLayer");
+      }
+      if (isMock && (/^live-/i.test(safeStr(cl.sourceMode)) || /^live-/i.test(safeStr(cl.provenance && cl.provenance.mode)) || /^live-/i.test(safeStr(cl.provenance && cl.provenance.sourceMode)))) {
+        errs.push("Mock audit bundle cannot claim live clusterLayer provenance");
+      }
+      var lcCount = cl.largestCluster && typeof cl.largestCluster === "object" && typeof cl.largestCluster.walletCount === "number" && Number.isFinite(cl.largestCluster.walletCount) ? cl.largestCluster.walletCount : 0;
+      var hasCollapseEvidence =
+        lcCount >= 2 ||
+        (typeof cl.collapseRatio === "number" && Number.isFinite(cl.collapseRatio) && cl.collapseRatio > 0) ||
+        (typeof cl.collapsePct === "number" && Number.isFinite(cl.collapsePct) && cl.collapsePct > 0) ||
+        (typeof cl.hhiDelta === "number" && Number.isFinite(cl.hhiDelta) && cl.hhiDelta > 0) ||
+        (Array.isArray(cl.clusters) && cl.clusters.length > 0) ||
+        Boolean(cl.creatorLink && cl.creatorLink.detected === true);
+      if (cl.verdict === "UNAVAILABLE" && hasCollapseEvidence) {
+        errs.push("clusterLayer claims UNAVAILABLE despite creatorLink/cluster collapse evidence");
+      }
+      if (cl.verdict === "INDEPENDENT_PASS") {
+        var total = cl.analyzedWalletCount;
+        var fc = cl.funderCoverage ? cl.funderCoverage.covered : undefined;
+        var fcTotal = cl.funderCoverage ? cl.funderCoverage.total : undefined;
+        var tc = cl.timingCoverage ? cl.timingCoverage.covered : undefined;
+        var tcTotal = cl.timingCoverage ? cl.timingCoverage.total : undefined;
+        var rawPubF = cl.walletsWithPublicFunder === undefined ? 0 : cl.walletsWithPublicFunder;
+        var pubF = typeof rawPubF === "number" && Number.isFinite(rawPubF)
+          ? Math.max(rawPubF, Array.isArray(cl.excludedPublicFunders) ? cl.excludedPublicFunders.length : 0)
+          : rawPubF;
+        var unresOk = Array.isArray(cl.unresolvedWallets);
+        var exclMap = makeNullSet(["amm_pool_excluded", "protocol_pda_excluded"]);
+        var unres = unresOk ? cl.unresolvedWallets.filter(function (u) {
+          if (!u || typeof u !== "object" || Array.isArray(u)) return true;
+          if (hasKey(exclMap, u.reason)) return false;
+          return true;
+        }).length : -1;
+        var hasNodeUnvPda = Array.isArray(cl.nodes) && cl.nodes.some(function (n) { return n && typeof n === "object" && (n.ownerOnCurve === false || n.ownerType === "unverified-pda" || n.ownerType === "multisig-pda") && !n.verifiedProtocol; });
+        var hasUnvPda = Boolean((cl.creatorLink && cl.creatorLink.unverifiedPdaWarning) || hasNodeUnvPda);
+        var actorsMatch =
+          Number.isInteger(cl.effectiveActorCount) &&
+          cl.effectiveActorCount === total &&
+          (cl.atMostEffectiveActors === undefined || cl.atMostEffectiveActors === null || (Number.isInteger(cl.atMostEffectiveActors) && cl.atMostEffectiveActors === total));
+        if (!Number.isInteger(total) || !Number.isInteger(fc) || !Number.isInteger(tc) || fcTotal !== total || tcTotal !== total || typeof pubF !== "number" || !Number.isFinite(pubF) || pubF !== 0 || !unresOk || total < 2 || fc !== total || tc !== total || unres > 0 || hasUnvPda || hasCollapseEvidence || !actorsMatch) {
+          errs.push("clusterLayer claims INDEPENDENT_PASS with incomplete coverage or contradictory cluster collapse");
+        }
+      }
+      if (cl.verdict === "CABAL_ALERT" && _isRealMint && (!ml || !ml.risk || ml.risk.verdict !== "BLOCK")) {
+        errs.push('mintLayer verdict "' + safeDisp(ml && ml.risk && ml.risk.verdict) + '" contradicts clusterLayer CABAL_ALERT (must be BLOCK)');
+      }
+    }
+    if (el !== undefined && el !== null && !isPlainBundleObj(el)) {
+      errs.push("executionLayer must be a plain object");
+    } else if (isPlainBundleObj(el)) {
+      if (el.included !== true && (el.txFirewall != null || el.agentPolicyGate != null)) {
+        errs.push("executionLayer.included must be true when txFirewall or agentPolicyGate payloads are present");
+      } else if (el.included === true) {
+        var fw = el.txFirewall;
+        var gate = el.agentPolicyGate;
+        if (!isPlainBundleObj(fw)) {
+          errs.push("executionLayer.included=true requires txFirewall plain object payload");
+        } else {
+          if (!hasKey(VALID_FW_V, fw.verdict)) {
+            errs.push('executionLayer.txFirewall.verdict "' + safeDisp(fw.verdict) + '" must be one of SAFE, WARN, DRAINER_BLOCK, REJECTED');
+          }
+          if (fw.riskScore !== undefined && fw.riskScore !== null && (typeof fw.riskScore !== "number" || !Number.isFinite(fw.riskScore) || fw.riskScore < 0 || fw.riskScore > 100)) {
+            errs.push("executionLayer.txFirewall.riskScore (" + safeDisp(fw.riskScore) + ") must be a finite number in 0..100");
+          }
+          if (fw.allowSign === true && fw.verdict !== "SAFE") errs.push('executionLayer.txFirewall has verdict "' + safeDisp(fw.verdict) + '" with allowSign=true');
+          var fwFindings = [];
+          var hasFwCrit = false;
+          var hasFwHigh = false;
+          if (fw.findings !== undefined) {
+            if (!Array.isArray(fw.findings)) {
+              errs.push("executionLayer.txFirewall.findings must be an array when present");
+            } else {
+              fwFindings = fw.findings;
+              var ptsSum = 0;
+              var badFinding = false;
+              for (var ffi = 0; ffi < fwFindings.length; ffi++) {
+                var ff = fwFindings[ffi];
+                if (!isPlainBundleObj(ff)) { badFinding = true; break; }
+                var fsev = safeStr(ff.severity !== undefined && ff.severity !== null ? ff.severity : ff.sev).trim().toUpperCase();
+                if (!hasKey(VALID_FW_SEVS, fsev)) { badFinding = true; break; }
+                if (fsev === "CRITICAL") hasFwCrit = true;
+                if (fsev === "HIGH") hasFwHigh = true;
+                if (ff.points !== undefined && ff.points !== null) {
+                  if (typeof ff.points !== "number" || !Number.isFinite(ff.points) || ff.points < 0) { badFinding = true; break; }
+                  ptsSum += ff.points;
+                }
+              }
+              if (badFinding) {
+                errs.push("executionLayer.txFirewall.findings contains invalid finding object, severity, or points");
+              } else if (typeof fw.riskScore === "number" && Number.isFinite(fw.riskScore) && Math.min(100, ptsSum) > fw.riskScore + 1 && fw.riskScore < 100) {
+                errs.push("executionLayer.txFirewall.riskScore (" + fw.riskScore + ") is lower than sum of findings points (" + ptsSum + ")");
+              }
+            }
+          }
+          var hasSimErr = Boolean(fw.simulation && typeof fw.simulation === "object" && fw.simulation.err !== undefined && fw.simulation.err !== null);
+          var hasSimMismatch = Boolean(fw.simulation && fw.simulation.balanceDelta && fw.simulation.balanceDelta.mismatch === true);
+          var rawUnexpLoss = fw.simulation && fw.simulation.balanceDelta ? fw.simulation.balanceDelta.unexplainedSolLossLamports : null;
+          var hasUnexpLoss = (typeof rawUnexpLoss === "number" && Number.isFinite(rawUnexpLoss) && rawUnexpLoss > 0) || (typeof rawUnexpLoss === "string" && /^\d+$/.test(rawUnexpLoss) && BigInt(rawUnexpLoss) > 0n);
+          var hasSimContradiction = Boolean(fw.simulation && fw.simulation.executed === false && fw.simulation.balanceDelta && fw.simulation.balanceDelta.evaluated === true);
+          if ((fw.verdict === "SAFE" || fw.allowSign === true) && (fwFindings.length > 0 || (typeof fw.riskScore === "number" && fw.riskScore >= 15) || hasSimErr || hasSimMismatch || hasUnexpLoss || hasSimContradiction)) {
+            errs.push('executionLayer.txFirewall claims verdict="' + safeDisp(fw.verdict) + '" / allowSign=' + safeDisp(fw.allowSign) + " despite contradictory findings/riskScore/simulation");
+          }
+          if (fw.verdict === "WARN" && (hasFwCrit || (hasFwHigh && (typeof fw.riskScore !== "number" || !Number.isFinite(fw.riskScore) || fw.riskScore >= 50 || ptsSum >= 50)) || hasSimMismatch || hasUnexpLoss)) {
+            errs.push("executionLayer.txFirewall claims WARN despite CRITICAL/HIGH>=50 finding or simulation balance-delta mismatch");
+          }
+          if (!isMock && (fw.mockMode === true || OFFLINE_MARKER_RE.test(safeStr(fw.source)) || OFFLINE_MARKER_RE.test(safeStr(fw.sourceMode)) || Boolean(fw.mockPreset) || OFFLINE_MARKER_RE.test(safeStr(fw.simulation && fw.simulation.source)) || (fw.simulation && fw.simulation.executed && fw.simulation.source !== "live-rpc"))) {
+            errs.push("Live audit bundle mixes an offline fixture txFirewall or simulation into executionLayer");
+          }
+          var hasPosOfflineTx = Boolean(fw.mockMode === true || (typeof fw.mockPreset === "string" && fw.mockPreset.length > 0) || OFFLINE_MARKER_RE.test(safeStr(fw.source)) || OFFLINE_MARKER_RE.test(safeStr(fw.sourceMode)));
+          if (isMock && (!hasPosOfflineTx || fw.mockMode === false || fw.source === "mainnet-signature" || fw.sourceMode === "live-tx" || fw.sourceMode === "live-rpc-signature" || (fw.simulation && fw.simulation.source === "live-rpc") || (fw.source === "raw-base64" && !fw.mockMode && !fw.mockPreset && !OFFLINE_MARKER_RE.test(safeStr(fw.sourceMode))))) {
+            errs.push("Mock audit bundle cannot mix live mainnet/raw-base64 executionLayer or live-rpc simulation");
+          }
+          if (gate !== undefined && gate !== null) {
+            if (!isPlainBundleObj(gate)) {
+              errs.push("executionLayer.agentPolicyGate must be a plain object when present");
+            } else {
+              if (!hasKey(VALID_GD, gate.decision)) {
+                errs.push('executionLayer.agentPolicyGate.decision "' + safeDisp(gate.decision) + '" must be one of ALLOW, WARN, DENY');
+              }
+              if (gate.allowSign === true && fw.allowSign !== true) errs.push("executionLayer.agentPolicyGate allows signing when txFirewall did not approve signing");
+              if (gate.allowSign === true && gate.decision !== "ALLOW") errs.push('executionLayer.agentPolicyGate has decision="' + safeDisp(gate.decision) + '" with allowSign=true');
+              var killActive = gate.killSwitchActive === true || Boolean(gate.policy && (gate.policy.killSwitchActive === true || gate.policy.killSwitch === true));
+              if (gate.decision === "ALLOW" && (gate.allowSign !== true || killActive || fw.allowSign !== true || fw.verdict !== "SAFE")) {
+                errs.push("executionLayer.agentPolicyGate decision=ALLOW contradicts allowSign/killSwitchActive/txFirewall state");
+              }
+              if (gate.decision === "WARN" && (killActive || fw.verdict === "DRAINER_BLOCK" || fw.verdict === "REJECTED")) {
+                errs.push("executionLayer.agentPolicyGate decision=WARN contradicts killSwitchActive or DRAINER_BLOCK/REJECTED txFirewall verdict");
+              }
+              if (killActive && gate.allowSign === true) errs.push("executionLayer.agentPolicyGate allows signing while killSwitchActive=true");
+              if (gate.violationCodes !== undefined) {
+                var badVc = !Array.isArray(gate.violationCodes);
+                if (!badVc) {
+                  for (var vci = 0; vci < gate.violationCodes.length; vci++) {
+                    if (typeof gate.violationCodes[vci] !== "string" || gate.violationCodes[vci].trim().length === 0) { badVc = true; break; }
+                  }
+                }
+                if (badVc) errs.push("executionLayer.agentPolicyGate.violationCodes must be an array of non-empty strings when present");
+                else if (gate.violationCodes.length > 0 && (gate.decision === "ALLOW" || gate.allowSign === true)) errs.push("executionLayer.agentPolicyGate cannot ALLOW signing with non-empty violationCodes");
+              }
+              if (gate.onChainEnforcement !== false || gate.advisoryOnly !== true) errs.push("executionLayer.agentPolicyGate must declare advisoryOnly=true and onChainEnforcement=false");
+            }
+          }
+        }
+      }
+    }
+    if (isPlainBundleObj(pl)) {
+      var pSecs = [pl.solscan, pl.birdeye, pl.rpc, pl.solscanL2Capture];
+      if (!isMock) {
+        var hasOffP = /^mock:\/\//i.test(safeStr(pl.rpc && pl.rpc.endpoint).trim());
+        for (var psi = 0; psi < pSecs.length && !hasOffP; psi++) {
+          var psec = pSecs[psi];
+          if (!psec || typeof psec !== "object") continue;
+          if (psec.mockMode === true || OFFLINE_MARKER_RE.test(safeStr(psec.sourceMode)) || OFFLINE_MARKER_RE.test(safeStr(psec.mode)) || OFFLINE_MARKER_RE.test(safeStr(psec.provider))) { hasOffP = true; break; }
+          if (Array.isArray(psec.endpointsCalled)) {
+            for (var epi = 0; epi < psec.endpointsCalled.length; epi++) {
+              if (/^mock:/i.test(safeStr(psec.endpointsCalled[epi]).trim())) { hasOffP = true; break; }
+            }
+          }
+        }
+        if (hasOffP) errs.push("Live audit bundle mixes offline-contract-fixture partner/RPC payloads");
+      } else {
+        for (var msi = 0; msi < pSecs.length; msi++) {
+          if (pSecs[msi] && typeof pSecs[msi] === "object" && pSecs[msi].sourceMode === "live-keyed") {
+            errs.push("Mock audit bundle cannot claim live-keyed partnerLayer payloads");
+            break;
+          }
+        }
+      }
+    }
+    return errs;
   }
 
   root.SolScopeBundle = {
@@ -713,6 +1303,7 @@
     AUDIT_LAYER_ORDER: AUDIT_LAYER_ORDER,
     sha256Hex: sha256Hex,
     sha256Bytes: sha256Bytes,
+    sha256BytesHex: sha256BytesHex,
     canonicalJson: canonicalJson,
     assertNoBigInt: assertNoBigInt,
     parseAmountStr: parseAmountStr,
@@ -729,6 +1320,7 @@
     computeLayerHash: computeLayerHash,
     computeBundleSha256: computeBundleSha256,
     sealAuditBundle: sealAuditBundle,
-    verifyAuditBundle: verifyAuditBundle
+    verifyAuditBundle: verifyAuditBundle,
+    validateAuditBundleSemantics: validateAuditBundleSemantics
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

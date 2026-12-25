@@ -57,7 +57,7 @@ test("v0.7 cluster-engine: ignores known CEX hot wallets as shared funders and s
     ]
   });
   // CEX funders are ignored so zero valid funder telemetry -> must stay UNAVAILABLE, never false alert or false pass
-  assert.equal(cexGraph.verdict, "UNAVAILABLE");
+  assert.equal(cexGraph.verdict, "INCONCLUSIVE");
   assert.equal(cexGraph.clusters.length, 0);
 
   const emptyGraph = buildWalletClusterGraph({

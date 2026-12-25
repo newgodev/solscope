@@ -1,0 +1,75 @@
+{
+  "id": "/",
+  "name": "SolScope \u2014 Solana Pre-Execution Firewall",
+  "short_name": "SolScope",
+  "description": "Zero-API-key Solana SPL & Token-2022 TLV X-Ray, 3-second trade ticket, cabal wallet-cluster graph, pre-sign transaction drainer firewall, and SHA-256 audit bundles.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "any",
+  "background_color": "#070b14",
+  "theme_color": "#070b14",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": [
+    "finance",
+    "security",
+    "utilities",
+    "developer"
+  ],
+  "icons": [
+    {
+      "src": "./assets/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "./assets/preview_mainnet_graph.png",
+      "sizes": "2408x1544",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Live Mainnet 3-Second Trade Ticket & Token-2022 TLV Byte-Map X-Ray"
+    },
+    {
+      "src": "./assets/preview_tx_firewall.png",
+      "sizes": "1896x1174",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Pre-Sign Transaction Drainer Firewall, Agent Policy Gate & 12/12 Tamper-Evident Replay"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "30s Judge Tour",
+      "short_name": "Judge Tour",
+      "url": "/?tour=judge",
+      "description": "4-step guided Solana mainnet & drainer walkthrough"
+    },
+    {
+      "name": "Pre-Sign Tx Firewall",
+      "short_name": "Tx Firewall",
+      "url": "/?tab=tx",
+      "description": "Inspect raw Base64 Legacy & v0 Solana transactions before signing"
+    }
+  ]
+}

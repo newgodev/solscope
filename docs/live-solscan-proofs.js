@@ -1,10 +1,10 @@
-// SolScope v1.6.0 — SHA-256 Verified Solscan Pro API v2 Level 2 Mainnet Captures (Read-Only)
+// SolScope v2.0.0 — SHA-256 Verified Solscan Pro API v2 Level 2 Mainnet Captures (Read-Only)
 // Generated verbatim from fixtures/live-solscan-captures/solscan-l2-proofs.json — zero API keys.
 (function (root) {
   "use strict";
   root.SolScopeLiveL2Proofs = {
   "schema": "solscope.live-solscan-l2-proofs.v1",
-  "version": "1.6.0",
+  "version": "2.0.0",
   "source": "SOLSCAN_PRO_L2_VERIFIED_CAPTURE",
   "capturedAtUtc": "2026-12-24T07:09:19.806Z",
   "planTier": "Solscan Pro API v2 Level 2 (150M CU / 1,000 rpm)",
@@ -413,8 +413,8 @@
       "signalsCompleted": 14,
       "signalsTotal": 16,
       "walletClusters": {
-        "verdict": "INDEPENDENT_PASS",
-        "headline": "8 top wallets inspected (funder 5/8, CEX-filtered 0, timing 0/8): no shared-funder or <=30-slot co-buy links detected (1 verified Streamflow PDA excluded from EOA cabal checks)",
+        "verdict": "INCONCLUSIVE",
+        "headline": "INCONCLUSIVE (PARTIAL COVERAGE): no links found across observed wallets, but coverage is incomplete (funder 5/8, CEX-filtered 0, timing 0/8, unresolved 0) — independence unproven",
         "hasTelemetry": true,
         "analyzedWalletCount": 8,
         "effectiveActorCount": 8,
@@ -1030,7 +1030,7 @@
           }
         ]
       },
-      "snapshotSha256": "4c1cc8a72bee629cbbeabf9aed241af64357f1f2d5c77170fbf8459b998f3f12"
+      "snapshotSha256": "2d67b0650fd8c40d477b448f805653852a1fdc616f022b14744df77cd210da7b"
     },
     "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump": {
       "key": "JUNE",
@@ -2675,8 +2675,8 @@
       "signalsCompleted": 15,
       "signalsTotal": 16,
       "walletClusters": {
-        "verdict": "INDEPENDENT_PASS",
-        "headline": "5 top wallets inspected (funder 2/5, CEX-filtered 2, timing 0/5): no shared-funder or <=30-slot co-buy links detected",
+        "verdict": "INCONCLUSIVE",
+        "headline": "INCONCLUSIVE (PARTIAL COVERAGE): no links found across observed wallets, but coverage is incomplete (funder 2/5, CEX-filtered 2, timing 0/5, unresolved 0) — independence unproven",
         "hasTelemetry": true,
         "analyzedWalletCount": 5,
         "effectiveActorCount": 5,
@@ -3233,7 +3233,7 @@
           }
         ]
       },
-      "snapshotSha256": "689b3be0f1aaa20fc0810899cc7f5b3155f6b5a08c53a4a08ece74c51794beea"
+      "snapshotSha256": "70dfb299ed71606f9bb6f2eeef81115a14d6cccc1e43e0183d5ac865300b6517"
     },
     "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh": {
       "key": "NVDAX",
@@ -3257,8 +3257,8 @@
       "signalsCompleted": 15,
       "signalsTotal": 16,
       "walletClusters": {
-        "verdict": "INDEPENDENT_PASS",
-        "headline": "4 top wallets inspected (funder 2/4, CEX-filtered 2, timing 0/4): no shared-funder or <=30-slot co-buy links detected",
+        "verdict": "INCONCLUSIVE",
+        "headline": "INCONCLUSIVE (PARTIAL COVERAGE): no links found across observed wallets, but coverage is incomplete (funder 2/4, CEX-filtered 2, timing 0/4, unresolved 0) — independence unproven",
         "hasTelemetry": true,
         "analyzedWalletCount": 4,
         "effectiveActorCount": 4,
@@ -3802,7 +3802,7 @@
           }
         ]
       },
-      "snapshotSha256": "e0241a7302e111e9bf2559a98a388ccb3e1ad0bf74e90f30f24459d13e9516bf"
+      "snapshotSha256": "bce5cf9a7cf6b55b55f11b76f0b82026e9665b404a2ba979c79e5112c0a58542"
     }
   },
   "radar": {
@@ -3910,7 +3910,7 @@
         "verdict": "BLOCK",
         "isToken2022": true,
         "activeFeeBps": 0,
-        "cabalVerdict": "INDEPENDENT_PASS",
+        "cabalVerdict": "INCONCLUSIVE",
         "collapsePct": 0,
         "effectiveActorCount": 9,
         "analyzedWalletCount": 9,
@@ -3927,7 +3927,7 @@
         "quoteMode": "live-jupiter",
         "creatorFundedPdaCount": 0,
         "topProofTx": "2d1cEPnNxnwXYhQdyxoHM8XDpaar646ksZEQzQk3JHffQta6y6PhYYPaqH1zeibGP49BTtJuJaB2fkjU2kcdrkgc",
-        "headline": "9 top wallets inspected (funder 9/9, CEX-filtered 0, timing 1/9): no shared-funder or <=30-slot co-buy links detected"
+        "headline": "INCONCLUSIVE (PARTIAL COVERAGE): no links found across covered L2 slice (9 wallets, 0 CEX/bridge excluded) — independence unproven"
       },
       {
         "rank": 4,
@@ -3940,7 +3940,7 @@
         "verdict": "LIMIT",
         "isToken2022": false,
         "activeFeeBps": 0,
-        "cabalVerdict": "INDEPENDENT_PASS",
+        "cabalVerdict": "INCONCLUSIVE",
         "collapsePct": 0,
         "effectiveActorCount": 7,
         "analyzedWalletCount": 7,
@@ -3959,7 +3959,7 @@
         "quoteMode": "live-jupiter",
         "creatorFundedPdaCount": 0,
         "topProofTx": "cdrJcWC37k9UEVHBoUGQ1JGcqHBiRnKPAxPZLLyiG9dQUEdSmWNXLBNvnpemLT3WuxoiwRPEPkysKJyCdq3pZxU",
-        "headline": "7 top wallets inspected (funder 6/7, CEX-filtered 1, timing 0/7): no shared-funder or <=30-slot co-buy links detected"
+        "headline": "INCONCLUSIVE (PARTIAL COVERAGE): no links found across covered L2 slice (7 wallets, 1 CEX/bridge excluded) — independence unproven"
       },
       {
         "rank": 5,
@@ -3972,7 +3972,7 @@
         "verdict": "LIMIT",
         "isToken2022": true,
         "activeFeeBps": 0,
-        "cabalVerdict": "INDEPENDENT_PASS",
+        "cabalVerdict": "INCONCLUSIVE",
         "collapsePct": 0,
         "effectiveActorCount": 8,
         "analyzedWalletCount": 8,
@@ -3993,7 +3993,7 @@
         "quoteMode": "live-jupiter",
         "creatorFundedPdaCount": 0,
         "topProofTx": "3YGKtbHnqS1oXxzfa1aUsZ3ZLyh5BojsLRCsJap5fknVpk1DBkonryA8F3ehui3aZyL1NazhG7XRjXd9vrtkea2K",
-        "headline": "8 top wallets inspected (funder 4/8, CEX-filtered 3, timing 0/8): no shared-funder or <=30-slot co-buy links detected"
+        "headline": "INCONCLUSIVE (PARTIAL COVERAGE): no links found across covered L2 slice (8 wallets, 3 CEX/bridge excluded) — independence unproven"
       },
       {
         "rank": 6,
@@ -4006,7 +4006,7 @@
         "verdict": "LIMIT",
         "isToken2022": true,
         "activeFeeBps": 0,
-        "cabalVerdict": "INDEPENDENT_PASS",
+        "cabalVerdict": "INCONCLUSIVE",
         "collapsePct": 0,
         "effectiveActorCount": 9,
         "analyzedWalletCount": 9,
@@ -4023,7 +4023,7 @@
         "quoteMode": "live-jupiter",
         "creatorFundedPdaCount": 0,
         "topProofTx": "hje1GzaVfefRGvLGZEj1e7cgJQciE5mv1r3Yu4gVPVxWX4sL6Qmv4bkLusLhpgQACcrPZWknWQLkbMDmD6WEMhp",
-        "headline": "9 top wallets inspected (funder 9/9, CEX-filtered 0, timing 0/9): no shared-funder or <=30-slot co-buy links detected"
+        "headline": "INCONCLUSIVE (PARTIAL COVERAGE): no links found across covered L2 slice (9 wallets, 0 CEX/bridge excluded) — independence unproven"
       },
       {
         "rank": 7,
@@ -4036,7 +4036,7 @@
         "verdict": "LIMIT",
         "isToken2022": true,
         "activeFeeBps": 0,
-        "cabalVerdict": "INDEPENDENT_PASS",
+        "cabalVerdict": "INCONCLUSIVE",
         "collapsePct": 0,
         "effectiveActorCount": 9,
         "analyzedWalletCount": 9,
@@ -4053,7 +4053,7 @@
         "quoteMode": "live-jupiter",
         "creatorFundedPdaCount": 0,
         "topProofTx": "2MniPMceppVHp2xastwZSupvZRVzLbKcXiiBvSq6uT452sZ1BqU614zNZQKXiSeyj9sWrvYwfMStVdsgqEgG6zWP",
-        "headline": "9 top wallets inspected (funder 9/9, CEX-filtered 0, timing 0/9): no shared-funder or <=30-slot co-buy links detected"
+        "headline": "INCONCLUSIVE (PARTIAL COVERAGE): no links found across covered L2 slice (9 wallets, 0 CEX/bridge excluded) — independence unproven"
       },
       {
         "rank": 8,
@@ -4066,7 +4066,7 @@
         "verdict": "LIMIT",
         "isToken2022": true,
         "activeFeeBps": 0,
-        "cabalVerdict": "INDEPENDENT_PASS",
+        "cabalVerdict": "INCONCLUSIVE",
         "collapsePct": 0,
         "effectiveActorCount": 9,
         "analyzedWalletCount": 9,
@@ -4083,11 +4083,12 @@
         "quoteMode": "live-jupiter",
         "creatorFundedPdaCount": 0,
         "topProofTx": "33VzXqZitkAXdFQ6LG3YXJPEdjjxsnqSU9MFZKU11DxYYHyRNmwFuxVPdX5gFC1ys7bA8NNqL4LZtHkHGnofsv4w",
-        "headline": "9 top wallets inspected (funder 9/9, CEX-filtered 0, timing 1/9): no shared-funder or <=30-slot co-buy links detected"
+        "headline": "INCONCLUSIVE (PARTIAL COVERAGE): no links found across covered L2 slice (9 wallets, 0 CEX/bridge excluded) — independence unproven"
       }
     ],
-    "radarSha256": "c9553bab3de83b09dbd74556496266449d2ee82d1dd4cf026d3a0a596cadb67b"
+    "radarSha256": "bdb16b9b3da553b6dd1cda2e23411d62b37773b8d7a72fb1d2d56d93b4fb3942",
+    "version": "2.0.0"
   },
-  "packSha256": "d070edde120c78107b80671156653a268d58b5d01c7b2e8cd0718bc2529482bb"
+  "packSha256": "16f59a70559e923994ef7f6c72430a43c64b7cb65098b7092aad029ef66fd4aa"
 };
 })(typeof globalThis !== "undefined" ? globalThis : this);

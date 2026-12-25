@@ -7,6 +7,7 @@ import { fetchSolscanTrendingTokens } from "./solscan-client.js";
 import { inspectToken } from "./inspector.js";
 import { buildTradeTicket } from "./trade-ticket.js";
 import { canonicalJson, sha256Hex } from "./canonical.js";
+import { sanitizeUntrustedText, TRUST_BOUNDARY_NOTICE } from "./report-utils.js";
 
 const MOCK_RADAR_ITEMS = Object.freeze([
   {
@@ -45,7 +46,7 @@ const MOCK_RADAR_ITEMS = Object.freeze([
     verdict: "ALLOW",
     isToken2022: false,
     activeFeeBps: 0,
-    cabalVerdict: "INDEPENDENT_PASS",
+    cabalVerdict: "INCONCLUSIVE",
     collapsePct: 0,
     effectiveActorCount: 4,
     analyzedWalletCount: 4,
@@ -84,33 +85,33 @@ function summarizeReportForRadar(trendItem, report) {
     null;
 
   return {
-    mint: trendItem.mint,
-    symbol: report?.identity?.symbol || trendItem.symbol || "UNKNOWN",
-    name: report?.identity?.name || trendItem.name || "Unknown Token",
-    platform: trendItem.platform || report?.signals?.platform?.id || null,
+    mint: sanitizeUntrustedText(trendItem.mint || "", 64),
+    symbol: sanitizeUntrustedText(report?.identity?.symbol || trendItem.symbol || "UNKNOWN", 24) || "UNKNOWN",
+    name: sanitizeUntrustedText(report?.identity?.name || trendItem.name || "Unknown Token", 64) || "Unknown Token",
+    platform: (trendItem.platform || report?.signals?.platform?.id) ? sanitizeUntrustedText(String(trendItem.platform || report?.signals?.platform?.id), 32) : null,
     riskScore: report?.risk?.score ?? null,
-    riskTier: report?.risk?.tier || "UNKNOWN",
+    riskTier: sanitizeUntrustedText(String(report?.risk?.tier || "UNKNOWN"), 24) || "UNKNOWN",
     verdict: verdict.verdict,
     isToken2022: Boolean(mintInfo.isToken2022),
     activeFeeBps,
-    cabalVerdict: clu.verdict || "UNAVAILABLE",
+    cabalVerdict: sanitizeUntrustedText(String(clu.verdict || "UNAVAILABLE"), 32) || "UNAVAILABLE",
     collapsePct: round2(Number(clu.collapseRatio || 0) * 100) ?? 0,
     effectiveActorCount: clu.effectiveActorCount ?? null,
     analyzedWalletCount: clu.analyzedWalletCount ?? 0,
     excludedPublicFunderCount: excludedFunders.length,
     excludedPublicWalletCount: excludedWalletSum,
-    excludedPublicFunders: excludedFunders.map((x) => x.label || x.funder),
+    excludedPublicFunders: excludedFunders.map((x) => sanitizeUntrustedText(x.label || x.funder || "", 48)),
     creatorLinked: Boolean(clu.creatorLink?.detected),
     isSerialCreator: Boolean(clu.creatorLink?.isSerialCreator),
-    creator: clu.creatorLink?.creator || null,
-    createTx: clu.creatorLink?.createTx || null,
+    creator: clu.creatorLink?.creator ? sanitizeUntrustedText(String(clu.creatorLink.creator), 64) : null,
+    createTx: clu.creatorLink?.createTx ? sanitizeUntrustedText(String(clu.creatorLink.createTx), 128) : null,
     liquidityUsd: round2(report?.pools?.topPoolLiquidityUsd ?? trendItem.liquidityUsd),
     volume24hUsd: round2(report?.pools?.totalVolume24hUsd ?? trendItem.volume24hUsd),
     price24hChangePct: round2(trendItem.price24hChangePct),
     quoteMode: (report?.slippage?.rows || []).some((r) => r.jupiterLive?.available) ? "live-jupiter" : "x*y=k-model",
     creatorFundedPdaCount: (clu.creatorLink?.creatorFundedPdas || []).length,
-    topProofTx,
-    headline: clu.headline || report?.marketInsights?.plainSummary || verdict.verdict
+    topProofTx: topProofTx ? sanitizeUntrustedText(String(topProofTx), 128) : null,
+    headline: sanitizeUntrustedText(clu.headline || report?.marketInsights?.plainSummary || verdict.verdict, 240)
   };
 }
 
@@ -164,6 +165,8 @@ export async function runTrendingRadar({
       summary,
       items,
       failures: [],
+      untrustedFields: ["items[].symbol", "items[].name", "items[].headline", "items[].excludedPublicFunders", "failures[].symbol"],
+      trustBoundary: TRUST_BOUNDARY_NOTICE,
       radarSha256: sha256Hex(canonicalJson(core))
     };
   }
@@ -177,8 +180,8 @@ export async function runTrendingRadar({
       version: VERSION,
       sourceMode: "solscan-key-required",
       scannedAt,
-      error: trending?.message || "Solscan Pro API v2 key is required for live trending radar.",
-      reason: trending?.reason || "SOLSCAN_API_KEY_REQUIRED",
+      error: sanitizeUntrustedText(trending?.message || "Solscan Pro API v2 key is required for live trending radar.", 240),
+      reason: sanitizeUntrustedText(trending?.reason || "SOLSCAN_API_KEY_REQUIRED", 80),
       endpointsCalled: [],
       summary: {
         scannedCount: 0,
@@ -205,22 +208,39 @@ export async function runTrendingRadar({
   }
   const results = [];
   const failures = [];
-  const endpoints = new Set(trending.endpointsCalled || ["solscan:/v2.0/token/trending"]);
+  const endpoints = new Set(
+    (Array.isArray(trending.endpointsCalled) ? trending.endpointsCalled : ["solscan:/v2.0/token/trending"])
+      .map((ep) => sanitizeUntrustedText(String(ep ?? ""), 128))
+      .filter(Boolean)
+  );
   let cursor = 0;
 
   async function worker() {
     while (cursor < targets.length) {
       const idx = cursor++;
       const t = targets[idx];
+      let timer = null;
       try {
         const rep = await Promise.race([
           inspectFn(t.mint, { enableLiveQuotes, rpcUrl }),
-          new Promise((_, rej) => setTimeout(() => rej(new Error("Radar per-token timeout (12s)")), 12000))
+          new Promise((_, rej) => {
+            timer = setTimeout(() => rej(new Error("Radar per-token timeout (12s)")), 12000);
+            timer.unref?.();
+          })
         ]);
-        for (const ep of rep?.telemetry?.endpointsCalled || []) endpoints.add(ep);
+        for (const ep of rep?.telemetry?.endpointsCalled || []) {
+          const cleanEp = sanitizeUntrustedText(String(ep ?? ""), 128);
+          if (cleanEp) endpoints.add(cleanEp);
+        }
         results.push(summarizeReportForRadar(t, rep));
       } catch (err) {
-        failures.push({ mint: t.mint, symbol: t.symbol || null, error: err?.message || "inspection failed" });
+        failures.push({
+          mint: sanitizeUntrustedText(String(t.mint || ""), 64),
+          symbol: t.symbol ? sanitizeUntrustedText(String(t.symbol), 24) : null,
+          error: sanitizeUntrustedText(String(err?.message || "inspection failed"), 200)
+        });
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
   }
@@ -253,6 +273,8 @@ export async function runTrendingRadar({
     summary,
     items,
     failures,
+    untrustedFields: ["items[].symbol", "items[].name", "items[].headline", "items[].excludedPublicFunders", "failures[].symbol"],
+    trustBoundary: TRUST_BOUNDARY_NOTICE,
     radarSha256: sha256Hex(canonicalJson(digestCore))
   };
 }

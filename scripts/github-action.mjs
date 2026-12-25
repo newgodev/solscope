@@ -15,6 +15,7 @@ import {
   formatSarifReport,
   getPolicyPreset,
   hasPolicyRules,
+  listRejectedPolicyKeys,
   parsePolicyObject
 } from "../src/policy-engine.js";
 
@@ -46,7 +47,7 @@ export async function runGithubAction(env = process.env, deps = {}) {
       if (!/^https?:\/\/\S+$/i.test(rpcUrl)) {
         throw new Error("INPUT_RPC_URL must be an http(s) URL");
       }
-      emit(`::add-mask::${rpcUrl}`);
+      emit(`::add-mask::${escapeAnnotationData(rpcUrl)}`);
     }
 
     const mints = String(env.INPUT_MINTS || "")
@@ -73,7 +74,18 @@ export async function runGithubAction(env = process.env, deps = {}) {
     let basePolicy = {};
     if (policyFile) {
       const rawText = await readFile(policyFile, "utf8");
-      basePolicy = parsePolicyObject(JSON.parse(rawText.replace(/^\uFEFF/, "")));
+      const rawParsed = JSON.parse(rawText.replace(/^\uFEFF/, ""));
+      if (rawParsed === null || typeof rawParsed !== "object" || Array.isArray(rawParsed)) {
+        throw new Error(`Policy file "${policyFile}" must contain a JSON object`);
+      }
+      const rejectedKeys = listRejectedPolicyKeys(rawParsed);
+      if (rejectedKeys.length > 0) {
+        emit(`::warning title=SolScope Action::Ignoring unsupported policy keys in ${escapeAnnotationData(policyFile)}: ${escapeAnnotationData(rejectedKeys.join(", "))}`);
+      }
+      basePolicy = parsePolicyObject(rawParsed);
+      if (!hasPolicyRules(basePolicy)) {
+        throw new Error(`Policy file "${policyFile}" contains no enforceable rules (fail-closed)`);
+      }
     } else if (policyPreset) {
       basePolicy = parsePolicyObject(getPolicyPreset(policyPreset));
     }
@@ -81,6 +93,9 @@ export async function runGithubAction(env = process.env, deps = {}) {
     const merged = { ...basePolicy };
     if (maxRisk !== null) merged.maxRiskScore = maxRisk;
     const policy = hasPolicyRules(merged) ? parsePolicyObject(merged) : null;
+    if (!policy) {
+      throw new Error("No enforceable policy configured: set policy-preset, policy-file, or max-risk (fail-closed)");
+    }
 
     const summaryPath = String(env.GITHUB_STEP_SUMMARY || "").trim();
     const sarifFile = String(env.INPUT_SARIF_FILE || "").trim();

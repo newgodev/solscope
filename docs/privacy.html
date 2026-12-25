@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#070b14" />
+  <title>SolScope — Privacy Policy</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 36px 20px 64px;
+      background: #070b14;
+      color: #e2e8f0;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.65;
+    }
+    .wrap {
+      max-width: 780px;
+      margin: 0 auto;
+      background: #0d1424;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 16px;
+      padding: 32px 28px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #14f195;
+      background: rgba(20, 241, 149, 0.1);
+      border: 1px solid rgba(20, 241, 149, 0.35);
+      margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 8px; font-size: 28px; color: #f8fafc; }
+    h2 { margin: 26px 0 8px; font-size: 18px; color: #14f195; }
+    p, li { color: #cbd5e1; font-size: 15px; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.9);
+      color: #38bdf8;
+    }
+    a { color: #38bdf8; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .meta { font-size: 13px; color: #94a3b8; margin-bottom: 22px; }
+    .foot {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+      font-size: 13px;
+      color: #94a3b8;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="badge">Zero-Tracking · Local-Only Verification</div>
+    <h1>SolScope Privacy Policy</h1>
+    <div class="meta">Effective Date: December 26, 2026 · Applies to <strong>solanasolscope.com</strong> (Web App / PWA) and the <strong>SolScope Chrome / Brave Extension (MV3)</strong>.</div>
+
+    <h2>1. Core Privacy Principle</h2>
+    <p>SolScope is an open-source, read-only Solana pre-execution risk inspector and transaction drainer firewall. SolScope <strong>never collects, stores, sells, or transmits personal data, browsing history, private keys, seed phrases, or wallet signatures</strong>.</p>
+
+    <h2>2. Data We Do NOT Collect</h2>
+    <ul>
+      <li><strong>No Private Keys or Wallet Access:</strong> SolScope never connects to your wallet provider, never requests transaction signing permissions, and never accesses private keys or seed phrases.</li>
+      <li><strong>No Analytics, Ads, or Tracking Cookies:</strong> Neither the web app nor the Chrome extension embeds Google Analytics, tracking pixels, fingerprinting scripts, or third-party advertising SDKs.</li>
+      <li><strong>No User Accounts or Backend Database:</strong> SolScope runs statically with zero user registration and zero developer-operated tracking servers.</li>
+    </ul>
+
+    <h2>3. Local Processing &amp; Read-Only Public Blockchain Requests</h2>
+    <p>When you inspect a Solana token mint address (or visit a supported Solana DEX/explorer page with the Chrome extension installed), SolScope reads only the public Solana mint address from the page URL or your explicit input, then queries public, read-only blockchain and DEX market APIs directly from your browser:</p>
+    <ul>
+      <li><code>solana-rpc.publicnode.com</code> and <code>api.mainnet-beta.solana.com</code> (public Solana JSON-RPC endpoints for raw SPL / Token-2022 mint bytes &amp; holder accounts)</li>
+      <li><code>api.dexscreener.com</code> (public DEX pool liquidity and 24h volume)</li>
+      <li><code>api.rugcheck.xyz</code> (public LP market metadata)</li>
+      <li><code>lite-api.jup.ag</code> (public Jupiter token metadata and read-only exit-slippage quotes)</li>
+    </ul>
+    <p>All binary Token-2022 TLV decoding, Ed25519 PDA checks, transaction wire-byte decoding (<code>DRN-001..014</code>), agent policy gating, CSV Sybil analysis, and SHA-256 audit bundle generation execute <strong>100% locally inside your browser</strong>.</p>
+
+    <h2>4. Optional Bring-Your-Own-Key (BYOK) Mode</h2>
+    <p>If you voluntarily paste your own Solscan Pro v2 API token into the optional BYOK drawer on the web app, the token is held strictly in volatile JavaScript memory (RAM) for the current tab session, is never written to <code>localStorage</code>, <code>sessionStorage</code>, cookies, or any third-party server, and is cleared immediately when you click <em>Clear Key</em> or close the tab.</p>
+
+    <h2>5. Chrome Extension Permissions Justification</h2>
+    <ul>
+      <li><strong>Host Permissions (Supported Solana DEX/Explorer Origins + Public Read-Only APIs):</strong> Used solely to detect a public Solana mint address on DexScreener, Birdeye, Pump.fun, Solscan, GMGN, and Jupiter, and to fetch public read-only token risk telemetry directly from the public endpoints listed in Section 3.</li>
+      <li><strong>Shadow-DOM Isolation:</strong> The extension badge renders inside a closed Shadow DOM with zero <code>innerHTML</code> injection and zero access to page credentials.</li>
+    </ul>
+
+    <h2>6. Open-Source Verification &amp; Contact</h2>
+    <p>SolScope is licensed under the MIT License. You can inspect every line of source code or open a security/privacy inquiry on GitHub at <a href="https://github.com/newgodev/solscope/issues" target="_blank" rel="noopener">github.com/newgodev/solscope/issues</a> or via <a href="https://x.com/Solana_SolScope" target="_blank" rel="noopener">@Solana_SolScope</a>.</p>
+
+    <div class="foot">
+      <span><a href="./">&larr; Back to SolScope Live Scanner</a></span>
+      <span>MIT Open Source · SolScope v2.0.0</span>
+    </div>
+  </main>
+</body>
+</html>

@@ -5,15 +5,16 @@
 // quotes, deterministic 0-100 Execution Risk scoring, AND 16-rule 5-State Risk Signals.
 
 import { isValidSolanaAddress } from "./base58.js";
+import { decodeBase64Strict } from "./core/bytes.js";
 import { addCommas, computeExactSharePct, formatTokenAmount, toBigIntAmount } from "./bigint-math.js";
 import { deriveExtraAccountMetaListPda, isOnEd25519Curve } from "./ed25519-curve.js";
 import { buildIntegrationReadiness } from "./integration-readiness.js";
 import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
 import { buildMarketInsights } from "./market-insights.js";
-import { buildMockClusterReport, buildWalletClusterGraph, enrichHoldersViaRpc } from "./cluster-engine.js";
+import { buildMockClusterReport, buildWalletClusterGraph, enrichHoldersViaRpc, reclassifyClusterVerdict } from "./cluster-engine.js";
 import { buildMicroscopeAlert } from "./microscope-adapter.js";
-import { evaluateLpSafety } from "./lp-verifier.js";
-import { MAJOR_QUOTE_MINTS } from "./risk-constants.js";
+import { evaluateLpSafety, evaluateLpSafetyFromMarkets, decodePoolLpMint } from "./lp-verifier.js";
+import { MAJOR_QUOTE_MINTS, classifyRegulatedIssuer, summarizeDexPools } from "./risk-constants.js";
 import {
   fetchDexScreenerPools,
   fetchJupiterTokenMeta,
@@ -34,6 +35,7 @@ import {
   fetchMintAccountRaw,
   fetchMultipleAccountsRaw,
   fetchParsedTransactionRpc,
+  fetchTokenSupplyRpc,
   redactRpcUrl
 } from "./rpc-client.js";
 import { classifyHolderExclusionTags, KNOWN_CEX_OWNERS, evaluateTokenSignals } from "./signal-engine.js";
@@ -45,7 +47,8 @@ import {
   classifyHolderOwner,
   decodeExtraAccountMetaList,
   decodeTokenAccount,
-  extractVerifiedProtocolFromTx
+  extractVerifiedProtocolFromTx,
+  isCancelableOrRevocableHolder
 } from "./token-account-decoder.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -265,6 +268,9 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
           verifiedInitProgramId: matched.programId
         });
         Object.assign(h, upgraded, { verifiedViaTx: h.fundedByTx });
+        const reExcl = classifyHolderExclusionTags(h);
+        h.isPoolOrDex = reExcl.isPoolOrDex;
+        h.isCex = reExcl.isCex;
       }
     } catch {
       // Fail-closed: leave as unverified-pda when RPC tx lookup fails
@@ -296,13 +302,14 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
   for (const h of top10) {
     const amt = toBigIntAmount(h.amountRaw);
     sumTop10Big += amt;
-    if (h.ownerType === "verified-protocol-pda") {
+    const isCancelOrRevokePda = isCancelableOrRevocableHolder(h);
+    if (h.ownerType === "verified-protocol-pda" && !isCancelOrRevokePda) {
       verifiedCount += 1;
       verifiedSumBig += amt;
     } else if (h.ownerType === "multisig-pda") {
       multisigCount += 1;
       multisigSumBig += amt;
-    } else if (h.ownerType === "unverified-pda") {
+    } else if (h.ownerType === "unverified-pda" || (h.ownerType === "verified-protocol-pda" && isCancelOrRevokePda)) {
       unverifiedCount += 1;
       unverifiedSumBig += amt;
     } else if (h.ownerType === "eoa-wallet") {
@@ -532,7 +539,7 @@ export function buildMockInspectionReport(mintOrSymbol) {
   const isPumpClean = key.includes("9xPumpCleanDemo") || upper === "GOONM" || upper === "PUMP";
   const isPyusd = upper === "PYUSD" || mint === "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo";
   const ALLOWED_MOCK_FIXTURES = new Set(["BONK", "SAFE", "CLEAN", "DEZXAZ8Z7PNRNRJJZ3WXBORGIXCA6XJNB7YAB1PPB263"]);
-  if (key && !isWashDemo && !isSpoofDemo && !isPumpClean && !isPyusd && !ALLOWED_MOCK_FIXTURES.has(upper)) {
+  if (!key || (!isWashDemo && !isSpoofDemo && !isPumpClean && !isPyusd && !ALLOWED_MOCK_FIXTURES.has(upper))) {
     throw new Error(`Unknown mock fixture "${key}": --mock only supports deterministic fixtures (SOLC, wash, spoof, pump, PYUSD, BONK) and never fabricates a clean result for live mints.`);
   }
 
@@ -569,14 +576,14 @@ export function buildMockInspectionReport(mintOrSymbol) {
     supplyExact: "1000000000",
     supplyDisplay: "1,000,000,000",
     isInitialized: true,
-    mintAuthority: isSpoofDemo ? "SpoofAuth1111111111111111111111111111111111" : isPyusd ? "PaxosMint1111111111111111111111111111111111" : null,
-    freezeAuthority: isSpoofDemo ? "SpoofAuth1111111111111111111111111111111111" : isPyusd ? "PaxosFrz11111111111111111111111111111111111" : null,
-    extensions: isPyusd ? [{ typeId: 12, name: "PermanentDelegate", byteLength: 32, data: { delegate: "PaxosDel11111111111111111111111111111111111" } }] : [],
+    mintAuthority: isSpoofDemo ? "SpoofAuth1111111111111111111111111111111111" : isPyusd ? "DRXA1H9SjZPyPCEeuAWpfwk8GqVW6dZsKFAtdfpFwApX" : null,
+    freezeAuthority: isSpoofDemo ? "SpoofAuth1111111111111111111111111111111111" : isPyusd ? "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk" : null,
+    extensions: isPyusd ? [{ typeId: 12, name: "PermanentDelegate", byteLength: 32, data: { delegate: "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk" } }] : [],
     extensionSummary: {
       names: isPyusd ? ["PermanentDelegate"] : [],
       hasActiveTransferFee: false,
       transferFeeBps: 0,
-      permanentDelegate: isPyusd ? "PaxosDel11111111111111111111111111111111111" : null,
+      permanentDelegate: isPyusd ? "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk" : null,
       transferHookProgram: null,
       defaultAccountState: null,
       isNonTransferable: false,
@@ -750,6 +757,7 @@ export function buildMockInspectionReport(mintOrSymbol) {
     holders,
     pools,
     slippage,
+    lpSafety: null,
     risk,
     signals,
     walletClusters,
@@ -811,8 +819,8 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     throw new Error(`Invalid Solana mint address or preset symbol: "${mintOrSymbol}"`);
   }
 
-  const cacheKey = `${mint}|${opts.rpcUrl || ""}|${opts.enableLiveQuotes !== false}|${opts.historyWindow || ""}|${hasSolscanApiKey()}|${hasBirdeyeApiKey()}`;
-  if (!opts.fresh) {
+  const cacheKey = `${mint}|${opts.rpcUrl || ""}|${opts.enableLiveQuotes !== false}|${opts.historyWindow || ""}|${hasSolscanApiKey()}|${hasBirdeyeApiKey()}|${opts.useVerifiedL2Proofs !== false}`;
+  if (!opts.fresh && !opts.lpAccounts) {
     const cached = reportCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
       return { ...cached.report, fromCache: true };
@@ -855,9 +863,10 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     ? inspectExtraAccountMetaListSafe(mint, hookProgramId, opts)
     : Promise.resolve(null);
 
-  const transferFeeExt = mintInfo.isToken2022
-    ? mintInfo.extensions.find((e) => e.name === "TransferFeeConfig")
-    : null;
+  const tfExts = mintInfo.isToken2022 && Array.isArray(mintInfo.extensions)
+    ? mintInfo.extensions.filter((e) => e && (e.name === "TransferFeeConfig" || e.typeId === 1))
+    : [];
+  const transferFeeExt = tfExts.length === 1 && !tfExts[0].decodeError ? tfExts[0] : null;
   const epochPromise = transferFeeExt ? fetchEpochInfo({ rpcUrl: opts.rpcUrl }) : Promise.resolve(null);
   if (transferFeeExt) endpointsCalled.push("rpc:getEpochInfo");
 
@@ -882,13 +891,41 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     return p;
   });
 
-  const topPools = enrichedPools.slice(0, 8);
+  const poolQuoteOf = (p) => {
+    const bm = p?.baseMint || p?.baseAddress || p?.baseToken?.address || null;
+    const qm = p?.quoteMint || p?.quoteAddress || p?.quoteToken?.address || null;
+    if (bm === mint) return qm;
+    if (qm === mint) return bm;
+    return qm;
+  };
+  const isMajorPoolEntry = (p) => {
+    if (p?.isMajorQuote === true) return true;
+    const other = poolQuoteOf(p);
+    return Boolean(other && MAJOR_QUOTE_MINTS.has(other));
+  };
+  const majorFirstPools = [
+    ...enrichedPools.filter(isMajorPoolEntry),
+    ...enrichedPools.filter((p) => !isMajorPoolEntry(p))
+  ];
+  const topPools = majorFirstPools.slice(0, 8);
   const totalLiquidityUsd = enrichedPools.reduce((sum, p) => sum + (p.liquidityUsd || 0), 0);
   const totalVolume24hUsd = enrichedPools.reduce((sum, p) => sum + (p.volume24hUsd || 0), 0);
   const topPool = topPools[0] || null;
 
+  // R-06 & EV-05: Compute summarizeDexPools BEFORE buildSlippageReport so non-major-quote pools cannot spoof CP slippage!
+  const dexSummary = summarizeDexPools(enrichedPools, mint, Date.now());
+  const hasExplicitQuoteMints = enrichedPools.some((p) => Boolean(p?.baseMint || p?.quoteMint || p?.baseAddress || p?.quoteAddress || p?.baseToken?.address || p?.quoteToken?.address));
+  const matchedMajorTopPool = enrichedPools.find((p) => {
+    const otherMint = poolQuoteOf(p);
+    return otherMint ? MAJOR_QUOTE_MINTS.has(otherMint) : false;
+  }) || (hasExplicitQuoteMints ? null : topPool);
+  const slippageTopPoolLiqUsd = hasExplicitQuoteMints
+    ? dexSummary.topPoolLiquidityUsd
+    : (dexSummary.topPoolLiquidityUsd > 0 ? dexSummary.topPoolLiquidityUsd : (topPool?.liquidityUsd || 0));
+  const slippageTopPoolFeeBps = matchedMajorTopPool?.feeRateBps || topPool?.feeRateBps || 25;
+
   const currentEpoch = await epochPromise;
-  if (currentEpoch != null && transferFeeExt?.data) {
+  if (currentEpoch != null && transferFeeExt?.data && !transferFeeExt.decodeError) {
     const schedule = evaluateTransferFeeSchedule(transferFeeExt.data, currentEpoch);
     if (schedule) {
       mintInfo.extensionSummary.transferFeeSchedule = schedule;
@@ -913,8 +950,8 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   if (opts.enableLiveQuotes !== false) endpointsCalled.push("jupiter:/swap/v1/quote");
   const slippage = await buildSlippageReport({
     mint,
-    topPoolLiquidityUsd: topPool?.liquidityUsd || 0,
-    topPoolFeeBps: topPool?.feeRateBps || 25,
+    topPoolLiquidityUsd: slippageTopPoolLiqUsd,
+    topPoolFeeBps: slippageTopPoolFeeBps,
     transferFeeBps: mintInfo.extensionSummary.transferFeeBps,
     solUsdPrice,
     enableLiveQuotes: opts.enableLiveQuotes !== false
@@ -952,47 +989,185 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     priceChange24h: topPool?.priceChange24h ?? null
   };
 
-  // R-06: Compute major-quote top pool liquidity & earliest tokenAgeDays
-  const majorQuotePools = enrichedPools.filter((p) => !p.quoteAddress || MAJOR_QUOTE_MINTS.has(p.quoteAddress) || /^(SOL|WSOL|USDC|USDT|USDG|PYUSD|mSOL|JitoSOL|JLP)$/i.test(String(p.quoteSymbol || "")));
-  const majorTopPool = majorQuotePools[0] || topPool;
-  const pairTimestamps = enrichedPools.map((p) => Number(p.pairCreatedAt || 0)).filter((t) => Number.isFinite(t) && t > 1_500_000_000_000);
-  const tokenAgeDays = pairTimestamps.length > 0 ? Math.max(0, (Date.now() - Math.min(...pairTimestamps)) / 86_400_000) : null;
   const poolsSummary = {
     poolCount: enrichedPools.length,
     totalLiquidityUsd: Math.round(totalLiquidityUsd),
     totalVolume24hUsd: Math.round(totalVolume24hUsd),
-    topPoolLiquidityUsd: Math.round(majorTopPool?.liquidityUsd || topPool?.liquidityUsd || 0),
-    majorQuotePoolCount: majorQuotePools.length,
-    tokenAgeDays: tokenAgeDays !== null ? Math.round(tokenAgeDays * 100) / 100 : null,
-    topPoolDex: topPool?.dexId || null,
+    topPoolLiquidityUsd: Math.round(hasExplicitQuoteMints ? dexSummary.topPoolLiquidityUsd : (dexSummary.topPoolLiquidityUsd || topPool?.liquidityUsd || 0)),
+    topPoolVolume24hUsd: Math.round(dexSummary.topPoolVolume24hUsd || 0),
+    majorPoolVolume24hUsd: Math.round(dexSummary.majorPoolVolume24hUsd || 0),
+    deepPoolVolume24hUsd: dexSummary.deepPoolVolume24hUsd === null || dexSummary.deepPoolVolume24hUsd === undefined ? null : Math.round(dexSummary.deepPoolVolume24hUsd),
+    majorQuotePoolCount: dexSummary.majorQuotePoolCount,
+    majorQuoteLiquidityUsd: Math.round(dexSummary.majorQuoteLiquidityUsd || 0),
+    majorQuoteNonDustPoolCount: dexSummary.majorQuoteNonDustPoolCount ?? 0,
+    tokenAgeDays: dexSummary.tokenAgeDays,
+    deepPoolAgeDays: dexSummary.deepPoolAgeDays,
+    majorTopPoolAgeDays: dexSummary.majorTopPoolAgeDays,
+    topPoolDex: dexSummary.topPoolDex || (hasExplicitQuoteMints ? null : topPool?.dexId || null),
     topPools
   };
 
-  // R-05: Wire evaluateLpSafety from RugCheck markets LP metadata (or live pool LP telemetry)
+  const jupUnavailable = jupMetaRes.unavailable === true || jupMetaRes.status === "unavailable" || (!jupMetaRes.ok && jupMetaRes.status !== "unverified" && jupMetaRes.unavailable !== false);
+  const jupiterMeta = jupMetaRes.token
+    ? {
+        ...jupMetaRes.token,
+        status: jupMetaRes.token.isVerified === true ? "verified" : "unverified",
+        unavailable: false
+      }
+    : (jupUnavailable
+        ? { isVerified: false, status: "unavailable", unavailable: true, error: jupMetaRes.error || "unavailable" }
+        : { isVerified: false, status: "unverified", unavailable: false });
+
+  const regulatedInfo = classifyRegulatedIssuer(mintInfo, { jupiterMeta });
+  const isRegulatedIssuer = Boolean(regulatedInfo.isRegulatedIssuer);
+
+  // R-05 & EV-06: 3-tier live LP safety resolution (caller override -> markets/lockers -> bounded live RPC LP-mint probe)
   let lpSafety = null;
-  const rugMarkets = Array.isArray(rugRes?.raw?.markets) ? rugRes.raw.markets : (Array.isArray(rugRes?.markets) ? rugRes.markets : []);
-  if (rugMarkets.length > 0) {
-    const bestM = rugMarkets.find((m) => m?.lp && typeof m.lp.lpLockedPct === "number") || rugMarkets[0];
-    if (bestM?.lp && typeof bestM.lp.lpLockedPct === "number" && Number.isFinite(bestM.lp.lpLockedPct)) {
-      const lpLockedPct = Math.max(0, Math.min(100, bestM.lp.lpLockedPct));
-      const lpUnlockedPct = Math.max(0, 100 - lpLockedPct);
-      const status = lpLockedPct >= 90 ? "burned" : lpLockedPct >= 80 ? "locked" : lpLockedPct >= 30 ? "partial" : "unlocked";
-      const riskDelta = status === "unlocked" ? (poolsSummary.topPoolLiquidityUsd < 250000 ? 12 : 6) : 0;
-      lpSafety = {
-        status,
-        burnedPct: Number(bestM.lp.lpBurned ?? (status === "burned" ? lpLockedPct : 0)),
-        lockedPct: Number(lpLockedPct.toFixed(2)),
-        securedPct: Number(lpLockedPct.toFixed(2)),
-        top1LpPct: Number(lpUnlockedPct.toFixed(2)),
-        lockersUsed: [],
-        riskDelta,
-        source: "rugcheck-markets",
-        summary: status === "unlocked" ? `Only ${lpLockedPct.toFixed(1)}% of LP is locked/burned — majority LP withdrawable` : `${lpLockedPct.toFixed(1)}% of LP locked or burned`
-      };
-    }
-  }
-  if (!lpSafety && opts.lpAccounts) {
+  if (opts.lpAccounts) {
     lpSafety = evaluateLpSafety({ ...opts.lpAccounts, poolLiquidityUsd: poolsSummary.topPoolLiquidityUsd });
+  } else {
+    const rugMarkets = Array.isArray(rugRes?.raw?.markets) ? rugRes.raw.markets : (Array.isArray(rugRes?.markets) ? rugRes.markets : []);
+    const rugLockers = rugRes?.raw?.lockers || rugRes?.lockers || [];
+    const lpMarketRes = evaluateLpSafetyFromMarkets({
+      markets: rugMarkets,
+      dexPools: enrichedPools,
+      raydiumPools: raydiumRes?.pools || [],
+      lockers: rugLockers,
+      poolLiquidityUsd: poolsSummary.topPoolLiquidityUsd
+    });
+    lpSafety = lpMarketRes?.lpSafety || null;
+    // Tier 3: Bounded parallel <=1500ms on-chain LP-mint probe for AMM pools (Raydium V4 / CPMM / PumpSwap)
+    const shouldProbeRpcLp =
+      (!lpSafety || lpSafety.status === "unknown" || lpMarketRes?.needsRpcVerification === true) &&
+      opts.enableRpcLpProbe !== false &&
+      !mintInfo.isNativeWrappedSol &&
+      !isRegulatedIssuer &&
+      (enrichedPools.length > 0 || Boolean(lpMarketRes?.candidateLpMint) || Boolean(lpMarketRes?.candidatePoolAddress));
+    if (shouldProbeRpcLp) {
+      const directLpMint = lpMarketRes?.candidateLpMint && isValidSolanaAddress(lpMarketRes.candidateLpMint) ? lpMarketRes.candidateLpMint : null;
+      const candPoolAddr = lpMarketRes?.candidatePoolAddress && isValidSolanaAddress(lpMarketRes.candidatePoolAddress) ? lpMarketRes.candidatePoolAddress : null;
+      const ammCandidate = candPoolAddr
+        ? { pairAddress: candPoolAddr }
+        : enrichedPools.find((p) => {
+            const dex = String(p?.dexId || "").toLowerCase();
+            const pt = String(p?.poolType || "").toLowerCase();
+            const lbl = Array.isArray(p?.labels) ? p.labels.join(" ").toLowerCase() : "";
+            return p?.pairAddress && isValidSolanaAddress(p.pairAddress) && /(raydium|pumpswap|pumpfun|meteora)/.test(dex) && !/(clmm|dlmm|whirlpool|concentrated|\bwp\b)/.test(`${dex} ${pt} ${lbl}`);
+          });
+      if (directLpMint || ammCandidate) {
+        let probeTimer = null;
+        try {
+          const probePromise = (async () => {
+            let lpMint = directLpMint;
+            let lpProtocol = "amm";
+            if (!lpMint && ammCandidate) {
+              const poolAcc = await fetchAccountRaw(ammCandidate.pairAddress, { rpcUrl: opts.rpcUrl, timeoutMs: 1200 });
+              if (!poolAcc?.base64) return null;
+              const rawPoolBytes = decodeBase64Strict(poolAcc.base64, { maxBytes: 131072 });
+              const decodedLp = decodePoolLpMint(rawPoolBytes, poolAcc.owner, mint);
+              if (decodedLp?.kind === "concentrated-lp") {
+                endpointsCalled.push("rpc:lpMintProbe");
+                return evaluateLpSafety({ poolArchitecture: "clmm-nft-positions", source: "solana-rpc:clmm-nft" });
+              }
+              if (!decodedLp?.lpMint || !isValidSolanaAddress(decodedLp.lpMint)) return null;
+              lpMint = decodedLp.lpMint;
+              lpProtocol = decodedLp.protocol || "amm";
+            }
+            if (!lpMint || !isValidSolanaAddress(lpMint)) return null;
+            const [supplyRes, largestRes] = await Promise.all([
+              fetchTokenSupplyRpc(lpMint, { rpcUrl: opts.rpcUrl, timeoutMs: 1200 }),
+              fetchLargestAccountsRpc(lpMint, { rpcUrl: opts.rpcUrl, timeoutMs: 1200 })
+            ]);
+            if (!supplyRes?.ok) return null;
+            const lpAccounts = (largestRes?.accounts || []).slice(0, 10);
+            const accAddrs = lpAccounts.map((a) => a.address).filter(Boolean);
+            const ownerByTa = new Map();
+            if (accAddrs.length > 0) {
+              const rawTas = await fetchMultipleAccountsRaw(accAddrs, { rpcUrl: opts.rpcUrl, timeoutMs: 1200 });
+              if (rawTas?.ok && Array.isArray(rawTas.accounts)) {
+                for (let i = 0; i < accAddrs.length; i++) {
+                  const info = rawTas.accounts[i];
+                  if (info?.base64) {
+                    try {
+                      const decoded = decodeTokenAccount(accAddrs[i], info.base64, info.owner);
+                      if (decoded?.owner) ownerByTa.set(accAddrs[i], decoded.owner);
+                    } catch {
+                      // Skip malformed individual LP token account without aborting probe
+                    }
+                  }
+                }
+              } else if (rawTas?.accounts instanceof Map || rawTas instanceof Map) {
+                const tasMap = rawTas?.accounts instanceof Map ? rawTas.accounts : rawTas;
+                for (const [addr, info] of tasMap.entries()) {
+                  if (info?.base64) {
+                    try {
+                      const decoded = decodeTokenAccount(addr, info.base64, info.owner);
+                      if (decoded?.owner) ownerByTa.set(addr, decoded.owner);
+                    } catch {
+                      // Skip malformed individual LP token account
+                    }
+                  }
+                }
+              }
+            }
+            // 2nd-hop ownerProgram lookup for off-curve LP owners (e.g. Raydium Burn & Earn / Meteora Stake2Earn PDAs)
+            const offCurveOwners = [...new Set([...ownerByTa.values()].filter((o) => o && !isOnEd25519Curve(o)))];
+            const ownerProgramByAddr = new Map();
+            if (offCurveOwners.length > 0) {
+              try {
+                const ownerInfos = await fetchMultipleAccountsRaw(offCurveOwners, { rpcUrl: opts.rpcUrl, timeoutMs: 1000 });
+                if (ownerInfos?.ok && Array.isArray(ownerInfos.accounts)) {
+                  for (let i = 0; i < offCurveOwners.length; i++) {
+                    const oi = ownerInfos.accounts[i];
+                    if (oi?.owner) ownerProgramByAddr.set(offCurveOwners[i], oi.owner);
+                  }
+                }
+              } catch {
+                // Non-fatal: off-curve owners stay unverified fail-closed
+              }
+            }
+            const enrichedLpHolders = lpAccounts.map((a) => {
+              const resolvedOwner = ownerByTa.get(a.address) || a.address;
+              return {
+                address: a.address,
+                owner: resolvedOwner,
+                ownerProgram: ownerProgramByAddr.get(resolvedOwner) || null,
+                amountRaw: String(a.amount || "0")
+              };
+            });
+            const evalRes = evaluateLpSafety({
+              lpMint,
+              lpSupplyRaw: supplyRes.amount,
+              largestLpAccounts: enrichedLpHolders,
+              poolLiquidityUsd: poolsSummary.topPoolLiquidityUsd,
+              requireVerifiedLockState: true,
+              source: `solana-rpc:${lpProtocol}`
+            });
+            if (evalRes) endpointsCalled.push("rpc:lpMintProbe");
+            return evalRes;
+          })();
+          const probed = await Promise.race([
+            probePromise,
+            new Promise((resolve) => {
+              probeTimer = setTimeout(() => resolve(null), 1500);
+              probeTimer.unref?.();
+            })
+          ]);
+          if (probed && (probed.status !== "unknown" || !lpSafety || lpSafety.status === "unknown")) {
+            const isMultiPool = Number(lpSafety?.multiPoolCount || 0) > 1;
+            const prevUnlocked = Number(lpSafety?.unlockedPct ?? 0);
+            const nextUnlocked = typeof probed.unlockedPct === "number" && Number.isFinite(probed.unlockedPct) ? probed.unlockedPct : null;
+            if (!isMultiPool || (probed.status !== "clmm-nft-liquidity" && nextUnlocked !== null && nextUnlocked >= prevUnlocked)) {
+              lpSafety = probed;
+            }
+          }
+        } catch {
+          // Non-fatal: keep market-level LP safety or unknown
+        } finally {
+          if (probeTimer) clearTimeout(probeTimer);
+        }
+      }
+    }
   }
 
   const [rawHookProgram, extraAccountMetaList, holders] = await Promise.all([
@@ -1008,7 +1183,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   if (holders && Array.isArray(holders.topHolders) && holders.topHolders.length > 0) {
     const byOwner = new Map();
     for (const h of holders.topHolders) {
-      if (h.ownerType === "verified-protocol-pda" && !h.cancelable) continue;
+      if (h.ownerType === "verified-protocol-pda" && !isCancelableOrRevocableHolder(h)) continue;
       const key = h.owner || h.tokenAccount || h.address;
       if (!key) continue;
       byOwner.set(key, (byOwner.get(key) || 0) + Number(h.pct || 0));
@@ -1017,16 +1192,6 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     holders.ownerTop10Pct = Math.round(sorted.slice(0, 10).reduce((s, v) => s + v, 0) * 100) / 100;
     holders.ownerTop1Pct = sorted.length > 0 ? Math.round(sorted[0] * 100) / 100 : 0;
   }
-
-  const risk = computeExecutionRisk({
-    transferHookProgram,
-    mintInfo,
-    holders,
-    pools: poolsSummary,
-    slippage,
-    lpSafety,
-    jupiterMeta: jupMetaRes.token || (!jupMetaRes.ok ? { isVerified: false, unavailable: true, error: jupMetaRes.error || "unavailable" } : null)
-  });
 
   const hasSolscanFunders = (holders?.topHolders || []).some((h) => Boolean(h.fundedBy));
   const rpcEnrichment =
@@ -1041,12 +1206,6 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     endpointsCalled.push("rpc:getSignaturesForAddress");
     if (rpcEnrichment.telemetry.fundersResolved > 0) endpointsCalled.push("rpc:getTransaction");
   }
-  const isRegulatedIssuer =
-    mintInfo.mint === "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" ||
-    mintInfo.mint === "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" ||
-    mintInfo.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ||
-    mintInfo.mint === "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB" ||
-    mintInfo.mint === "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh";
   let walletClusters = buildWalletClusterGraph({
     topHolders: holders?.topHolders || [],
     defiActivities: solscanBundle.defiActivities || [],
@@ -1054,20 +1213,46 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     creatorProfile: solscanBundle.creatorProfile || null,
     isRegulatedIssuer
   });
-  if (!hasSolscanApiKey() && opts.useVerifiedL2Proofs !== false && walletClusters.verdict === "UNAVAILABLE") {
+  walletClusters.provenance = {
+    mode: hasSolscanApiKey() ? "live-solscan-l2" : "live-rpc",
+    isCached: false,
+    capturedAtUtc: new Date().toISOString(),
+    packSha256: null,
+    snapshotSha256: null
+  };
+  if (!hasSolscanApiKey() && opts.useVerifiedL2Proofs !== false && (walletClusters.verdict === "UNAVAILABLE" || walletClusters.verdict === "INCONCLUSIVE")) {
     const l2Proof = loadVerifiedL2ProofForMint(mintInfo.mint);
     if (l2Proof?.token?.walletClusters) {
       const ts = String(l2Proof.capturedAtUtc || "").slice(0, 16).replace("T", " ");
+      const normalizedL2 = reclassifyClusterVerdict(l2Proof.token.walletClusters);
       walletClusters = {
-        ...l2Proof.token.walletClusters,
-        sourceMode: "verified-solscan-l2-capture",
+        ...normalizedL2,
+        sourceMode: "cached-solscan-l2-snapshot",
         snapshotSha256: l2Proof.token.snapshotSha256,
         packSha256: l2Proof.packSha256,
-        solscanSourceLabel: `VERIFIED SOLSCAN PRO L2 CAPTURE (${ts} UTC · SHA-256 verified)`
+        solscanSourceLabel: `CACHED L2 SNAPSHOT (${ts} UTC · SHA-256 verified)`,
+        provenance: {
+          mode: "cached-solscan-l2",
+          isCached: true,
+          capturedAtUtc: l2Proof.capturedAtUtc || null,
+          packSha256: l2Proof.packSha256,
+          snapshotSha256: l2Proof.token.snapshotSha256
+        }
       };
-      endpointsCalled.push("solscan-l2-verified-capture");
+      endpointsCalled.push("solscan-l2-cached-snapshot");
     }
   }
+
+  const risk = computeExecutionRisk({
+    transferHookProgram,
+    mintInfo,
+    holders,
+    pools: poolsSummary,
+    slippage,
+    lpSafety,
+    walletClusters,
+    jupiterMeta
+  });
 
   const signals = evaluateTokenSignals({
     identity,
@@ -1086,11 +1271,13 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     fromCache: false,
     mockMode: false,
     identity,
+    jupiterMeta,
     mint: mintInfo,
     transferHookProgram,
     holders,
     pools: poolsSummary,
     slippage,
+    lpSafety,
     risk,
     signals,
     walletClusters,

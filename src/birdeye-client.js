@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { VERSION } from "./version.js";
 // SolScope v1.1.0 - Zero-Dependency Birdeye Data API Hybrid Client
 // Follows Superteam Vietnam x Birdeye MCP Workshop production guardrails:
@@ -22,10 +23,18 @@ async function birdeyeGet(pathWithQuery, { apiKey = getBirdeyeApiKey(), chain = 
   const fetchedAt = new Date().toISOString();
   const t0 = Date.now();
   const endpoint = `birdeye:${pathWithQuery.split("?")[0]}`;
-  if (!apiKey) {
+  const cleanKey = typeof apiKey === "string" ? apiKey.trim() : "";
+  if (!cleanKey) {
     return { ok: false, data: null, status: 0, reason: "BIRDEYE_API_KEY not configured", source: "birdeye", endpoint, fetchedAt, latencyMs: 0 };
   }
-  const cacheKey = `${chain}|${pathWithQuery}`;
+  if (!/^[\x21-\x7E]+$/.test(cleanKey)) {
+    return { ok: false, data: null, status: 0, reason: "Invalid BIRDEYE_API_KEY header characters", source: "birdeye", endpoint, fetchedAt, latencyMs: 0 };
+  }
+  if (typeof chain !== "string" || !/^[a-z0-9_-]{1,32}$/i.test(chain)) {
+    return { ok: false, data: null, status: 0, reason: "Invalid Birdeye chain identifier", source: "birdeye", endpoint, fetchedAt, latencyMs: 0 };
+  }
+  const keyHash = crypto.createHash("sha256").update(cleanKey).digest("hex").slice(0, 16);
+  const cacheKey = `${keyHash}|${chain}|${pathWithQuery}`;
   const hit = responseCache.get(cacheKey);
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
     return { ...hit.val, fromCache: true };
@@ -37,7 +46,7 @@ async function birdeyeGet(pathWithQuery, { apiKey = getBirdeyeApiKey(), chain = 
       method: "GET",
       headers: {
         Accept: "application/json",
-        "X-API-KEY": apiKey,
+        "X-API-KEY": cleanKey,
         "x-chain": chain,
         "User-Agent": `SolScope/${VERSION}`
       },
@@ -48,12 +57,12 @@ async function birdeyeGet(pathWithQuery, { apiKey = getBirdeyeApiKey(), chain = 
       return { ok: false, data: null, status: res.status, reason: `HTTP ${res.status}`, source: "birdeye", endpoint, fetchedAt, latencyMs };
     }
     const body = await res.json();
-    const ok = body?.success !== false && body?.data !== undefined;
+    const ok = body?.success !== false && body?.data !== undefined && body?.data !== null;
     const out = {
       ok,
       data: ok ? body.data : null,
       status: res.status,
-      reason: ok ? null : (body?.message || "Empty Birdeye data"),
+      reason: ok ? null : (cleanKey ? String(body?.message || "Empty Birdeye data").split(cleanKey).join("[REDACTED]") : String(body?.message || "Empty Birdeye data")),
       source: "birdeye",
       endpoint,
       fetchedAt,
@@ -65,11 +74,12 @@ async function birdeyeGet(pathWithQuery, { apiKey = getBirdeyeApiKey(), chain = 
     }
     return out;
   } catch (err) {
+    const rawMsg = String(err?.message || "Network error").split(cleanKey).join("[REDACTED]");
     return {
       ok: false,
       data: null,
       status: 0,
-      reason: err?.name === "AbortError" ? `Timeout after ${timeoutMs}ms` : (err?.message || "Network error"),
+      reason: err?.name === "AbortError" ? `Timeout after ${timeoutMs}ms` : rawMsg,
       source: "birdeye",
       endpoint,
       fetchedAt,
@@ -121,22 +131,28 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
   }));
   const endpointsCalled = provenance.filter((p) => p.ok).map((p) => p.tool);
 
+  const strictNum = (v) => {
+    if (typeof v !== "number" && typeof v !== "string") return null;
+    if (typeof v === "string" && v.trim() === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
   const ov = ovRes.ok && ovRes.data ? {
     symbol: ovRes.data.symbol || null,
     name: ovRes.data.name || null,
-    priceUsd: Number.isFinite(Number(ovRes.data.price)) ? Number(ovRes.data.price) : null,
-    liquidityUsd: Number.isFinite(Number(ovRes.data.liquidity)) ? Number(ovRes.data.liquidity) : null,
-    mcapUsd: Number.isFinite(Number(ovRes.data.mc ?? ovRes.data.marketCap)) ? Number(ovRes.data.mc ?? ovRes.data.marketCap) : null,
-    vol24hUsd: Number.isFinite(Number(ovRes.data.v24hUSD)) ? Number(ovRes.data.v24hUSD) : null,
-    holderCount: Number.isFinite(Number(ovRes.data.holder)) ? Number(ovRes.data.holder) : null,
-    priceChange24hPct: Number.isFinite(Number(ovRes.data.priceChange24hPercent)) ? Number(ovRes.data.priceChange24hPercent) : null,
+    priceUsd: strictNum(ovRes.data.price),
+    liquidityUsd: strictNum(ovRes.data.liquidity),
+    mcapUsd: strictNum(ovRes.data.mc ?? ovRes.data.marketCap),
+    vol24hUsd: strictNum(ovRes.data.v24hUSD),
+    holderCount: strictNum(ovRes.data.holder),
+    priceChange24hPct: strictNum(ovRes.data.priceChange24hPercent),
     fetchedAt: ovRes.fetchedAt
   } : null;
 
   const sec = secRes.ok && secRes.data ? {
     creatorAddress: secRes.data.creatorAddress || null,
-    creatorPercentage: Number.isFinite(Number(secRes.data.creatorPercentage)) ? Number(secRes.data.creatorPercentage) : null,
-    top10HolderPercent: Number.isFinite(Number(secRes.data.top10HolderPercent)) ? Number(secRes.data.top10HolderPercent) : null,
+    creatorPercentage: strictNum(secRes.data.creatorPercentage),
+    top10HolderPercent: strictNum(secRes.data.top10HolderPercent),
     freezeAuthority: secRes.data.freezeAuthority ?? null,
     mintAuthority: secRes.data.mintAuthority ?? null,
     isToken2022: Boolean(secRes.data.isToken2022),
@@ -148,18 +164,18 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
   const rawItems = holdRes.ok && Array.isArray(holdRes.data?.items) ? holdRes.data.items : [];
   const holders = rawItems.map((h) => ({
     owner: h.owner || h.address || null,
-    uiAmount: Number.isFinite(Number(h.ui_amount)) ? Number(h.ui_amount) : null,
-    pct: Number.isFinite(Number(h.percentage)) ? Number(h.percentage) : null,
+    uiAmount: strictNum(h.ui_amount),
+    pct: strictNum(h.percentage),
     label: h.label || null
   })).filter((h) => Boolean(h.owner));
 
   const rawTraders = trdRes.ok && Array.isArray(trdRes.data?.items) ? trdRes.data.items : [];
   const topTraders24h = rawTraders.map((t) => ({
     owner: t.owner || null,
-    volumeUsd: Number.isFinite(Number(t.volume)) ? Number(t.volume) : null,
-    buyVolumeUsd: Number.isFinite(Number(t.volumeBuy)) ? Number(t.volumeBuy) : null,
-    sellVolumeUsd: Number.isFinite(Number(t.volumeSell)) ? Number(t.volumeSell) : null,
-    trades: Number.isFinite(Number(t.trade)) ? Number(t.trade) : null
+    volumeUsd: strictNum(t.volume),
+    buyVolumeUsd: strictNum(t.volumeBuy),
+    sellVolumeUsd: strictNum(t.volumeSell),
+    trades: strictNum(t.trade)
   })).filter((t) => Boolean(t.owner));
 
   // v1.4.0 honest degrade: a configured key that failed (401/429/timeout) on EVERY call never reports "hybrid-birdeye".

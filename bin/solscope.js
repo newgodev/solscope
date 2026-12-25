@@ -6,6 +6,8 @@
 
 import { readFile } from "node:fs/promises";
 import { AgentPolicyInputError, evaluateAgentPolicyGate } from "../src/agent-policy-gate.js";
+import { canonicalJson, sha256Hex } from "../src/canonical.js";
+import { AuditBundleInputError } from "../src/audit-bundle.js";
 import { verifyAuditBundle } from "../src/audit-bundle.js";
 import { isTxFixturePreset, runAuditBundle, summarizeAuditBundle } from "../src/audit-bundle-runner.js";
 import { runMcpTokenBenchmark } from "../src/mcp-benchmark.js";
@@ -168,10 +170,16 @@ function ownerBadge(h) {
 
 function renderPretty(r) {
   const tc = tierColor(r.risk.tier);
+  const cluProv = r.walletClusters?.provenance || null;
+  const provBanner = r.mockMode
+    ? `${C.yellow}${C.bold}[OFFLINE MOCK]${C.reset}`
+    : cluProv?.isCached
+      ? `${C.yellow}${C.bold}[LIVE + CACHED L2 ${String(cluProv.capturedAtUtc || "").slice(0, 16).replace("T", " ")} UTC]${C.reset}`
+      : `${C.green}${C.bold}[LIVE]${C.reset}`;
   console.log("");
   console.log(`${C.bold}${C.cyan}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${C.reset}`);
   console.log(
-    `${C.bold}  SOLSCOPE${C.reset}  ${C.bold}${r.identity.symbol}${C.reset} (${r.identity.name})  ` +
+    `${C.bold}  SOLSCOPE${C.reset} ${provBanner}  ${C.bold}${r.identity.symbol}${C.reset} (${r.identity.name})  ` +
       `${r.mint.isToken2022 ? `${C.magenta}[Token-2022 · ${r.mint.accountBytes}B]${C.reset}` : `${C.cyan}[SPL Token · ${r.mint.accountBytes}B]${C.reset}`}  ` +
       `${tc}${C.bold}RISK ${r.risk.score}/100 (${r.risk.tier})${C.reset}`
   );
@@ -382,6 +390,9 @@ async function loadPolicy(opts) {
     basePolicy = parsePolicyObject(getPolicyPreset(opts.policyPreset));
   } else if (opts.policyPath) {
     const raw = await readJsonFile(opts.policyPath, "Policy file");
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new CliUsageError(`Policy file "${opts.policyPath}" must contain a JSON object`);
+    }
     const rejected = listRejectedPolicyKeys(raw);
     if (rejected.length > 0) {
       console.error(`${C.yellow}Warning:${C.reset} ignoring unsupported policy keys: ${rejected.join(", ")}`);
@@ -391,7 +402,10 @@ async function loadPolicy(opts) {
       (id) => !id.includes("*") && !RISK_FACTOR_IDS.includes(id)
     );
     if (unknownFileFlags.length > 0) {
-      console.error(`${C.yellow}Warning:${C.reset} policy failOnFlags not known to SolScope ${VERSION}: ${unknownFileFlags.join(", ")}`);
+      throw new CliUsageError(`Policy file "${opts.policyPath}" contains unknown failOnFlags: ${unknownFileFlags.join(", ")}`);
+    }
+    if (!hasPolicyRules(basePolicy)) {
+      throw new CliUsageError(`Policy file "${opts.policyPath}" contains no enforceable rules (fail-closed)`);
     }
   }
 
@@ -400,9 +414,6 @@ async function loadPolicy(opts) {
   if (opts.failOn.length > 0) merged.failOnFlags = [...(basePolicy.failOnFlags || []), ...opts.failOn];
 
   const policy = parsePolicyObject(merged);
-  if (opts.policyPath && !hasPolicyRules(policy)) {
-    console.error(`${C.yellow}Warning:${C.reset} policy file "${opts.policyPath}" contains no rules; nothing is enforced`);
-  }
   return hasPolicyRules(policy) ? policy : null;
 }
 
@@ -437,7 +448,7 @@ async function runInspect(opts) {
 }
 
 async function runCompare(opts) {
-  const inspectOpts = { rpcUrl: opts.rpcUrl, enableLiveQuotes: opts.enableLiveQuotes, fresh: true };
+  const inspectOpts = { rpcUrl: opts.rpcUrl, enableLiveQuotes: opts.enableLiveQuotes, useVerifiedL2Proofs: opts.useVerifiedL2Proofs !== false, mock: Boolean(opts.mock), fresh: true };
   const [a, b] = await Promise.all(opts.targets.map((t) => inspectToken(t, inspectOpts)));
   const comparison = compareReports(a, b);
   if (opts.format === "json") console.log(JSON.stringify({ comparison, a, b }, null, 2));
@@ -453,6 +464,8 @@ async function runBatchCommand(opts) {
     policy,
     rpcUrl: opts.rpcUrl,
     enableLiveQuotes: opts.enableLiveQuotes,
+    useVerifiedL2Proofs: opts.useVerifiedL2Proofs !== false,
+    mock: Boolean(opts.mock),
     fresh: true
   });
   if (opts.format === "json") console.log(JSON.stringify(batch, null, 2));
@@ -466,7 +479,7 @@ async function runProgram(opts) {
   const result = await inspectProgram(opts.targets[0], { rpcUrl: opts.rpcUrl });
   if (opts.format === "json") console.log(JSON.stringify(result, null, 2));
   else renderProgramPretty(result);
-  return 0;
+  return result?.error ? 1 : 0;
 }
 
 async function runDiff(opts) {
@@ -487,6 +500,8 @@ async function runDiff(opts) {
 }
 
 async function runGuard(opts) {
+  const hasCustomPolicy = Boolean(opts.policyPath || opts.maxRisk !== null || (opts.failOn && opts.failOn.length > 0));
+  const customPolicy = hasCustomPolicy ? await loadPolicy({ ...opts, policyPreset: null }) : null;
   const report = await inspectToken(opts.targets[0], {
     rpcUrl: opts.rpcUrl,
     enableLiveQuotes: opts.enableLiveQuotes,
@@ -499,6 +514,44 @@ async function runGuard(opts) {
     action: opts.action,
     preset: opts.policyPreset || "agent-wallet"
   });
+  if (customPolicy) {
+    const policyResult = evaluatePolicy(report, customPolicy);
+    guard.customPolicy = policyResult;
+    if (!policyResult.passed) {
+      for (const v of policyResult.violations || []) {
+        const msg = `Policy violation (${v.rule}): ${v.message}`;
+        if (!guard.hardBlockReasons.includes(msg)) guard.hardBlockReasons.push(msg);
+      }
+      guard.decision = "BLOCK";
+      guard.allow = false;
+      guard.maxSafeTradeUsd = 0;
+      if (guard.recommendedSessionPolicy && typeof guard.recommendedSessionPolicy === "object") {
+        guard.recommendedSessionPolicy = {
+          ...guard.recommendedSessionPolicy,
+          maxAmountUsd: 0,
+          maxSlippageBps: 50,
+          ttlSeconds: 300,
+          allowedActions: [],
+          requireHumanApproval: true
+        };
+      }
+      const safeSlot = Number.isInteger(report?.telemetry?.rpcSlot) && report.telemetry.rpcSlot >= 0 ? report.telemetry.rpcSlot : 0;
+      guard.policyDigest = sha256Hex(canonicalJson({
+        schema: guard.schema || "solscope.lazorkit-guard.v1",
+        mint: guard.mint,
+        slot: safeSlot,
+        preset: guard.preset,
+        action: guard.action,
+        decision: guard.decision,
+        maxSafeTradeUsd: guard.maxSafeTradeUsd,
+        hardBlockReasons: guard.hardBlockReasons
+      }));
+      guard.verdictParity = guard.decision === guard.executionVerdict;
+      guard.parityNote = guard.verdictParity
+        ? null
+        : `Custom policy escalated ${guard.executionVerdict} -> ${guard.decision} (${guard.hardBlockReasons.slice(0, 2).join("; ")}).`;
+    }
+  }
   if (opts.format === "json") {
     console.log(JSON.stringify(guard, null, 2));
   } else {
@@ -604,8 +657,11 @@ ${C.bold}${C.cyan}SolScope Wallet-Cluster Signal Audit${C.reset}  ${C.dim}(offli
     return 0;
   }
   const color = clu.verdict === "CABAL_ALERT" ? C.red : clu.verdict === "COORDINATED_OBSERVATION" ? C.yellow : clu.verdict === "INDEPENDENT_PASS" ? C.green : C.dim;
+  const provTag = clu.provenance?.isCached
+    ? `  ${C.yellow}[Cached L2 ${String(clu.provenance.capturedAtUtc || "").slice(0, 16).replace("T", " ")} UTC]${C.reset}`
+    : report.mockMode ? `  ${C.yellow}[OFFLINE MOCK]${C.reset}` : `  ${C.dim}[LIVE]${C.reset}`;
   console.log(`
-${C.bold}${C.cyan}SolScope Live Wallet-Cluster Forensics${C.reset}  ${C.bold}${report.identity.symbol}${C.reset} (${report.identity.mint})`);
+${C.bold}${C.cyan}SolScope Wallet-Cluster Forensics${C.reset}  ${C.bold}${report.identity.symbol}${C.reset} (${report.identity.mint})${provTag}`);
   console.log(`  Verdict: ${color}${clu.verdict}${C.reset} — ${clu.headline}`);
   console.log(`  Wallets Analyzed: ${clu.analyzedWalletCount} -> Effective Actors: ${clu.effectiveActorCount} | Collapse: ${(clu.collapseRatio * 100).toFixed(1)}% | HHI: ${clu.rawHhi} -> ${clu.effectiveHhi} (+${clu.hhiDelta})`);
   console.log(`  ${clu.actorBoundStatement} | funder ${clu.funderCoverage.covered}/${clu.funderCoverage.total} · timing ${clu.timingCoverage.covered}/${clu.timingCoverage.total}${clu.unresolvedWallets.length ? ` | unresolved ${clu.unresolvedWallets.length}` : ""}`);
@@ -631,8 +687,9 @@ async function runTx(opts) {
     return txFail ? 2 : 0;
   }
   const col = report.verdict === "DRAINER_BLOCK" ? C.red : report.verdict === "WARN" ? C.yellow : C.green;
+  const txModeTag = (report.mockMode || report.source === "mock-fixture") ? `${C.yellow}${C.bold}[OFFLINE MOCK]${C.reset} ` : "";
   console.log(`
-${C.bold}${C.cyan}SolScope Pre-Sign Transaction Firewall${C.reset}  (${report.version}, ${report.instructionCount} ix, digest=${report.firewallDigest})`);
+${C.bold}${C.cyan}SolScope Pre-Sign Transaction Firewall${C.reset}  ${txModeTag}(${report.version}, ${report.instructionCount} ix, digest=${report.firewallDigest})`);
   console.log(`  Verdict: ${col}${report.verdict}${C.reset} (${report.riskScore}/100) — ${report.summary}`);
   for (const f of report.findings) {
     console.log(`  ${C.red}[${f.id} ${f.severity}]${C.reset} ${f.title}: ${f.detail}`);
@@ -651,8 +708,11 @@ async function resolveGateTxReport(opts) {
 }
 
 async function runGate(opts) {
+  const input = opts.targets[0];
+  const fixture = Boolean(opts.mock) || isTxFixturePreset(input);
   const report = await resolveGateTxReport(opts);
-  const gate = evaluateAgentPolicyGate(report, opts.agentPolicy || {}, opts.agentSession || {});
+  const rawTxBase64 = !fixture && report?.source === "raw-base64" && typeof input === "string" ? input.trim() : null;
+  const gate = evaluateAgentPolicyGate(report, opts.agentPolicy || {}, opts.agentSession || {}, { rawTxBase64 });
   if (opts.format === "json") {
     console.log(JSON.stringify({ txFirewall: { verdict: report.verdict, allowSign: report.allowSign, riskScore: report.riskScore, firewallDigest: report.firewallDigest, findings: report.findings.map((f) => ({ id: f.id, severity: f.severity, title: f.title })), decodedOutflow: report.decodedOutflow }, gate }, null, 2));
     return gate.allowSign ? 0 : 2;
@@ -678,11 +738,17 @@ async function runBundle(opts) {
     if (opts.format === "json") {
       console.log(JSON.stringify(v, null, 2));
     } else {
+      const statusBanner = v.ok
+        ? `${C.green}${C.bold}${v.trustLevel || "HASH + SEMANTICS VERIFIED (UNSIGNED)"}${C.reset}`
+        : `${C.red}${C.bold}VERIFICATION FAILED AT ${String(v.brokenAt).toUpperCase()}${C.reset}`;
       console.log(`
-${C.bold}${C.cyan}SolScope Audit Bundle Verification${C.reset}  ${v.ok ? `${C.green}${C.bold}VERIFIED INTACT${C.reset}` : `${C.red}${C.bold}CHAIN INTEGRITY BROKEN AT ${String(v.brokenAt).toUpperCase()}${C.reset}`}`);
+${C.bold}${C.cyan}SolScope Audit Bundle Verification${C.reset}  ${statusBanner}`);
       for (const l of v.layers) console.log(`  [${l.ok ? `${C.green}OK${C.reset}` : `${C.red}BROKEN${C.reset}`}] ${l.name.padEnd(15)} ${l.storedHash || "(missing)"}`);
-      console.log(`  bundleSha256: ${bundle.bundleSha256} ${v.bundleSha256Matches ? `${C.green}(matches)${C.reset}` : `${C.red}(expected ${v.expectedBundleSha256})${C.reset}`}
-`);
+      console.log(`  bundleSha256: ${bundle?.bundleSha256 ?? "(missing)"} ${v.bundleSha256Matches ? `${C.green}(matches)${C.reset}` : `${C.red}(expected ${v.expectedBundleSha256})${C.reset}`}`);
+      if (Array.isArray(v.errors) && v.errors.length > 0) {
+        for (const errLine of v.errors) console.log(`  ${C.red}ERROR:${C.reset} ${errLine}`);
+      }
+      console.log("");
     }
     return v.ok ? 0 : 2;
   }
@@ -694,20 +760,24 @@ ${C.bold}${C.cyan}SolScope Audit Bundle Verification${C.reset}  ${v.ok ? `${C.gr
     simulate: Boolean(opts.simulate),
     policy: opts.agentPolicy,
     session: opts.agentSession,
+    allowCallerPrices: true,
     rpcUrl: opts.rpcUrl,
-    enableLiveQuotes: opts.enableLiveQuotes
+    enableLiveQuotes: opts.enableLiveQuotes,
+    useVerifiedL2Proofs: opts.useVerifiedL2Proofs !== false
   });
   if (opts.format === "json") {
     console.log(JSON.stringify(bundle, null, 2));
     return verification.ok ? 0 : 1;
   }
   const sum = summarizeAuditBundle(bundle, verification);
+  const isCachedL2Bundle = Boolean(sum.cluster?.provenance?.isCached || sum.cluster?.sourceMode === "cached-solscan-l2");
+  const modeTag = sum.subject?.mockMode ? `${C.yellow}[OFFLINE MOCK]${C.reset}` : isCachedL2Bundle ? `${C.yellow}[LIVE + CACHED L2]${C.reset}` : `${C.green}[LIVE]${C.reset}`;
   console.log(`
-${C.bold}${C.cyan}SolScope Hash-Linked Audit Bundle${C.reset}  ${C.bold}${sum.subject.symbol}${C.reset} (${sum.subject.mint})  ${verification.ok ? `${C.green}SELF-VERIFIED${C.reset}` : `${C.red}VERIFY FAILED${C.reset}`}`);
+${C.bold}${C.cyan}SolScope Hash-Linked Audit Bundle${C.reset}  ${modeTag}  ${C.bold}${sum.subject.symbol}${C.reset} (${sum.subject.mint})  ${verification.ok ? `${C.green}SELF-VERIFIED (UNSIGNED)${C.reset}` : `${C.red}VERIFY FAILED${C.reset}`}`);
   console.log(`  bundleSha256:  ${C.bold}${bundle.bundleSha256}${C.reset}`);
   console.log(`  Risk:          ${sum.risk.score}/100 ${sum.risk.tier} -> ${sum.risk.verdict}  |  Cluster: ${sum.cluster.verdict} (at most ${sum.cluster.atMostEffectiveActors} actors, ${sum.cluster.unresolved} unresolved)`);
   console.log(`  Ticket:        DRAIN ${sum.ticket.drain} · TAX ${sum.ticket.tax} · CABAL ${sum.ticket.cabal} · EXIT ${sum.ticket.exitCost}`);
-  if (sum.execution) console.log(`  Execution:     ${sum.execution.verdict} allowSign=${sum.execution.allowSign} rules=[${sum.execution.rules.join(", ")}] gate=${sum.execution.gate} (advisoryOnly)`);
+  if (sum.execution) console.log(`  Execution:     ${sum.execution.mockMode ? `OFFLINE FIXTURE preset=${sum.execution.mockPreset || "mock"} · ` : ""}${sum.execution.verdict} allowSign=${sum.execution.allowSign} rules=[${sum.execution.rules.join(", ")}] gate=${sum.execution.gate} (advisoryOnly)`);
   console.log(`  Partner:       Solscan=${sum.partner.solscan} · Birdeye=${sum.partner.birdeye} · RPC=${sum.partner.rpc}`);
   for (const c of bundle.chain) console.log(`  ${C.dim}layer ${c.index} ${c.name.padEnd(15)} ${c.layerHash}${C.reset}`);
   console.log(`  ${C.yellow}notConfirmed (${bundle.notConfirmed.length}):${C.reset}`);
@@ -778,7 +848,8 @@ async function runRadar(opts) {
     console.log(JSON.stringify(res, null, 2));
     return res.ok ? 0 : 1;
   }
-  console.log(`\n${C.bold}${C.cyan}SolScope v${res.version} — Live Mainnet Cabal & Token-2022 Threat Radar${C.reset}`);
+  const radarTitle = (res.isMock || res.sourceMode === "offline-mock") ? "Offline Mock Cabal & Token-2022 Threat Radar" : "Live Mainnet Cabal & Token-2022 Threat Radar";
+  console.log(`\n${C.bold}${C.cyan}SolScope v${res.version} — ${radarTitle}${C.reset}`);
   console.log(`  Mode: ${res.sourceMode}${res.radarSha256 ? ` | SHA-256: ${res.radarSha256.slice(0, 16)}...` : ""}`);
   if (!res.ok) {
     console.log(`  ${C.yellow}Fail-closed:${C.reset} ${res.error || res.reason}`);
@@ -850,7 +921,7 @@ async function main() {
     // process.exitCode (not process.exit) so large JSON written to a pipe is always flushed.
     process.exitCode = await handlers[opts.command](opts);
   } catch (err) {
-    if (err instanceof AgentPolicyInputError && opts.format !== "json") {
+    if ((err instanceof AgentPolicyInputError || err instanceof AuditBundleInputError) && opts.format !== "json") {
       console.error(`${C.red}Error:${C.reset} ${err.message}`);
       process.exitCode = 1;
       return;

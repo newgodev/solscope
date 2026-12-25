@@ -392,7 +392,7 @@ test("v1.4 [16/30]: auditBundle seals 5 SHA-256 layers, verifies bidirectionally
     generatedAt: "2026-12-24T00:00:00.000Z",
     toolVersion: VERSION,
     mintLayer: { a: 1 },
-    clusterLayer: { b: 2 },
+    clusterLayer: { included: false, b: 2 },
     executionLayer: { included: false },
     partnerLayer: H.SolScopeBundle.buildPartnerReplay(H.SolScopePartnerFixtures),
     notConfirmed: [{ code: "test_gap", layer: "mintLayer", detail: "test" }]
@@ -518,7 +518,7 @@ test("v1.4 [23/30]: 1200x630 Audit Receipt Card builds deterministic valid SVG &
   assert.match(svg, /ISSUER-CONTROLLED/);
   assert.match(svg, /UNKNOWN/);
   const post = H.SolScopeReceipt.formatSocialShareText(data);
-  assert.match(post, /https:\/\/newgodev\.github\.io\/solscope\/\?mint=/);
+  assert.match(post, /https:\/\/solanasolscope\.com\/\?mint=/);
 });
 
 // --- CREATIVE POWER BONUSES: TLV Byte-Map X-Ray, Tx Flow SVG, Follower Chart, Guided Tour & MCP Benchmark ---
@@ -600,16 +600,16 @@ test("v1.4 [30/30]: Collateral-Freeze Gate — package.json, version.js, docs/in
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
   const casebook = fs.readFileSync(path.resolve("docs/MAINNET_CASEBOOK.md"), "utf8");
 
-  assert.equal(VERSION, "1.6.0");
-  assert.equal(pkg.version, "1.6.0");
+  assert.equal(VERSION, "2.0.0");
+  assert.equal(pkg.version, "2.0.0");
   assert.doesNotMatch(idxHtml, /__TESTCOUNT__/);
-  assert.match(idxHtml, /v1\.6\.0/);
-  assert.match(idxHtml, /445 \/ 445 PASS/);
+  assert.match(idxHtml, /v2\.0\.0/);
+  assert.match(idxHtml, /600 \/ 600 PASS/);
   assert.match(idxHtml, /10-Tool AI Agent MCP Server/);
-  assert.match(readme, /SolScope v1\.6\.0/);
-  assert.match(readme, /445%2F445_PASS|445 \/ 445/);
+  assert.match(readme, /SolScope v2\.0\.0/);
+  assert.match(readme, /600%2F600_PASS|600 \/ 600/);
   assert.match(readme, /solscope_audit_bundle/);
-  assert.match(casebook, /SolScope v1\.6\.0/);
+  assert.match(casebook, /SolScope v2\.0\.0/);
   for (const doc of [idxHtml, readme, casebook]) {
     assert.doesNotMatch(doc, /155 \/ 155|155\/155|14-rule/);
   }
@@ -622,22 +622,22 @@ test("v1.4.1 [31/35]: Regulated RWA (NVDAx) scores cleanly below WHOOPZEE (75 CR
     mint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
     isToken2022: true,
     isNativeWrappedSol: false,
-    mintAuthority: "Auth1111111111111111111111111111111111111111",
-    freezeAuthority: "Auth1111111111111111111111111111111111111111",
+    mintAuthority: "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+    freezeAuthority: "91XxqBuCppj6vL9zTqjB651Fb6GoNgv2NU4o7aAueZ8c",
     extensions: [
-      { name: "PermanentDelegate", data: { delegate: "Auth1111111111111111111111111111111111111111" } },
-      { name: "ScaledUiAmount", data: { authority: "Auth1111111111111111111111111111111111111111", multiplier: 1.0028 } },
+      { name: "PermanentDelegate", data: { delegate: "FKyWvdEc677LgDJj7aZaPuq2GAe2RCcdqmk3R2NcoxPC" } },
+      { name: "ScaledUiAmount", data: { authority: "S7vYFFWH6BjJyEsdrPQpqpYTqLTrPRK6KW3VwsJuRaS", multiplier: 1.0028 } },
       { name: "ConfidentialTransferMint", data: {} }
     ],
     extensionSummary: {
-      permanentDelegate: "Auth1111111111111111111111111111111111111111",
+      permanentDelegate: "FKyWvdEc677LgDJj7aZaPuq2GAe2RCcdqmk3R2NcoxPC",
       hasActiveTransferFee: false,
       transferFeeBps: 0,
       isNonTransferable: false,
       isPaused: false,
       defaultAccountState: "Initialized",
       transferHookProgram: null,
-      scaledUiAmount: { authority: "Auth1111111111111111111111111111111111111111", multiplier: 1.0028 }
+      scaledUiAmount: { authority: "S7vYFFWH6BjJyEsdrPQpqpYTqLTrPRK6KW3VwsJuRaS", multiplier: 1.0028 }
     }
   };
   const inp = {
@@ -650,8 +650,8 @@ test("v1.4.1 [31/35]: Regulated RWA (NVDAx) scores cleanly below WHOOPZEE (75 CR
   const nr = computeExecutionRisk(inp);
   const br = B.computeUnifiedRisk(inp);
   assert.equal(br.score, nr.score);
-  assert.equal(nr.score, 48);
-  assert.equal(nr.tier, "ELEVATED");
+  assert.equal(nr.score, 29);
+  assert.equal(nr.tier, "MODERATE");
   assert.equal(deriveExecutionVerdict({ risk: nr, mintInfo: nvdaxMint }).verdict, "LIMIT");
   assert.equal(B.deriveExecutionVerdict({ risk: br, mintInfo: nvdaxMint }).verdict, "LIMIT");
   const tk = buildTradeTicketCore({
@@ -830,7 +830,7 @@ test("v1.4.2 [37/50] NR-02: Malformed session (-999, NaN), string killSwitch, ma
 });
 
 test("v1.4.2 [38/50] NR-03/F12: Missing telemetry exposes telemetryCoverage and refuses ALLOW in both Node & Browser", () => {
-  const mintInfo = { mint: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", isToken2022: true, isNativeWrappedSol: false, mintAuthority: "A", freezeAuthority: "B", extensions: [], extensionSummary: { permanentDelegate: "A", hasActiveTransferFee: false, transferFeeBps: 0 } };
+  const mintInfo = { mint: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", isToken2022: true, isNativeWrappedSol: false, mintAuthority: "DRXA1H9SjZPyPCEeuAWpfwk8GqVW6dZsKFAtdfpFwApX", freezeAuthority: "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk", extensions: [], extensionSummary: { permanentDelegate: "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk", hasActiveTransferFee: false, transferFeeBps: 0 } };
   const partialInp = { mintInfo, holders: { topHolders: [] }, pools: { totalLiquidityUsd: 10_000_000, topPoolLiquidityUsd: 10_000_000 }, slippage: { effective10kRoundTripBps: 10, rows: [] } };
   const nr = computeExecutionRisk(partialInp);
   const br = B.computeUnifiedRisk(partialInp);
@@ -953,12 +953,12 @@ test("v1.4.2 [43/50] NR-06 BR-07/09 & NR-07: Receipt card handles emoji boundary
 
 test("v1.4.2 [44/50] NR-08 F05: Cluster engine refuses INDEPENDENT_PASS at 0/10 funders (even w/ 6/10 timing) and at 2/8 funders", () => {
   const holders0 = Array.from({ length: 10 }, (_, i) => ({ owner: `W${i}11111111111111111111111111111111111111`, pct: 4, fundedBy: null, firstSeenSlot: i < 6 ? 1000 + i * 500 : null }));
-  assert.equal(buildWalletClusterGraph({ topHolders: holders0 }).verdict, "UNAVAILABLE");
-  assert.equal(B.buildClusterGraph(holders0).verdict, "UNAVAILABLE");
+  assert.equal(buildWalletClusterGraph({ topHolders: holders0 }).verdict, "INCONCLUSIVE");
+  assert.equal(B.buildClusterGraph(holders0).verdict, "INCONCLUSIVE");
 
   const holders2of8 = Array.from({ length: 8 }, (_, i) => ({ owner: `W${i}11111111111111111111111111111111111111`, pct: 4, fundedBy: i < 2 ? `F${i}11111111111111111111111111111111111111` : null, firstSeenSlot: null }));
-  assert.equal(buildWalletClusterGraph({ topHolders: holders2of8 }).verdict, "UNAVAILABLE");
-  assert.equal(B.buildClusterGraph(holders2of8).verdict, "UNAVAILABLE");
+  assert.equal(buildWalletClusterGraph({ topHolders: holders2of8 }).verdict, "INCONCLUSIVE");
+  assert.equal(B.buildClusterGraph(holders2of8).verdict, "INCONCLUSIVE");
 });
 
 test("v1.4.2 [45/50] NR-08: Analyst Brief uses effectiveTop10Pct & rpc-client pins explicit custom RPC without silent public fallback", () => {
@@ -1026,11 +1026,11 @@ test("v1.4.2 [48/50] NR-09: Multi-MEDIUM unverified DeFi transaction returns WAR
 
 test("v1.4.2 [49/50] Browser UI Integrity: APP_VERSION 1.4.2, txKpiAllowSign sync, bundle invalidation, getTokenLargestAccounts fallback & Promise.allSettled enrichment", () => {
   const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
-  assert.match(la, /const APP_VERSION = "1\.6\.0"/);
+  assert.match(la, /APP_VERSION = VERSION|const VERSION = "2\.0\.0"/);
   assert.match(la, /syncTxAllowSignKpi/);
   assert.match(la, /currentVerifiedBundleShaFor/);
   assert.match(la, /getTokenLargestAccounts/);
-  assert.match(la, /Promise\.allSettled\(\[pQuotes, pVer, pHook, pLiveSolscan\]\)/);
+  assert.match(la, /Promise\.allSettled\(\[pQuotes, pVer, pHook, (?:pLpProbe, )?pLiveSolscan\]\)/);
 });
 
 test("v1.4.2 [50/50] Zero Stale Film/Version Badges across README & docs/index.html", () => {
@@ -1269,16 +1269,16 @@ test("v1.4.3 [69/70] P2 Casebook Freeze Parity: Markdown & Tab 4 both include Ji
   const la = fs.readFileSync(path.resolve("docs/live-app.js"), "utf8");
   assert.match(cb, /\$29\.3M/);
   assert.match(la, /\$29\.3M/);
-  assert.match(cb, /23\/100/);
-  assert.match(la, /"BONK".*"23 MOD \(ALLOW\)"/);
-  assert.match(la, /"JitoSOL".*"9 LOW \(ALLOW\)"/);
+  assert.match(cb, /14\/100/);
+  assert.match(la, /"BONK".*"14 LOW \(ALLOW · v2\.0\.0\)"/);
+  assert.match(la, /"JitoSOL".*"9 LOW \(ALLOW · v2\.0\.0\)"/);
   assert.doesNotMatch(cb, /\$20M\+/);
 });
 
 test("v1.4.3 [70/70] Full Version Freeze: package.json, src/version.js, docs/live-app.js, .env.example & SKILL.md all match 1.4.3", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "1.6.0");
-  assert.equal(VERSION, "1.6.0");
+  assert.equal(pkg.version, "2.0.0");
+  assert.equal(VERSION, "2.0.0");
   assert.doesNotMatch(fs.readFileSync(path.resolve(".env.example"), "utf8"), /v1\.3\.0/);
   assert.doesNotMatch(fs.readFileSync(path.resolve("SKILL.md"), "utf8"), /v0\.6\.0/);
 });
@@ -1319,15 +1319,16 @@ test("v1.4.4 [73/80] 2-Hop Public CEX/Bridge Exclusion eliminates JUNE-style 4-C
     ]
   });
   assert.equal(g.clusters.length, 0, "Public CEX/bridge funders must never create false Sybil clusters");
-  assert.equal(g.verdict, "UNAVAILABLE", "Off-chain CEX/bridge funding cannot prove independence (fail-closed)");
+  assert.equal(g.verdict, "INCONCLUSIVE", "Off-chain CEX/bridge funding cannot prove independence (fail-closed)");
   assert.equal(g.walletsWithPublicFunder, 4);
   assert.equal(g.excludedPublicFunders.length, 2);
 });
 
 test("v1.4.4 [74/80] Private-EOA Cabal Detection catches KolMas-style 8-wallet unlabeled funder & preserves fundedByTx proof hashes", () => {
   const funder = "FzbRtZGTzKbdpKAoJ3T9e89GwQTFaKeh3bfm2eNkPNis";
+  const botOwners = ["ERaX5fomrnVEBWkd9TmeHDkx7jh3E5U2iLj6firDpj9W", "6fVXiZjG9RFjkbUckWDRbrZAdNEbAWM3Soe7yt1pqKCQ", "ATa41mncQYpMPNcvNq2aN7N5uL5oXjCaa9VZDCCF3FeF", "9VQfgdgEmpgsCLNXCy4RoBTEMsZy1iY6CihU8WHjzo4y", "8kehEpMQb24U7Zn2DF5wMJ62U4nPDsQnVggcyved7HYB", "7AUPQs56dTEZPiWk3GgJvnwU6ZsWJiaqv7mCphjtATq9", "Fugbi4NtRa9a8VfCLK1TQzgHQEr7L7eQ41WMtREaurqd", "9tpAbUqf8ENJ8eSMyqdrQ3KTkvXh3uSixh2ToWgKqEq"];
   const topHolders = Array.from({ length: 8 }, (_, i) => ({
-    owner: `Bot${i}111111111111111111111111111111111111111`,
+    owner: botOwners[i],
     pct: 0.35,
     fundedBy: funder,
     fundedByTx: `ProofTx${i}1111111111111111111111111111111111111`,
@@ -1404,9 +1405,9 @@ test("v1.4.4 [79/80] README & MAINNET_CASEBOOK document Live Authenticated Solsc
 
 test("v1.4.4 [80/80] Full v1.4.4 Freeze across package.json, src/version.js, docs/live-app.js, docs/index.html & README.md", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "1.6.0");
-  assert.equal(VERSION, "1.6.0");
-  assert.match(fs.readFileSync(path.resolve("docs/live-app.js"), "utf8"), /const APP_VERSION = "1\.6\.0"/);
-  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /v1\.6\.0/);
-  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /445 \/ 445 PASS/);
+  assert.equal(pkg.version, "2.0.0");
+  assert.equal(VERSION, "2.0.0");
+  assert.match(fs.readFileSync(path.resolve("docs/live-app.js"), "utf8"), /APP_VERSION = VERSION|const VERSION = "2\.0\.0"/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /v2\.0\.0/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /600 \/ 600 PASS/);
 });

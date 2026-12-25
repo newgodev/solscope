@@ -50,7 +50,7 @@ test("v1.4.6 [1/14] Browser = CLI guard parity: GTR (46) & JUNE (42, $84k liq) r
 
   const juneRep = makeBaseReport({
     identity: { symbol: "JUNE", name: "JUNE" },
-    mint: { mint: "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump", isToken2022: false, extensions: [], extensionSummary: {} },
+    mint: { mint: "4zNvaRvz75H8GvNEzKJ1vBoAgBJd7zvC4gqpNdxjpump", isToken2022: false, mintAuthority: null, freezeAuthority: null, extensions: [], extensionSummary: {} },
     pools: { totalLiquidityUsd: 84000, topPools: [{ dex: "pumpswap", liquidityUsd: 84000, volume24hUsd: 120000 }] },
     risk: { score: 42, tier: "ELEVATED", factors: [{ id: "liquidity-shallow", title: "Shallow", points: 14 }], telemetryCoverage: { missing: [] } },
     walletClusters: { verdict: "UNAVAILABLE" }
@@ -174,7 +174,7 @@ test("v1.4.6 [6/14] Solscan L2 Proof Pack seals GTR verified Streamflow PDA & ca
   const pack = JSON.parse(readFileSync("fixtures/live-solscan-captures/solscan-l2-proofs.json", "utf8"));
   const { packSha256, ...core } = pack;
   assert.equal(sha256Hex(canonicalJson(core)), packSha256);
-  assert.equal(pack.version, "1.6.0");
+  assert.equal(pack.version, "2.0.0");
   const gtr = pack.tokens["CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp"];
   assert.equal(gtr.walletClusters.creatorLink.verifiedPdas.length, 1);
   assert.equal(gtr.walletClusters.creatorLink.unverifiedPdas.length, 0);
@@ -237,7 +237,7 @@ test("v1.4.6 [8/14] Live mainnet auditBundle.json has ZERO So1ScopePartnerFixtur
       gate: null,
       partnerReplay: null
     });
-    JSON.stringify(SolScopeBundle.sealAuditBundle({ ...layers, generatedAt: "2026-12-24T08:00:00.000Z", toolVersion: "1.6.0" }));
+    JSON.stringify(SolScopeBundle.sealAuditBundle({ ...layers, generatedAt: "2026-12-24T08:00:00.000Z", toolVersion: "2.0.0" }));
   `, ctx);
   assert.ok(!bundleJson.includes("So1ScopePartnerFixture"), "Live bundle must NEVER embed So1ScopePartnerFixture");
   const parsed = JSON.parse(bundleJson);
@@ -290,7 +290,7 @@ test("v1.4.6 [11/14] 30D Trend Chart strictly filters mid-series 0-holder API gl
 
 test("v1.4.6 [12/14] README.md truth parity: 310/310 badge, 7 endpoints, KolMas 9w->3a, WHOOPZEE 4.67%/-31.33%, MCP row | 10 |", () => {
   const rm = readFileSync("README.md", "utf8");
-  assert.ok(rm.includes("Tests-445%2F445_PASS"), "Top README badge must match exact test count");
+  assert.ok(rm.includes("Tests-600%2F600_PASS"), "Top README badge must match exact test count");
   assert.ok(!rm.includes("260%2F260_PASS"), "No stale 260/260 badge");
   assert.ok(rm.includes("All 7 Solscan Pro v2 endpoints"), "Must cite all 7 Solscan Pro v2 endpoints");
   assert.ok(rm.includes("9w -> 3a"), "KolMas must match 9w -> 3a");
@@ -309,11 +309,11 @@ test("v1.4.6 [13/14] Mobile 390px CSS containment enforces overflow-x: clip on h
 
 test("v1.4.6 [14/14] Uniform v1.4.6 version freeze & zero stale v1.4.5/296 across collateral", () => {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "1.6.0");
-  assert.equal(VERSION, "1.6.0");
+  assert.equal(pkg.version, "2.0.0");
+  assert.equal(VERSION, "2.0.0");
   for (const f of ["README.md", "SKILL.md", "docs/index.html", "docs/MAINNET_CASEBOOK.md", "docs/deck.html", "public/index.html"]) {
     const txt = readFileSync(f, "utf8");
-    assert.ok(txt.includes("1.6.0"), `${f} must include 1.6.0`);
+    assert.ok(txt.includes("2.0.0"), `${f} must include 2.0.0`);
     assert.ok(!txt.includes("v1.4.5"), `${f} must not contain stale v1.4.5`);
     assert.ok(!txt.includes("296 / 296"), `${f} must not contain stale 296 / 296`);
   }

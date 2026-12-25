@@ -1,0 +1,1551 @@
+// Transparent, deterministic 0-100 Execution Risk Score & Verdict Engine (shared Node === Browser).
+// Closes EV-02, EV-03, EV-06, EV-08, EV-13, EV-17, EV-18, EV-19, EV-20, EV-25, EV-27, GUARD-1.
+
+import {
+  AUDITED_TRANSFER_HOOK_PROGRAMS,
+  KNOWN_CANONICAL_VERIFIED,
+  KNOWN_LST_MINTS,
+  KNOWN_PROTOCOL_MINT_AUTHORITY_MINTS,
+  MAJOR_QUOTE_MINTS,
+  PINNED_PROTOCOL_MINT_PROFILES,
+  REGULATED_RWA_MINTS,
+  REGULATED_STABLECOIN_MINTS,
+  VALID_TRANSFER_HOOK_LOADERS,
+  classifyRegulatedIssuer,
+  countUnknownExtensions,
+  evaluateVolumeProvenance,
+  findExtensionByNameOrTypeId,
+  findExtensionsByNameOrTypeId,
+  hasConsistentMintAddress,
+  hasDuplicateExtensions,
+  isToken2022Mint,
+  nonEmptyStr,
+  resolveT22Flags
+} from "./risk-constants.js";
+
+function formatUsdInt(n) {
+  return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+import { TOKEN_2022_PROGRAM_ID, WSOL_MINT } from "./program-ids.js";
+import { normalizeLpMetrics } from "./lp-verifier.js";
+import { computeSlippageScorePoints, evaluateSlippageMetrics } from "./slippage-core.js";
+
+export {
+  REGULATED_STABLECOIN_MINTS,
+  REGULATED_RWA_MINTS,
+  KNOWN_LST_MINTS,
+  KNOWN_CANONICAL_VERIFIED,
+  KNOWN_PROTOCOL_MINT_AUTHORITY_MINTS,
+  VALID_TRANSFER_HOOK_LOADERS,
+  AUDITED_TRANSFER_HOOK_PROGRAMS
+};
+
+export const RISK_FACTOR_CATALOG = Object.freeze({
+  "concentration-elevated": { severity: "medium", description: "Top-10 holders control 40-60% of supply" },
+  "concentration-extreme": { severity: "high", description: "Top-10 holders control 60%+ of supply" },
+  "concentration-healthy": { severity: "info", description: "Top-10 holder concentration below 25%" },
+  "concentration-moderate": { severity: "low", description: "Top-10 holders control 25-40% of supply" },
+  "freeze-authority-active": { severity: "high", description: "Freeze authority can freeze holder token accounts" },
+  "freeze-authority-regulated": { severity: "medium", description: "Freeze authority held by a regulated issuer" },
+  "freeze-authority-revoked": { severity: "info", description: "Freeze authority is revoked" },
+  "liquidity-deep": { severity: "info", description: "Deepest pool holds $500K+ liquidity" },
+  "liquidity-mid": { severity: "low", description: "Deepest pool holds $100K-$500K liquidity" },
+  "liquidity-none": { severity: "critical", description: "No indexed Solana DEX liquidity" },
+  "liquidity-shallow": { severity: "medium", description: "Deepest pool holds $25K-$100K liquidity" },
+  "liquidity-thin": { severity: "high", description: "Deepest pool holds under $25K liquidity" },
+  "lp-partial-unlocked": { severity: "high", description: "Significant portion (20-70%) of liquidity pool tokens remains unlocked and withdrawable" },
+  "lp-unlocked": { severity: "high", description: "Liquidity pool tokens are unlocked and withdrawable by LP holders" },
+  "mint-authority-active": { severity: "high", description: "Mint authority can inflate supply" },
+  "mint-authority-regulated": { severity: "medium", description: "Mint authority held by a regulated issuer or LST stake pool" },
+  "mint-authority-revoked": { severity: "info", description: "Mint authority is revoked" },
+  "slippage-high": { severity: "medium", description: "$10K round-trip costs 200-500 bps" },
+  "slippage-moderate": { severity: "low", description: "$10K round-trip costs 50-200 bps" },
+  "slippage-route-mismatch": { severity: "high", description: "Live quote conflicts sharply with constant-product depth (liquidity cliff/mirage)" },
+  "slippage-severe": { severity: "high", description: "$10K round-trip costs 500+ bps" },
+  "slippage-tight": { severity: "info", description: "$10K round-trip costs under 50 bps" },
+  "t22-close-authority": { severity: "low", description: "Token-2022 MintCloseAuthority is set" },
+  "t22-confidential-transfer": { severity: "medium", description: "Token-2022 confidential transfer extension encrypts balances/transfers" },
+  "t22-default-frozen": { severity: "high", description: "Token-2022 accounts are frozen by default" },
+  "t22-group-mutable-or-external": { severity: "medium", description: "Token-2022 Group/Member pointer or update authority is mutable or points externally" },
+  "t22-interest-bearing": { severity: "low", description: "Token-2022 InterestBearingConfig rescales UI display balances over time" },
+  "t22-latent-authorities": { severity: "high", description: "Multiple live dormant Token-2022 control authorities can activate traps post-launch" },
+  "t22-malformed-extension": { severity: "critical", description: "Token-2022 TLV extension header or payload failed binary decoding" },
+  "t22-non-transferable": { severity: "critical", description: "Token-2022 mint is non-transferable" },
+  "t22-pausable-authority": { severity: "medium", description: "Token-2022 Pausable authority is live and can halt transfers at any time" },
+  "t22-paused": { severity: "critical", description: "Token-2022 mint is currently paused" },
+  "t22-permanent-delegate": { severity: "critical", description: "Token-2022 permanent delegate can move or burn any balance" },
+  "t22-permissioned-burn": { severity: "medium", description: "Token-2022 PermissionedBurn requires authority co-signature to burn tokens" },
+  "t22-scaled-ui-amount": { severity: "medium", description: "Token-2022 ScaledUiAmount multiplier rescales displayed balances" },
+  "t22-scaled-ui-pending-change": { severity: "high", description: "Token-2022 ScaledUiAmount has a future multiplier change scheduled" },
+  "t22-transfer-fee": { severity: "high", description: "Token-2022 transfer fee withheld on every transfer" },
+  "t22-transfer-fee-mutable": { severity: "medium", description: "Token-2022 transfer fee config authority can change fee rates" },
+  "t22-transfer-fee-pending-increase": { severity: "high", description: "Token-2022 transfer fee is scheduled to increase at a future epoch" },
+  "t22-transfer-hook": { severity: "medium", description: "Token-2022 transfer hook program executes on every transfer" },
+  "t22-transfer-hook-authority": { severity: "medium", description: "Token-2022 TransferHook authority is live and can attach an arbitrary hook program" },
+  "t22-transfer-hook-immutable": { severity: "info", description: "Token-2022 transfer hook program is immutable (loader immutability alone does not prove safety)" },
+  "t22-transfer-hook-untrusted": { severity: "critical", description: "Active Token-2022 transfer hook is non-executable, upgradeable, unallowlisted, has mutable hook authority, or failed ExtraAccountMetaList verification" },
+  "t22-transfer-hook-upgradeable": { severity: "high", description: "Token-2022 transfer hook program has a live upgrade authority" },
+  "t22-unknown-extension": { severity: "medium", description: "Token-2022 mint carries an unrecognized TLV extension type" },
+  "unverified-token": { severity: "medium", description: "Token is not on Jupiter's verified token list" },
+  "volume-unproven": { severity: "medium", description: "DEX pools report zero or negligible 24h trading volume (organic liquidity unproven)" }
+});
+
+export const RISK_FACTOR_IDS = Object.freeze(Object.keys(RISK_FACTOR_CATALOG).sort());
+export const TRANSFER_TAX_FLOOR_BPS = 100;
+
+function resolveHookProgramId(mintInfo) {
+  if (!isToken2022Mint(mintInfo)) return null;
+  const ext = mintInfo?.extensionSummary || {};
+  const exts = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
+  const hookExts = findExtensionsByNameOrTypeId(exts, "TransferHook", 14);
+  return nonEmptyStr(ext.transferHookProgram, ...hookExts.map((e) => e?.data?.programId));
+}
+
+function posFinOrZero(v) {
+  if (v === null || v === undefined || v === "" || typeof v === "boolean") return 0;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function safeAuthPrefix(v) {
+  return String(v ?? "").slice(0, 8);
+}
+
+export function isCleanNativeWsol(mintInfo) {
+  if (!mintInfo || typeof mintInfo !== "object") return false;
+  const mA = mintInfo.mint;
+  const mB = mintInfo.address;
+  const addrOk = Boolean((mA === WSOL_MINT || mB === WSOL_MINT) && (!mA || mA === WSOL_MINT) && (!mB || mB === WSOL_MINT));
+  return Boolean(
+    addrOk &&
+    Boolean(mintInfo.isNativeWrappedSol) &&
+    !isToken2022Mint(mintInfo) &&
+    (!mintInfo.programId || mintInfo.programId === "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA") &&
+    !mintInfo.mintAuthority &&
+    !mintInfo.freezeAuthority &&
+    (!Array.isArray(mintInfo.extensions) || mintInfo.extensions.length === 0)
+  );
+}
+
+export function resolveEffectiveTop10Pct(holders) {
+  if (!holders || typeof holders !== "object") return null;
+  const clampPctOrFail = (v) => {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
+    // Allow tiny rounding sums (e.g. 100.01%) clamped to 100, but fail closed on gross corruption (>105%) or negatives
+    if (v > 105) return null;
+    return Math.min(100, v);
+  };
+  if (holders.ownerTop10Pct !== undefined && holders.ownerTop10Pct !== null) {
+    return clampPctOrFail(holders.ownerTop10Pct);
+  }
+  if ((holders.verifiedProtocolVaultCount ?? 0) > 0 && holders.effectiveTop10Pct !== undefined && holders.effectiveTop10Pct !== null) {
+    return clampPctOrFail(holders.effectiveTop10Pct);
+  }
+  if (holders.top10Pct !== undefined && holders.top10Pct !== null) {
+    return clampPctOrFail(holders.top10Pct);
+  }
+  return null;
+}
+
+export function tierFromScore(score) {
+  if (typeof score !== "number" || !Number.isFinite(score)) return "CRITICAL";
+  const s = Math.max(0, Math.min(100, Math.round(score)));
+  return s >= 70 ? "CRITICAL" : s >= 50 ? "HIGH" : s >= 30 ? "ELEVATED" : s >= 15 ? "MODERATE" : "LOW";
+}
+
+export function resolveNowUnixSec(nowUnixSec) {
+  if (nowUnixSec != null && typeof nowUnixSec !== "boolean") {
+    const n = Number(nowUnixSec);
+    if (Number.isFinite(n)) return Math.floor(n);
+  }
+  return Math.floor(Date.now() / 1000);
+}
+
+/**
+ * Deterministic ScaledUiAmount multiplier evaluation using explicit nowUnixSec + BigInt i64 comparison.
+ * Closes E-3 / EV-20 wall-clock drift between Node and Browser.
+ */
+export function effectiveScaledMultiplier(scaled, nowUnixSec = null) {
+  if (!scaled || typeof scaled !== "object") return 1;
+  const effSec = resolveNowUnixSec(nowUnixSec);
+  const tsRaw = scaled.newMultiplierEffectiveTimestamp;
+  if (tsRaw != null && /^-?\d+$/.test(String(tsRaw))) {
+    const tsBig = BigInt(String(tsRaw));
+    if (BigInt(effSec) >= tsBig && typeof scaled.newMultiplier === "number" && Number.isFinite(scaled.newMultiplier)) {
+      return scaled.newMultiplier;
+    }
+  }
+  return typeof scaled.multiplier === "number" && Number.isFinite(scaled.multiplier) ? scaled.multiplier : 1;
+}
+
+/**
+ * R-32 / EV-17: Fail-closed TransferHook trust verification (shared Node === Browser).
+ * Immutability of a non-hook or malicious program (e.g. SPL Token program, TA-04) is NEVER benign;
+ * non-executable accounts (e.g. USDC mint, TA-05) are NEVER immutable.
+ */
+export function evaluateTransferHookTrust({ mintInfo, transferHookProgram = null, trustedHookPrograms = null } = {}) {
+  const ext = mintInfo?.extensionSummary || {};
+  const hookId = resolveHookProgramId(mintInfo);
+  if (!hookId) {
+    return { active: false, trusted: false, untrusted: false, simulationVerified: false, reasons: [] };
+  }
+  const exts = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
+  const hookExts = findExtensionsByNameOrTypeId(exts, "TransferHook", 14);
+  const hookAuth = nonEmptyStr(ext.transferHookAuthority, ...hookExts.map((e) => e?.data?.authority));
+  const allowlist = trustedHookPrograms instanceof Map
+    ? trustedHookPrograms
+    : (Array.isArray(trustedHookPrograms) || trustedHookPrograms instanceof Set)
+      ? new Map([...trustedHookPrograms].map((id) => [String(id), { name: String(id), requireExtraAccountMetaList: false }]))
+      : AUDITED_TRANSFER_HOOK_PROGRAMS;
+  const entry = allowlist.get(hookId) || null;
+  const meta = transferHookProgram?.extraAccountMetaList ?? null;
+
+  const reasons = [];
+  if (!transferHookProgram || Boolean(transferHookProgram.error)) {
+    reasons.push("hook-unverified");
+  } else {
+    if (transferHookProgram.programId && transferHookProgram.programId !== hookId) {
+      reasons.push("hook-program-mismatch");
+    }
+    if (transferHookProgram.executable !== true) {
+      reasons.push("hook-not-executable");
+    }
+    if (transferHookProgram.loaderType !== undefined && transferHookProgram.loaderType !== null && !VALID_TRANSFER_HOOK_LOADERS.has(transferHookProgram.loaderType)) {
+      reasons.push("hook-invalid-loader");
+    }
+    if (transferHookProgram.upgradeAuthority != null) {
+      reasons.push("hook-upgradeable");
+    }
+    if (transferHookProgram.immutable !== true || transferHookProgram.isUpgradeable === true) {
+      reasons.push(transferHookProgram.immutable === false ? "hook-upgradeable" : "hook-immutability-unverified");
+    }
+  }
+  if (hookAuth != null) {
+    reasons.push("hook-authority-mutable");
+  }
+  if (!entry) {
+    reasons.push("hook-not-allowlisted");
+  }
+  if (meta) {
+    if (meta.decodeError) reasons.push("hook-extra-meta-decode-error");
+    if ((meta.signerCount ?? 0) > 0) reasons.push("hook-extra-meta-signer-required");
+    if (meta.exists === true && meta.ownerMatchesHook === false) reasons.push("hook-extra-meta-owner-mismatch");
+    if (meta.exists === true && meta.executeEntryFound === false) reasons.push("hook-extra-meta-missing-execute");
+    if (entry?.requireExtraAccountMetaList === true && meta.exists !== true) reasons.push("hook-extra-meta-uninitialized");
+  } else if (entry?.requireExtraAccountMetaList === true) {
+    reasons.push("hook-extra-meta-uninitialized");
+  }
+
+  const simulationVerified = Boolean(
+    transferHookProgram?.transferSimulation?.passed === true &&
+    (!transferHookProgram.transferSimulation.programId || transferHookProgram.transferSimulation.programId === hookId)
+  );
+  const untrusted = reasons.length > 0;
+  return {
+    active: true,
+    programId: hookId,
+    trusted: !untrusted,
+    untrusted,
+    simulationVerified,
+    reasons
+  };
+}
+
+/**
+ * R-01 + R-25 / EV-08 + GUARD-1: Unified Authority-Liveness Matrix (ALM) across SPL Token AND Token-2022.
+ * Evaluates base mintAuthority & freezeAuthority alongside all Token-2022 control & Group/Member authorities
+ * with strict scoped pinned exemptions (Regulated issuers, LST stake-pool mint-only, pinned ORCA/JLP governance).
+ */
+export function evaluateLatentControl(mintInfo, { jupiterMeta = null } = {}) {
+  const consistentAddr = hasConsistentMintAddress(mintInfo);
+  const mint = consistentAddr ? (nonEmptyStr(mintInfo?.mint, mintInfo?.address) || "") : "";
+  const isWsol = isCleanNativeWsol(mintInfo);
+  const issuer = classifyRegulatedIssuer(mintInfo, { jupiterMeta });
+  const isToken2022 = isToken2022Mint(mintInfo);
+  const ext = mintInfo?.extensionSummary || {};
+  const exts = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
+  const findAll = (name, tid) => findExtensionsByNameOrTypeId(exts, name, tid);
+
+  const feeExts = findAll("TransferFeeConfig", 1);
+  const pauseExts = findAll("Pausable", 26);
+  const scaleExts = findAll("ScaledUiAmount", 25);
+  const hookExts = findAll("TransferHook", 14);
+  const closeExts = findAll("MintCloseAuthority", 3);
+  const burnExts = findAll("PermissionedBurn", 28);
+  const intExts = findAll("InterestBearingConfig", 10);
+  const confExts = findAll("ConfidentialTransferMint", 4);
+  const confFeeExts = findAll("ConfidentialTransferFeeConfig", 16);
+  const groupPtrExts = findAll("GroupPointer", 20);
+  const groupMemberPtrExts = findAll("GroupMemberPointer", 22);
+  const tokenGroupExts = findAll("TokenGroup", 21);
+  const tokenGroupMemberExts = findAll("TokenGroupMember", 23);
+  const metaPtrExts = findAll("MetadataPointer", 18);
+
+  const metaPtrExternal = Boolean(
+    ext.metadataPointer?.isExternal ||
+    (ext.metadataPointer?.metadataAddress && mint && ext.metadataPointer.metadataAddress !== mint) ||
+    metaPtrExts.some((e) => e?.data?.metadataAddress && mint && e.data.metadataAddress !== mint)
+  );
+  const groupPtrExternal = Boolean(
+    ext.groupPointer?.isExternal ||
+    (ext.groupPointer?.groupAddress && mint && ext.groupPointer.groupAddress !== mint) ||
+    groupPtrExts.some((e) => e?.data?.groupAddress && mint && e.data.groupAddress !== mint)
+  );
+  const groupMemberPtrExternal = Boolean(
+    ext.groupMemberPointer?.isExternal ||
+    (ext.groupMemberPointer?.memberAddress && mint && ext.groupMemberPointer.memberAddress !== mint) ||
+    groupMemberPtrExts.some((e) => e?.data?.memberAddress && mint && e.data.memberAddress !== mint)
+  );
+
+  const t22Latent = resolveT22Flags(mintInfo);
+  const bits = {
+    mint: Boolean(mintInfo?.mintAuthority),
+    freeze: Boolean(mintInfo?.freezeAuthority),
+    permDel: Boolean(isToken2022 && t22Latent.permanentDelegate),
+    fee: Boolean(isToken2022 && nonEmptyStr(ext.transferFeeConfigAuthority, ...feeExts.map((e) => e?.data?.transferFeeConfigAuthority))),
+    pause: Boolean(isToken2022 && nonEmptyStr(ext.pausableAuthority, ...pauseExts.map((e) => e?.data?.authority))),
+    scale: Boolean(isToken2022 && nonEmptyStr(ext.scaledUiAmount?.authority, ...scaleExts.map((e) => e?.data?.authority))),
+    hookProgram: Boolean(isToken2022 && nonEmptyStr(ext.transferHookProgram, ...hookExts.map((e) => e?.data?.programId))),
+    hookAuth: Boolean(isToken2022 && nonEmptyStr(ext.transferHookAuthority, ...hookExts.map((e) => e?.data?.authority))),
+    permBurn: Boolean(isToken2022 && nonEmptyStr(ext.permissionedBurnAuthority, ...burnExts.map((e) => e?.data?.authority))),
+    interest: Boolean(isToken2022 && nonEmptyStr(ext.interestBearing?.rateAuthority, ...intExts.map((e) => e?.data?.rateAuthority))),
+    confAuth: Boolean(isToken2022 && nonEmptyStr(ext.confidentialTransfer?.authority, ext.confidentialTransfer?.feeAuthority, ...confExts.map((e) => e?.data?.authority), ...confFeeExts.map((e) => e?.data?.authority))),
+    close: Boolean(isToken2022 && nonEmptyStr(ext.mintCloseAuthority, ...closeExts.map((e) => e?.data?.closeAuthority))),
+    groupPtr: Boolean(isToken2022 && (nonEmptyStr(ext.groupPointer?.authority, ...groupPtrExts.map((e) => e?.data?.authority)) || groupPtrExternal)),
+    groupMemberPtr: Boolean(isToken2022 && (nonEmptyStr(ext.groupMemberPointer?.authority, ...groupMemberPtrExts.map((e) => e?.data?.authority)) || groupMemberPtrExternal || ext.tokenGroupMember || tokenGroupMemberExts.length > 0)),
+    groupUpdate: Boolean(isToken2022 && nonEmptyStr(ext.tokenGroup?.updateAuthority, ...tokenGroupExts.map((e) => e?.data?.updateAuthority))),
+    metadataPtr: Boolean(isToken2022 && metaPtrExternal && nonEmptyStr(ext.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority)))
+  };
+
+  const T22_LATENT_KEYS = ["fee", "pause", "scale", "hookAuth", "close", "permBurn", "interest", "confAuth", "groupPtr", "groupMemberPtr", "groupUpdate", "metadataPtr"];
+  const HIGH_CONTROL_KEYS = ["permDel", "freeze", "pause", "hookProgram", "hookAuth", "permBurn", "confAuth", "mint", "fee", "scale", "interest"];
+
+  const activeKeys = Object.keys(bits).filter((k) => bits[k]);
+  const t22ActiveKeys = T22_LATENT_KEYS.filter((k) => bits[k]);
+
+  // Scoped exemptions (never address-only bypass on forged T22 payloads!)
+  const isKnownLstClean = Boolean(KNOWN_LST_MINTS.has(mint) && !isToken2022 && !bits.freeze && t22ActiveKeys.length === 0);
+  const protoProfile = Object.hasOwn(PINNED_PROTOCOL_MINT_PROFILES, mint) ? PINNED_PROTOCOL_MINT_PROFILES[mint] : null;
+  const isPinnedProtoFreezeMatch = Boolean(
+    protoProfile?.freezeAuthority && bits.freeze && mintInfo?.freezeAuthority === protoProfile.freezeAuthority
+  );
+  const isPinnedProtoMint = Boolean(
+    protoProfile &&
+    !isToken2022 &&
+    bits.mint &&
+    Boolean(protoProfile.mintAuthority) &&
+    mintInfo?.mintAuthority === protoProfile.mintAuthority &&
+    t22ActiveKeys.length === 0 &&
+    (protoProfile.freezeAuthority ? (!bits.freeze || isPinnedProtoFreezeMatch) : !bits.freeze)
+  );
+
+  const exemptKeys = new Set();
+  if (issuer.isRegulatedIssuer) {
+    for (const k of activeKeys) exemptKeys.add(k);
+  } else if (isKnownLstClean) {
+    exemptKeys.add("mint");
+  } else if (isPinnedProtoMint && isPinnedProtoFreezeMatch) {
+    exemptKeys.add("freeze");
+  }
+
+  const effectiveKeys = activeKeys.filter((k) => !exemptKeys.has(k));
+  const effectiveT22Keys = t22ActiveKeys.filter((k) => !exemptKeys.has(k));
+  const highControlKeys = HIGH_CONTROL_KEYS.filter((k) => bits[k] && !exemptKeys.has(k));
+
+  const soloHardBlockKeys = [];
+  if (!isWsol && !issuer.isRegulatedIssuer) {
+    if (bits.permDel && !exemptKeys.has("permDel")) soloHardBlockKeys.push("permDel");
+    if (bits.freeze && !exemptKeys.has("freeze")) soloHardBlockKeys.push("freeze");
+    if (bits.mint && !exemptKeys.has("mint") && !isPinnedProtoMint) soloHardBlockKeys.push("mint");
+  }
+
+  // Weighted score strictly for Token-2022 dormant extension authorities (avoids double-counting mint/freeze/permDel)
+  const t22Weights = {
+    fee: 4, pause: 5, scale: 3, hookAuth: 4, permBurn: 4,
+    interest: 2, confAuth: 3, close: 2, groupPtr: 3, groupMemberPtr: 3, groupUpdate: 3, metadataPtr: 3
+  };
+  let weighted = 0;
+  for (const k of effectiveT22Keys) weighted += (t22Weights[k] || 2);
+
+  const pairHardBlock = !isWsol && !issuer.isRegulatedIssuer && highControlKeys.length >= 2;
+  const t22TripleHardBlock = !isWsol && !issuer.isRegulatedIssuer && effectiveT22Keys.length >= 3;
+  const hardBlock = !isWsol && !issuer.isRegulatedIssuer && (soloHardBlockKeys.length > 0 || pairHardBlock || t22TripleHardBlock);
+  const limitFloor = !isWsol && !issuer.isRegulatedIssuer && !hardBlock && (effectiveKeys.length >= 1);
+
+  return {
+    bits,
+    activeKeys,
+    effectiveKeys,
+    highControlKeys,
+    soloHardBlockKeys,
+    // Backward-compatible count = number of T22 latent authorities when T22, else effective base count
+    count: isToken2022 ? t22ActiveKeys.length : effectiveKeys.length,
+    effectiveCount: effectiveKeys.length,
+    highControlCount: highControlKeys.length,
+    t22ExtCount: effectiveT22Keys.length,
+    weighted,
+    exempt: Boolean(isWsol || issuer.isRegulatedIssuer || isKnownLstClean),
+    pinnedProtocolMintOnly: isPinnedProtoMint,
+    pairHardBlock,
+    hardBlock,
+    limitFloor
+  };
+}
+
+/**
+ * R-02: Compute active and pending fee ceilings monotonically from TransferFeeConfig & transferFeeSchedule.
+ */
+export function feeCeilingBps(mintInfo) {
+  const ext = mintInfo?.extensionSummary || {};
+  const sched = ext.transferFeeSchedule || null;
+  const exts = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
+  const allFeeExts = exts.filter((e) => e && typeof e === "object" && (e.name === "TransferFeeConfig" || e.typeId === 1));
+  if (allFeeExts.length > 1 || allFeeExts.some((e) => Boolean(e.decodeError))) {
+    return { feeNow: 10000, feeNext: 10000, ceiling: 10000, olderBps: 10000, newerBps: 10000 };
+  }
+  const feeData = allFeeExts[0]?.data || null;
+  const cleanBps = (v, fb = 0) => {
+    if (v === undefined || v === null || v === "") return fb;
+    if (typeof v === "boolean") return 10000;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.min(10000, n) : 10000;
+  };
+  const olderBps = Math.max(cleanBps(sched?.olderBasisPoints, 0), cleanBps(feeData?.olderTransferFee?.transferFeeBasisPoints, 0));
+  const newerBps = Math.max(cleanBps(sched?.newerBasisPoints, 0), cleanBps(feeData?.newerTransferFee?.transferFeeBasisPoints, 0));
+  const activeRaw = Math.max(cleanBps(ext.transferFeeBps, 0), cleanBps(feeData?.activeBasisPoints, 0));
+  const isUint = (x) => x !== null && x !== undefined && /^\d+$/.test(String(x));
+  const curEp = sched?.currentEpoch ?? null;
+  const newerEp = sched?.newerEpoch ?? feeData?.newerTransferFee?.epoch ?? null;
+  const validEpochs = isUint(curEp) && isUint(newerEp);
+  const epochPending = validEpochs && BigInt(String(curEp)) < BigInt(String(newerEp));
+  const epochActiveConfirmed = Boolean(sched?.epochKnown === true && validEpochs && !epochPending);
+  let feeNow = epochActiveConfirmed
+    ? Math.max(cleanBps(sched.effectiveBasisPoints, activeRaw), newerBps)
+    : (sched?.epochKnown === true && validEpochs && epochPending
+        ? Math.max(olderBps, cleanBps(sched.effectiveBasisPoints, olderBps))
+        : activeRaw);
+  let feeNext = 0;
+  if (sched) {
+    if (sched.pendingIncrease === true || sched.pendingIncrease === null || sched.epochKnown !== true || !validEpochs || epochPending) {
+      feeNext = Math.max(olderBps, newerBps);
+    }
+  } else if (feeData?.newerTransferFee || feeData?.olderTransferFee) {
+    feeNow = Math.max(feeNow, olderBps);
+    feeNext = Math.max(olderBps, newerBps);
+  }
+  const ceiling = Math.max(feeNow, feeNext);
+  return { feeNow, feeNext, ceiling, olderBps, newerBps };
+}
+
+function isCanonicalBlueChipClean(mintInfo, issuer, latent) {
+  if (isCleanNativeWsol(mintInfo)) return true;
+  if (!hasConsistentMintAddress(mintInfo)) return false;
+  const mint = nonEmptyStr(mintInfo?.mint, mintInfo?.address) || "";
+  if (issuer?.isPinnedRegulated) return true;
+  if (KNOWN_LST_MINTS.has(mint)) {
+    return Boolean(!isToken2022Mint(mintInfo) && !mintInfo?.freezeAuthority && !latent?.hardBlock);
+  }
+  if (REGULATED_STABLECOIN_MINTS.has(mint) || REGULATED_RWA_MINTS.has(mint)) {
+    return false;
+  }
+  if (KNOWN_CANONICAL_VERIFIED.has(mint)) {
+    return Boolean(
+      !isToken2022Mint(mintInfo) &&
+      ((!mintInfo?.mintAuthority && !mintInfo?.freezeAuthority && !latent?.hardBlock && !latent?.limitFloor) ||
+        Boolean(latent?.pinnedProtocolMintOnly))
+    );
+  }
+  return false;
+}
+
+function isLpSafetyExempt({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm }) {
+  if (isCleanNativeWsol(mintInfo)) return true;
+  // Explicit verified single-entity LP custody (>=80% single holder, <1% secured) overrides blue-chip exemption (TA-03 / TA-07)
+  if (lpNorm && !lpNorm.isAggregateOnly && lpNorm.top1LpPct >= 80 && lpNorm.securedPct < 1) {
+    return false;
+  }
+  if (isCanonicalBlueChipClean(mintInfo, issuer, latent)) {
+    return true;
+  }
+  // Proven fungible unlocked LP (>20% unlocked) on non-canonical mints is NEVER exempted by age/multi-pool (even when aggregate-only)!
+  if (lpNorm && lpNorm.unlockedPct > 20) {
+    return false;
+  }
+  const rawAge = pools?.deepPoolAgeDays !== undefined ? pools.deepPoolAgeDays : pools?.tokenAgeDays;
+  const ageDays = typeof rawAge === "number" && Number.isFinite(rawAge) ? rawAge : null;
+  const topLiq = posFinOrZero(pools?.topPoolLiquidityUsd);
+  const totalLiq = posFinOrZero(pools?.majorQuoteLiquidityUsd ?? pools?.totalLiquidityUsd);
+  const poolCount = posFinOrZero(pools?.poolCount);
+  const majorCount = pools?.majorQuoteNonDustPoolCount !== undefined
+    ? posFinOrZero(pools.majorQuoteNonDustPoolCount)
+    : (pools?.majorQuotePoolCount !== undefined ? posFinOrZero(pools.majorQuotePoolCount) : poolCount);
+  const volProv = evaluateVolumeProvenance(pools, mintInfo);
+  const isCleanMultiPool = Boolean(
+    jupiterMeta?.isVerified === true &&
+    ageDays !== null && ageDays >= 90 &&
+    totalLiq >= 500_000 && topLiq >= 250_000 && poolCount >= 3 && majorCount >= 2 &&
+    !volProv.isVolumeUnproven &&
+    !mintInfo?.mintAuthority && !mintInfo?.freezeAuthority &&
+    !latent?.hardBlock && !latent?.limitFloor
+  );
+  return isCleanMultiPool;
+}
+
+/**
+ * Multi-factor organic established market predicate (replaces EV-02 single-signal tokenAgeDays >= 30).
+ * ONLY softens concentration-extreme-young & unverified-pda-young; NEVER exempts LP withdrawability,
+ * CABAL_ALERT, or volume-unproven!
+ */
+export function isEstablishedOrganicMarket({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters }) {
+  if (isCleanNativeWsol(mintInfo)) return true;
+
+  // Hard structural disqualifiers apply even to canonical mints
+  if (walletClusters?.verdict === "CABAL_ALERT") return false;
+  if (lpNorm && lpNorm.unlockedPct > 20 && !lpNorm.isAggregateOnly && (lpNorm.top1LpPct >= 50 || lpNorm.top3LpPct >= 70 || lpNorm.top5LpPct >= 80)) {
+    return false;
+  }
+  // W5-13 #6: Canonical / pinned regulated / clean LST / pinned governance mints remain established even on holiday/weekend volume dips
+  // (deriveExecutionVerdict still enforces volume-unproven LIMIT floor unconditionally; CABAL_ALERT & concentrated unlocked LP remain above!)
+  if (isCanonicalBlueChipClean(mintInfo, issuer, latent)) {
+    return true;
+  }
+
+  // W6: Non-canonical markets MUST be Jupiter-verified, have proven organic major-quote volume, and have no >20% unlocked LP!
+  if (jupiterMeta?.isVerified !== true) return false;
+  if (lpNorm && lpNorm.unlockedPct > 20) return false;
+
+  const volProv = evaluateVolumeProvenance(pools, mintInfo);
+  if (!volProv.hasVolumeTelemetry || volProv.isVolumeUnproven) return false;
+  if (!issuer?.isPinnedRegulated && slipMetrics?.effective10kRoundTripBps !== null && slipMetrics?.effective10kRoundTripBps >= 1500) {
+    return false;
+  }
+
+  // Non-canonical adverse signals (fail-closed if slippage telemetry is missing!)
+  if (walletClusters?.verdict === "COORDINATED_OBSERVATION") return false;
+  if (slipMetrics?.liveQuoteFailed || slipMetrics?.quoteAnomaly) return false;
+  if (typeof slipMetrics?.effective10kRoundTripBps !== "number" || !Number.isFinite(slipMetrics.effective10kRoundTripBps)) return false;
+  if (slipMetrics.effective10kRoundTripBps >= 500) return false;
+
+  // Non-canonical organic market requires multi-factor depth + age + multi-pool + non-dust organic major-quote volume + clean authorities
+  if (mintInfo?.mintAuthority || mintInfo?.freezeAuthority || latent?.hardBlock || latent?.limitFloor) return false;
+  const rawAge = pools?.deepPoolAgeDays !== undefined ? pools.deepPoolAgeDays : pools?.tokenAgeDays;
+  const ageDays = typeof rawAge === "number" && Number.isFinite(rawAge) ? rawAge : null;
+  const topAge = typeof pools?.majorTopPoolAgeDays === "number" && Number.isFinite(pools.majorTopPoolAgeDays) ? pools.majorTopPoolAgeDays : null;
+  if (topAge !== null && topAge < 90) return false;
+
+  const topPoolsArr = Array.isArray(pools?.topPools) ? pools.topPools.filter((p) => p && typeof p === "object") : [];
+  const isMajorPool = (p) => Boolean(
+    p.isMajorQuote === true ||
+    [p.quoteToken?.address, p.quoteAddress, p.quoteMint, p.baseToken?.address, p.baseAddress, p.baseMint]
+      .some((a) => typeof a === "string" && MAJOR_QUOTE_MINTS.has(a))
+  );
+  const majorTopPools = topPoolsArr.filter(isMajorPool);
+  const nonDustMajorTopPools = majorTopPools.filter((p) => posFinOrZero(p.liquidityUsd) >= 5_000);
+
+  const effTotalLiq = pools?.majorQuoteLiquidityUsd !== undefined
+    ? posFinOrZero(pools.majorQuoteLiquidityUsd)
+    : (topPoolsArr.length > 0 ? majorTopPools.reduce((s, p) => s + posFinOrZero(p.liquidityUsd), 0) : posFinOrZero(pools?.totalLiquidityUsd));
+  const topLiq = posFinOrZero(pools?.topPoolLiquidityUsd);
+  const poolCount = posFinOrZero(pools?.poolCount);
+  const majorNonDustCount = pools?.majorQuoteNonDustPoolCount !== undefined
+    ? posFinOrZero(pools.majorQuoteNonDustPoolCount)
+    : (topPoolsArr.length > 0 ? nonDustMajorTopPools.length : (pools?.majorQuotePoolCount !== undefined ? posFinOrZero(pools.majorQuotePoolCount) : poolCount));
+  const nonDustMajorVol = topPoolsArr.length > 0
+    ? nonDustMajorTopPools.reduce((s, p) => s + posFinOrZero(p.volume24hUsd), 0)
+    : null;
+  const effVol24h = typeof pools?.deepPoolVolume24hUsd === "number" && Number.isFinite(pools.deepPoolVolume24hUsd)
+    ? pools.deepPoolVolume24hUsd
+    : (nonDustMajorVol !== null
+        ? nonDustMajorVol
+        : (typeof pools?.majorPoolVolume24hUsd === "number" && Number.isFinite(pools.majorPoolVolume24hUsd)
+            ? pools.majorPoolVolume24hUsd
+            : volProv.totalVolume24hUsd));
+  const volOk = Number.isFinite(effVol24h) && effVol24h >= 25_000;
+
+  return Boolean(
+    ageDays !== null && ageDays >= 90 &&
+    topLiq >= 250_000 &&
+    effTotalLiq >= 500_000 &&
+    poolCount >= 3 &&
+    majorNonDustCount >= 2 &&
+    volOk
+  );
+}
+
+export function computeExecutionRisk({
+  mintInfo,
+  holders,
+  pools,
+  slippage,
+  jupiterMeta,
+  transferHookProgram = null,
+  lpSafety = null,
+  walletClusters = null,
+  trustedHookPrograms = null,
+  nowUnixSec = null
+}) {
+  // E-6 parity: identical fail-closed TypeError on null/missing mintInfo or pools in both Node and Browser
+  if (!mintInfo || typeof mintInfo !== "object") {
+    throw new TypeError("computeExecutionRisk requires a valid mintInfo object");
+  }
+  if (!pools || typeof pools !== "object") {
+    throw new TypeError("computeExecutionRisk requires a valid pools object");
+  }
+
+  const effectiveNowSec = resolveNowUnixSec(nowUnixSec);
+  const nowBig = BigInt(effectiveNowSec);
+  const factors = [];
+  let score = 0;
+
+  const issuer = classifyRegulatedIssuer(mintInfo, { jupiterMeta });
+  const isRegulatedStable = issuer.isRegulatedStable;
+  const isRegulatedRwa = issuer.isRegulatedRwa;
+  const isRegulatedIssuer = issuer.isRegulatedIssuer;
+  const isWsol = isCleanNativeWsol(mintInfo);
+  const mintAddr = hasConsistentMintAddress(mintInfo) ? (nonEmptyStr(mintInfo.mint, mintInfo.address) || "") : "";
+  const isKnownLst = Boolean(mintAddr && KNOWN_LST_MINTS.has(mintAddr) && !isToken2022Mint(mintInfo) && !mintInfo.freezeAuthority);
+  const latent = evaluateLatentControl(mintInfo, { jupiterMeta });
+  const hookTrust = evaluateTransferHookTrust({ mintInfo, transferHookProgram, trustedHookPrograms });
+
+  const addFactor = (id, severity, points, title, detail) => {
+    score += points;
+    factors.push({ id, severity, points, title, detail });
+  };
+
+  // 1. Mint Authority
+  if (mintInfo.mintAuthority) {
+    if (isRegulatedIssuer) {
+      addFactor(
+        "mint-authority-regulated",
+        "medium",
+        isRegulatedRwa ? 5 : 7,
+        isRegulatedRwa ? "Active Mint Authority (Regulated RWA Issuer)" : "Active Mint Authority (Regulated Issuer)",
+        isRegulatedRwa
+          ? `Mint authority ${safeAuthPrefix(mintInfo.mintAuthority)}... can mint/redeem tokenized-equity supply (expected for regulated Backed xStocks RWA, still carries issuer custody risk).`
+          : `Mint authority ${safeAuthPrefix(mintInfo.mintAuthority)}... can mint supply. Expected for fiat-backed stablecoins, but still represents issuer custody risk.`
+      );
+    } else if (isKnownLst) {
+      addFactor(
+        "mint-authority-regulated",
+        "low",
+        4,
+        "Stake-Pool Withdraw Authority (Liquid Staking Token)",
+        `Authority ${safeAuthPrefix(mintInfo.mintAuthority)}... is a known Solana LST stake-pool withdraw authority (mints/burns on stake deposit/withdrawal), not an arbitrary token-team inflation key.`
+      );
+    } else if (latent.pinnedProtocolMintOnly) {
+      addFactor(
+        "mint-authority-regulated",
+        "medium",
+        6,
+        "Pinned Protocol Governance Mint Authority",
+        `Authority ${safeAuthPrefix(mintInfo.mintAuthority)}... matches pinned on-chain protocol DAO/pool mint governance (still enforces LIMIT review floor).`
+      );
+    } else {
+      addFactor(
+        "mint-authority-active",
+        "high",
+        20,
+        "Active Mint Authority",
+        `Authority ${safeAuthPrefix(mintInfo.mintAuthority)}... can arbitrarily inflate supply at any time.`
+      );
+    }
+  } else {
+    addFactor(
+      "mint-authority-revoked",
+      "info",
+      0,
+      "Mint Authority Revoked",
+      "Fixed on-chain mint authority is null — supply cannot be inflated."
+    );
+  }
+
+  // 2. Freeze Authority
+  if (mintInfo.freezeAuthority) {
+    if (isRegulatedIssuer) {
+      addFactor(
+        "freeze-authority-regulated",
+        "medium",
+        isRegulatedRwa ? 5 : 7,
+        isRegulatedRwa ? "Active Freeze Authority (Regulated RWA Compliance)" : "Active Freeze Authority (Compliance Control)",
+        isRegulatedRwa
+          ? `Freeze authority ${safeAuthPrefix(mintInfo.freezeAuthority)}... can freeze holder token accounts (standard compliance control for regulated tokenized stocks).`
+          : `Freeze authority ${safeAuthPrefix(mintInfo.freezeAuthority)}... can freeze holder token accounts (standard for regulated stablecoins).`
+      );
+    } else if (latent.pinnedProtocolMintOnly && !latent.effectiveKeys.includes("freeze")) {
+      addFactor(
+        "freeze-authority-regulated",
+        "medium",
+        6,
+        "Pinned Protocol Governance Freeze Authority",
+        `Authority ${safeAuthPrefix(mintInfo.freezeAuthority)}... matches pinned on-chain protocol governance freeze control.`
+      );
+    } else {
+      addFactor(
+        "freeze-authority-active",
+        "high",
+        15,
+        "Active Freeze Authority",
+        `Authority ${safeAuthPrefix(mintInfo.freezeAuthority)}... can freeze user token accounts and block exits (honeypot vector).`
+      );
+    }
+  } else {
+    addFactor(
+      "freeze-authority-revoked",
+      "info",
+      0,
+      "Freeze Authority Revoked",
+      "No account can freeze user token balances."
+    );
+  }
+
+  // 3. Token-2022 Extensions Audit (W5-14: resolveT22Flags reads extensionSummary AND falls back to non-errored extensions[])
+  const ext = mintInfo.extensionSummary || {};
+  const t22 = resolveT22Flags(mintInfo);
+  const feeInfoTop = feeCeilingBps(mintInfo);
+  const extensions = Array.isArray(mintInfo.extensions) ? mintInfo.extensions : [];
+  if (isToken2022Mint(mintInfo)) {
+    if (t22.permanentDelegate) {
+      const pts = isRegulatedRwa ? 6 : (isRegulatedIssuer ? 8 : 18);
+      addFactor(
+        "t22-permanent-delegate",
+        isRegulatedIssuer ? "medium" : "critical",
+        pts,
+        isRegulatedRwa ? "Token-2022 Permanent Delegate (Regulated RWA Custody)" : "Token-2022 Permanent Delegate",
+        isRegulatedRwa
+          ? `Delegate ${safeAuthPrefix(t22.permanentDelegate)}... holds compliance clawback/burn authority for this regulated tokenized stock (expected for Backed xStocks, not a meme rug honeypot).`
+          : `Delegate ${safeAuthPrefix(t22.permanentDelegate)}... has protocol-level authority to transfer or burn tokens from any holder account.`
+      );
+    }
+    if (feeInfoTop.feeNow > 0) {
+      const bps = feeInfoTop.feeNow;
+      const pts = bps >= 500 ? 20 : bps >= 100 ? 12 : 6;
+      addFactor(
+        "t22-transfer-fee",
+        bps >= 500 ? "high" : "medium",
+        pts,
+        `Token-2022 Transfer Fee (${(bps / 100).toFixed(2)}% / ${bps} bps)`,
+        `Protocol withholds ${bps} bps on every transfer — doubled (~${(bps * 2 / 100).toFixed(2)}%) on a buy+sell DEX round trip.`
+      );
+    }
+    if (t22.transferHookProgram) {
+      addFactor(
+        "t22-transfer-hook",
+        "medium",
+        10,
+        "Token-2022 Transfer Hook Program",
+        `Custom hook program ${safeAuthPrefix(t22.transferHookProgram)}... executes on every transfer; verify program audit before trading.`
+      );
+      const validImmutableHook = Boolean(
+        transferHookProgram?.immutable === true &&
+        !transferHookProgram?.error &&
+        transferHookProgram?.executable === true &&
+        (!transferHookProgram.programId || transferHookProgram.programId === t22.transferHookProgram) &&
+        (!transferHookProgram.loaderType || VALID_TRANSFER_HOOK_LOADERS.has(transferHookProgram.loaderType))
+      );
+      if (transferHookProgram?.isUpgradeable === true && transferHookProgram?.immutable === false) {
+        const auth = transferHookProgram.upgradeAuthority;
+        addFactor(
+          "t22-transfer-hook-upgradeable",
+          "high",
+          12,
+          "Transfer Hook Program Is Upgradeable",
+          `Upgrade authority ${auth ? `${String(auth).slice(0, 8)}...` : "(unknown)"} can replace the hook's bytecode at any time, changing transfer rules after you buy.`
+        );
+      } else if (validImmutableHook) {
+        addFactor(
+          "t22-transfer-hook-immutable",
+          "info",
+          0,
+          "Transfer Hook Program Is Immutable",
+          "Hook program has no upgrade authority — loader immutability alone does not prove benign hook logic."
+        );
+      }
+      if (hookTrust.untrusted) {
+        const severeHookFail = hookTrust.reasons.some((r) =>
+          r === "hook-not-executable" ||
+          r === "hook-invalid-loader" ||
+          r === "hook-program-mismatch" ||
+          r.startsWith("hook-extra-meta-")
+        );
+        const hookPts = severeHookFail ? 25 : (transferHookProgram?.isUpgradeable === true && transferHookProgram?.immutable === false ? 8 : 15);
+        addFactor(
+          "t22-transfer-hook-untrusted",
+          "critical",
+          hookPts,
+          transferHookProgram?.executable === false ? "Non-Executable Token-2022 Transfer Hook" : "Untrusted Token-2022 Transfer Hook",
+          `Active TransferHook failed fail-closed trust checks (${hookTrust.reasons.join(", ")}).`
+        );
+      }
+    } else if (!isRegulatedIssuer && t22.transferHookAuthority) {
+      addFactor(
+        "t22-transfer-hook-authority",
+        "medium",
+        6,
+        "Token-2022 TransferHook Authority Live (Can Attach Hook)",
+        "Mint has no active TransferHook program yet, but a live TransferHook authority can attach an arbitrary hook program in a single transaction."
+      );
+    }
+    if (t22.defaultAccountState === "Frozen") {
+      addFactor(
+        "t22-default-frozen",
+        "high",
+        15,
+        "Token-2022 DefaultAccountState = Frozen",
+        "Newly created token accounts start frozen until thawed by the freeze authority."
+      );
+    }
+    if (t22.isNonTransferable) {
+      addFactor(
+        "t22-non-transferable",
+        "critical",
+        25,
+        "Token-2022 Non-Transferable (Soulbound)",
+        "Tokens cannot be transferred or sold on secondary DEX markets."
+      );
+    }
+    if (t22.isPaused) {
+      addFactor(
+        "t22-paused",
+        "critical",
+        25,
+        "Token-2022 Mint Currently Paused",
+        "Pausable extension is active and transfers are currently halted."
+      );
+    } else if (!isRegulatedIssuer && t22.pausableAuthority) {
+      addFactor(
+        "t22-pausable-authority",
+        "medium",
+        6,
+        "Token-2022 Pausable Authority Live (Can Halt Transfers)",
+        "Mint is not paused yet, but a live Pausable authority can freeze all transfers in a single transaction."
+      );
+    }
+    if (t22.mintCloseAuthority && !isRegulatedIssuer) {
+      addFactor(
+        "t22-close-authority",
+        "low",
+        4,
+        "Token-2022 MintCloseAuthority",
+        `Authority ${safeAuthPrefix(t22.mintCloseAuthority)}... may close the mint when supply reaches zero.`
+      );
+    }
+
+    const feeExt = findExtensionByNameOrTypeId(extensions, "TransferFeeConfig", 1);
+    const feeSchedule = ext.transferFeeSchedule ?? null;
+    const feeInfo = feeCeilingBps(mintInfo);
+    if (feeSchedule?.pendingIncrease === true || (feeInfo.feeNext > 0 && feeInfo.feeNext > feeInfo.feeNow)) {
+      const nextBps = Number(feeSchedule?.newerBasisPoints ?? feeInfo.feeNext);
+      const isBomb = nextBps >= 500;
+      addFactor(
+        "t22-transfer-fee-pending-increase",
+        isBomb ? "critical" : "high",
+        isBomb ? 20 : 14,
+        `Pending Token-2022 Transfer Fee Increase (to ${nextBps} bps${feeSchedule?.newerEpoch != null ? ` at epoch ${feeSchedule.newerEpoch}` : ""})`,
+        `Scheduled fee increase to ${nextBps} bps (${(nextBps / 100).toFixed(2)}%)${feeSchedule?.newerEpoch != null ? ` activates at epoch ${feeSchedule.newerEpoch}` : ""}; trades across the epoch boundary can face higher withholding.`
+      );
+    }
+    const feeConfigAuth = nonEmptyStr(ext.transferFeeConfigAuthority, feeExt?.data?.transferFeeConfigAuthority);
+    if (
+      feeConfigAuth != null &&
+      !(isRegulatedIssuer && (ext.transferFeeBps || 0) === 0 && feeSchedule?.pendingIncrease !== true && feeInfo.feeNext === 0)
+    ) {
+      addFactor(
+        "t22-transfer-fee-mutable",
+        "medium",
+        6,
+        "Mutable Token-2022 Transfer Fee Authority",
+        `Fee config authority ${safeAuthPrefix(feeConfigAuth)}... can change transfer fee rates or maximum fees in future epochs.`
+      );
+    }
+
+    const scaledExt = findExtensionByNameOrTypeId(extensions, "ScaledUiAmount", 25);
+    const scaled =
+      ext.scaledUiAmount || (scaledExt?.data && "multiplier" in scaledExt.data ? scaledExt.data : null);
+    if (scaled) {
+      const effMult = effectiveScaledMultiplier(scaled, effectiveNowSec);
+      if (scaled.authority != null) {
+        addFactor(
+          "t22-scaled-ui-amount",
+          "medium",
+          isRegulatedRwa ? 5 : 10,
+          isRegulatedRwa
+            ? `Token-2022 Scaled UI Amount (${effMult}x · Regulated RWA Corporate Actions)`
+            : `Token-2022 Scaled UI Amount (multiplier ${effMult}x, live authority)`,
+          `Authority ${String(scaled.authority).slice(0, 8)}... can rescale displayed balances independently of raw token amounts.`
+        );
+      } else if (effMult !== 1) {
+        addFactor(
+          "t22-scaled-ui-amount",
+          "low",
+          4,
+          `Token-2022 Scaled UI Amount (${effMult}x, immutable)`,
+          `UI amounts are permanently scaled by ${effMult}x relative to raw on-chain units.`
+        );
+      }
+      const effTsRaw = scaled.newMultiplierEffectiveTimestamp;
+      if (
+        effTsRaw != null &&
+        /^-?\d+$/.test(String(effTsRaw)) &&
+        BigInt(String(effTsRaw)) > nowBig &&
+        typeof scaled.newMultiplier === "number" &&
+        Number.isFinite(scaled.newMultiplier) &&
+        scaled.newMultiplier !== scaled.multiplier
+      ) {
+        addFactor(
+          "t22-scaled-ui-pending-change",
+          isRegulatedRwa ? "low" : "high",
+          isRegulatedRwa ? 2 : 12,
+          `Scheduled Scaled UI Multiplier Change (${scaled.multiplier}x -> ${scaled.newMultiplier}x)`,
+          `Displayed balance multiplier is scheduled to change at Unix timestamp ${effTsRaw}.`
+        );
+      }
+    }
+
+    const interestExt = findExtensionByNameOrTypeId(extensions, "InterestBearingConfig", 10);
+    const interest = ext.interestBearing || (interestExt?.data && "currentRateBps" in interestExt.data ? interestExt.data : null);
+    if (interest && (interest.rateAuthority != null || Number(interest.currentRateBps || 0) !== 0)) {
+      addFactor(
+        "t22-interest-bearing",
+        "low",
+        4,
+        `Token-2022 InterestBearingConfig (${interest.currentRateBps ?? 0} bps)`,
+        "UI balances continuously accrue interest independently of raw ledger balances."
+      );
+    }
+
+    const confMintExt = findExtensionByNameOrTypeId(extensions, "ConfidentialTransferMint", 4);
+    const confFeeExt = findExtensionByNameOrTypeId(extensions, "ConfidentialTransferFeeConfig", 16);
+    const confMbExt = findExtensionByNameOrTypeId(extensions, "ConfidentialMintBurn", 24);
+    const ct = ext.confidentialTransfer && typeof ext.confidentialTransfer === "object" ? ext.confidentialTransfer : null;
+    const conf = (ct || confMintExt || confFeeExt || confMbExt)
+      ? {
+          authority: ct?.authority ?? confMintExt?.data?.authority ?? null,
+          feeAuthority: ct?.feeAuthority ?? confFeeExt?.data?.authority ?? null,
+          auditorElgamalPubkey: ct?.auditorElgamalPubkey ?? confMintExt?.data?.auditorElgamalPubkey ?? null,
+          autoApproveNewAccounts: ct?.autoApproveNewAccounts === true || confMintExt?.data?.autoApproveNewAccounts === true,
+          hasConfidentialMintBurn: Boolean(ct?.hasConfidentialMintBurn || confMbExt),
+          hasConfidentialTransferFee: Boolean(ct?.hasConfidentialTransferFee || confFeeExt)
+        }
+      : null;
+    if (conf && !isRegulatedIssuer) {
+      const confActive = Boolean(conf.authority || conf.feeAuthority || conf.auditorElgamalPubkey || conf.autoApproveNewAccounts === true || conf.hasConfidentialMintBurn || conf.hasConfidentialTransferFee);
+      if (confActive) {
+        addFactor(
+          "t22-confidential-transfer",
+          "medium",
+          6,
+          "Token-2022 Confidential Transfer Enabled",
+          "Encrypted balances/transfers reduce public holder & flow auditability."
+        );
+      }
+    }
+
+    const permBurnExt = findExtensionByNameOrTypeId(extensions, "PermissionedBurn", 28);
+    const permBurnAuthVal = nonEmptyStr(ext.permissionedBurnAuthority, permBurnExt?.data?.authority);
+    if (permBurnAuthVal && !isRegulatedIssuer) {
+      addFactor(
+        "t22-permissioned-burn",
+        "medium",
+        8,
+        "Token-2022 PermissionedBurn Authority Live",
+        `Authority ${safeAuthPrefix(permBurnAuthVal)}... controls token burning permissions.`
+      );
+    }
+
+    // GUARD-1: Token-2022 Group/Member mutable or external pointer
+    if (!isRegulatedIssuer && (latent.bits.groupPtr || latent.bits.groupMemberPtr || latent.bits.groupUpdate || latent.bits.metadataPtr)) {
+      addFactor(
+        "t22-group-mutable-or-external",
+        "medium",
+        8,
+        "Mutable or External Token-2022 Group/Metadata Pointer",
+        "Mint retains live Group/Member or external MetadataPointer authority."
+      );
+    }
+
+    // R-01 + R-25: Latent authority scoring (Token-2022 dormant controls)
+    if (!latent.exempt && (latent.t22ExtCount >= 2 || (latent.t22ExtCount >= 1 && latent.pairHardBlock))) {
+      addFactor(
+        "t22-latent-authorities",
+        latent.hardBlock ? "critical" : "medium",
+        Math.max(latent.weighted, latent.pairHardBlock ? 6 : 0),
+        `Multiple Latent Control Authorities (${latent.effectiveCount} active)`,
+        `Mint retains ${latent.effectiveCount} live control authorities (${latent.effectiveKeys.join(", ")}) that can activate post-launch traps.`
+      );
+    }
+
+    const unknownExtCount = Math.max(Number(ext.unknownExtensionCount || 0) || 0, countUnknownExtensions(extensions));
+    if (unknownExtCount > 0) {
+      addFactor(
+        "t22-unknown-extension",
+        "medium",
+        8,
+        `Unknown Token-2022 TLV Extension (${unknownExtCount})`,
+        `Mint carries ${unknownExtCount} unrecognized Token-2022 TLV extension(s) — fail-closed LIMIT until extension schema is audited.`
+      );
+    }
+  }
+
+  // 4. Top-10 Holder Concentration
+  const resolvedTop10 = resolveEffectiveTop10Pct(holders);
+  if (!isWsol && resolvedTop10 !== null) {
+    const finNonNegPct = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 105;
+    const useOwnerAgg = finNonNegPct(holders?.ownerTop10Pct);
+    const useEffective = !useOwnerAgg && finNonNegPct(holders?.effectiveTop10Pct) && (holders.verifiedProtocolVaultCount ?? 0) > 0;
+    const pct = resolvedTop10;
+    const unvPdaVal = typeof holders?.unverifiedPdaPct === "number" && Number.isFinite(holders.unverifiedPdaPct) ? holders.unverifiedPdaPct : 0;
+    const rawTop10Str = finNonNegPct(holders?.top10Pct) ? `${Math.min(100, holders.top10Pct).toFixed(2)}%` : `${pct.toFixed(2)}%`;
+    const vaultPctVal = typeof holders?.verifiedProtocolVaultPct === "number" && Number.isFinite(holders.verifiedProtocolVaultPct) ? holders.verifiedProtocolVaultPct : 0;
+    const unverifiedNote =
+      useEffective && unvPdaVal >= 20
+        ? ` Unverified off-curve PDAs (${unvPdaVal.toFixed(2)}%) are NOT discounted.`
+        : "";
+    const detailBase = useEffective
+      ? `Raw top-10 is ${rawTop10Str}, of which ${vaultPctVal.toFixed(2)}% sits in ${holders.verifiedProtocolVaultCount} verified protocol PDA vault(s); effective non-protocol concentration is ${pct.toFixed(2)}%.${unverifiedNote}`
+      : null;
+
+    if (pct >= 60) {
+      addFactor(
+        "concentration-extreme",
+        isRegulatedIssuer ? "medium" : "high",
+        isRegulatedIssuer ? 8 : 18,
+        useEffective ? `High Effective Top-10 Concentration (${pct.toFixed(2)}%)` : `High Top-10 Concentration (${pct.toFixed(2)}%)`,
+        detailBase || (isRegulatedIssuer
+          ? `Top 10 accounts hold ${pct.toFixed(2)}% of supply (${holders.sourceLabel}) — typical for regulated issuer custody/AP treasury vaults.`
+          : `Top 10 accounts hold ${pct.toFixed(2)}% of supply (${holders.sourceLabel}). Check whether large wallets are exchange/DAO/vesting vaults.`)
+      );
+    } else if (pct >= 40) {
+      addFactor(
+        "concentration-elevated",
+        "medium",
+        isRegulatedIssuer ? 6 : 12,
+        useEffective ? `Elevated Effective Top-10 Concentration (${pct.toFixed(2)}%)` : `Elevated Top-10 Concentration (${pct.toFixed(2)}%)`,
+        detailBase || `Top 10 accounts control ${pct.toFixed(2)}% of total supply (${holders.sourceLabel}).`
+      );
+    } else if (pct >= 25) {
+      addFactor(
+        "concentration-moderate",
+        "low",
+        isRegulatedIssuer ? 3 : 5,
+        useEffective ? `Moderate Effective Top-10 Concentration (${pct.toFixed(2)}%)` : `Moderate Top-10 Concentration (${pct.toFixed(2)}%)`,
+        detailBase || `Top 10 accounts hold ${pct.toFixed(2)}% of supply (${holders.sourceLabel}).`
+      );
+    } else {
+      addFactor(
+        "concentration-healthy",
+        "info",
+        0,
+        useEffective ? `Distributed Effective Top-10 Holders (${pct.toFixed(2)}%)` : `Distributed Top-10 Holders (${pct.toFixed(2)}%)`,
+        detailBase || `Top 10 concentration is ${pct.toFixed(2)}% (${holders.sourceLabel}).`
+      );
+    }
+  }
+
+  // 5. Pool Liquidity Depth
+  const poolsUnfetched = pools.totalLiquidityUsd === null && pools.poolCount === null;
+  const totalLiq = posFinOrZero(pools.totalLiquidityUsd);
+  const topLiq = posFinOrZero(pools.topPoolLiquidityUsd);
+  const hasExplicitMajorLiq = pools.majorQuoteLiquidityUsd !== undefined && pools.majorQuoteLiquidityUsd !== null;
+  const hasExplicitTopLiq = pools.topPoolLiquidityUsd !== undefined && pools.topPoolLiquidityUsd !== null;
+  const zeroRealMajorLiq = Boolean(
+    (pools.majorQuotePoolCount === 0 && (posFinOrZero(pools.poolCount) > 0 || totalLiq > 0 || topLiq === 0)) ||
+    (hasExplicitMajorLiq && posFinOrZero(pools.majorQuoteLiquidityUsd) <= 0 && (posFinOrZero(pools.poolCount) > 0 || totalLiq > 0)) ||
+    (pools.majorQuotePoolCount > 0 && hasExplicitTopLiq && topLiq <= 0 && totalLiq > 0)
+  );
+  if (poolsUnfetched) {
+    // Mint-only check without DEX payload: do not falsely claim zero liquidity.
+  } else if (totalLiq <= 0 || zeroRealMajorLiq) {
+    addFactor(
+      "liquidity-none",
+      "critical",
+      30,
+      "No Indexed Solana DEX Liquidity",
+      "No active Solana DEX liquidity pools found on DexScreener."
+    );
+  } else if (topLiq < 25000) {
+    addFactor(
+      "liquidity-thin",
+      "high",
+      24,
+      `Thin Top Pool Depth ($${formatUsdInt(topLiq)})`,
+      "Deepest pool has under $25K liquidity — even small trades suffer heavy slippage."
+    );
+  } else if (topLiq < 100000) {
+    addFactor(
+      "liquidity-shallow",
+      "medium",
+      14,
+      `Shallow Top Pool Depth ($${formatUsdInt(topLiq)})`,
+      "Deepest single pool is below $100K; $10K swaps require aggregator routing."
+    );
+  } else if (topLiq < 500000) {
+    addFactor(
+      "liquidity-mid",
+      "low",
+      6,
+      `Moderate Pool Depth ($${formatUsdInt(topLiq)})`,
+      "Usable for retail sizes; monitor slippage above $10K."
+    );
+  } else {
+    addFactor(
+      "liquidity-deep",
+      "info",
+      0,
+      `Deep DEX Liquidity ($${formatUsdInt(totalLiq)} total)`,
+      `Deepest single pool holds $${formatUsdInt(topLiq)} across ${pools.poolCount} active Solana pools.`
+    );
+  }
+
+  // 5b. LP Safety (EV-03 / EV-06 / EV-25: monotonic unlocked-share scoring + blue-chip/CLMM guards)
+  const lpNorm = normalizeLpMetrics(lpSafety, topLiq);
+  const lpExempt = isLpSafetyExempt({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm });
+  if (!lpExempt && lpNorm && lpNorm.unlockedPct > 20 && lpNorm.riskDelta > 0) {
+    const isFullUnlocked = lpNorm.unlockedPct > 70;
+    const sev = (isFullUnlocked || (!lpNorm.isAggregateOnly && (lpNorm.top1LpPct >= 50 || lpNorm.top3LpPct >= 70 || lpNorm.top5LpPct >= 80))) ? "high" : "medium";
+    addFactor(
+      isFullUnlocked ? "lp-unlocked" : "lp-partial-unlocked",
+      sev,
+      lpNorm.riskDelta,
+      isFullUnlocked
+        ? `Unlocked Liquidity Pool (${lpNorm.unlockedPct.toFixed(1)}% Unlocked)`
+        : `Partially Unlocked Liquidity Pool (${lpNorm.unlockedPct.toFixed(1)}% Unlocked)`,
+      lpNorm.summary || "Significant LP token share remains unlocked and withdrawable."
+    );
+  }
+
+  // 5c. Volume Provenance (EV-18: 0-pt LIMIT floor when 24h DEX volume is zero or dust)
+  const volProv = evaluateVolumeProvenance(pools, mintInfo);
+  if (volProv.isVolumeUnproven) {
+    addFactor(
+      "volume-unproven",
+      "medium",
+      0,
+      `Unproven 24h Trading Volume ($${Math.round(volProv.totalVolume24hUsd)})`,
+      `DEX pools report $${Math.round(volProv.totalVolume24hUsd)} 24h volume (below $${Math.round(volProv.minProvenVolUsd)} organic floor) — LIMIT floor enforced.`
+    );
+  }
+
+  // 6. Realized $10K Round-Trip Slippage (EV-19 + W5-13: canonical multi-pool CP fallback & transient spot-arb drift calibration)
+  const isCanonicalVerified = isCanonicalBlueChipClean(mintInfo, issuer, latent);
+  const majorPoolsCount = Number(pools?.majorQuotePoolCount ?? pools?.poolCount ?? 0);
+  const deepCanonicalMultiPool = Boolean(isCanonicalVerified && totalLiq >= 250_000 && majorPoolsCount >= 2);
+  const mintFeeNow = feeCeilingBps(mintInfo).feeNow;
+  const slipWithMintFee = slippage && typeof slippage === "object"
+    ? { ...slippage, transferFeeBps: Math.max(posFinOrZero(slippage.transferFeeBps), posFinOrZero(slippage.transferFeeBpsUsed), mintFeeNow) }
+    : slippage;
+  const rawSlipMetrics = evaluateSlippageMetrics(slipWithMintFee);
+  const attenuateCpFallback = Boolean(
+    deepCanonicalMultiPool &&
+    rawSlipMetrics.validLive10k === null &&
+    rawSlipMetrics.cp10k !== null &&
+    (!rawSlipMetrics.quoteAnomaly || rawSlipMetrics.minorSpotDriftOnly)
+  );
+  const eff10k = attenuateCpFallback
+    ? Math.round(Math.max(rawSlipMetrics.cpFloor, rawSlipMetrics.minFeeRtBps || 0) * 100) / 100
+    : rawSlipMetrics.effective10kRoundTripBps;
+  const slipMetrics = attenuateCpFallback
+    ? { ...rawSlipMetrics, effective10kRoundTripBps: eff10k }
+    : rawSlipMetrics;
+  if (slipMetrics.quoteAnomaly) {
+    const isBenignCanonicalDrift = Boolean(deepCanonicalMultiPool && slipMetrics.minorSpotDriftOnly);
+    addFactor(
+      "slippage-route-mismatch",
+      isBenignCanonicalDrift ? "medium" : "high",
+      isBenignCanonicalDrift ? 0 : 12,
+      isBenignCanonicalDrift ? "Transient Cross-Venue Spot-Arb Drift" : "Anomalous Negative Live Quote",
+      isBenignCanonicalDrift
+        ? "Sub-5 bps cross-venue spot drift between buy/sell Jupiter quotes on deep canonical pools; LIMIT floor enforced without false BLOCK."
+        : "Live DEX quote reported negative round-trip slippage; conservatively reverted to constant-product depth with LIMIT floor."
+    );
+  }
+  if (eff10k !== null) {
+    const totalSlipPts = computeSlippageScorePoints(eff10k);
+    if (slipMetrics.routeMismatch && !slipMetrics.quoteAnomaly && totalSlipPts >= 20) {
+      const mismatchPts = Math.floor(totalSlipPts * 0.4);
+      const severePts = totalSlipPts - mismatchPts;
+      addFactor(
+        "slippage-route-mismatch",
+        "high",
+        mismatchPts,
+        `Liquidity Cliff / Route Mismatch (CP ${Math.round(slipMetrics.cp10k || 0)} bps vs Live ${Math.round(slipMetrics.validLive10k || 0)} bps)`,
+        `Live quote disagrees sharply with constant-product depth; continuous floor (${eff10k.toFixed(1)} bps) applied.`
+      );
+      addFactor(
+        "slippage-severe",
+        "high",
+        severePts,
+        `Severe $10K Round-Trip Slippage (${eff10k.toFixed(1)} bps)`,
+        "Effective $10K round-trip exit cost exceeds 500 bps."
+      );
+    } else if (eff10k >= 500) {
+      addFactor(
+        "slippage-severe",
+        "high",
+        totalSlipPts,
+        `Severe $10K Round-Trip Slippage (${eff10k.toFixed(1)} bps)`,
+        "Buying and immediately selling $10K loses over 5% to slippage/fees."
+      );
+    } else if (eff10k >= 200) {
+      addFactor(
+        "slippage-high",
+        "medium",
+        totalSlipPts,
+        `Elevated $10K Round-Trip Slippage (${eff10k.toFixed(1)} bps)`,
+        "Significant price impact on $10K exits; consider splitting orders."
+      );
+    } else if (eff10k > 50) {
+      addFactor(
+        "slippage-moderate",
+        "low",
+        totalSlipPts,
+        `Moderate $10K Round-Trip Slippage (${eff10k.toFixed(1)} bps)`,
+        "Normal execution cost for mid-cap Solana tokens."
+      );
+    } else if (!slipMetrics.quoteAnomaly) {
+      addFactor(
+        "slippage-tight",
+        "info",
+        0,
+        `Tight $10K Round-Trip Slippage (${eff10k.toFixed(1)} bps)`,
+        "Deep CLMM/aggregator routing keeps $10K round-trip cost under 0.50%."
+      );
+    }
+  }
+
+  // 7. Token Verification Metadata (EV-13: 3-state Jupiter status + canonical mint 429 guard)
+  const rawJupStatus = jupiterMeta?.status;
+  const jupStatus = (rawJupStatus && rawJupStatus !== "ok")
+    ? rawJupStatus
+    : (jupiterMeta?.isVerified === true ? "verified"
+        : (jupiterMeta?.unavailable || jupiterMeta == null) ? "unavailable"
+        : "unverified");
+  const jupUnavailable = jupStatus === "unavailable";
+  if (jupStatus !== "verified" && !isWsol && !isCanonicalVerified) {
+    addFactor(
+      "unverified-token",
+      "medium",
+      8,
+      jupUnavailable ? "Jupiter Verification Unavailable (Fail-Closed)" : "Unverified on Jupiter Token List",
+      jupUnavailable
+        ? "Jupiter token verification endpoint was unreachable or rate-limited; scored conservatively."
+        : "Mint is not in Jupiter's verified registry — verify contract address carefully."
+    );
+  }
+
+  // 8. Malformed Token-2022 Extension Fail-Closed Penalty
+  const isT22Core = isToken2022Mint(mintInfo);
+  const hasMalformedExtension = Boolean(isT22Core && (extensions.some((e) => Boolean(e && e.decodeError)) || hasDuplicateExtensions(extensions)));
+  if (hasMalformedExtension) {
+    const errNames = extensions.filter((e) => e && e.decodeError).map((e) => e.name).join(", ");
+    addFactor(
+      "t22-malformed-extension",
+      "critical",
+      Math.max(25, 55 - score),
+      `Malformed Token-2022 TLV Extension (${errNames})`,
+      "One or more Token-2022 TLV extensions failed canonical binary validation — fail-closed BLOCK."
+    );
+  }
+
+  // Telemetry Coverage Accounting
+  const missingTelemetry = [];
+  const degradedOptional = [];
+  if (!isWsol && resolvedTop10 === null) missingTelemetry.push("holders");
+  if (!isWsol && poolsUnfetched) missingTelemetry.push("pools");
+  if (!isWsol && jupUnavailable) {
+    if (isCanonicalVerified) degradedOptional.push("jupiter-meta");
+    else missingTelemetry.push("jupiter-meta");
+  }
+  if (!isWsol && totalLiq > 0 && eff10k === null) missingTelemetry.push("slippage");
+  if (isT22Core && (ext.transferHookProgram || resolveHookProgramId(mintInfo)) && (!transferHookProgram || transferHookProgram.error)) {
+    missingTelemetry.push("transfer-hook-program");
+  }
+  const hasClmmOrBlueChipLp = Boolean(lpExempt || lpNorm?.status === "clmm-nft-liquidity" || lpNorm?.status === "concentrated-lp");
+  if (!isWsol && !hasClmmOrBlueChipLp && totalLiq > 0 && lpSafety && lpSafety.status === "unknown") {
+    degradedOptional.push("lp-safety");
+  }
+
+  const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
+  const tier = tierFromScore(clampedScore);
+
+  const established = isEstablishedOrganicMarket({
+    mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters
+  });
+  const isYoungOrMutable = Boolean(!established && !isWsol);
+
+  return {
+    score: clampedScore,
+    tier,
+    factors,
+    activeFactorCount: factors.filter((f) => f.points > 0 || f.severity === "medium" || f.severity === "high" || f.severity === "critical").length,
+    activeRiskFlagsCount: factors.filter((f) => f.points > 0 || f.severity === "medium" || f.severity === "high" || f.severity === "critical").length,
+    effectiveConcentrationPct: resolvedTop10,
+    isRegulatedStable,
+    isRegulatedRwa,
+    isRegulatedIssuer,
+    issuerProfile: issuer,
+    isKnownLst,
+    isMatureBlueChip: established,
+    isEstablishedMarket: established,
+    isYoungOrMutable,
+    isLpExempt: lpExempt,
+    jupiterVerified: jupStatus === "verified",
+    hasMalformedExtension,
+    unknownExtensionCount: isT22Core ? Math.max(Number(ext.unknownExtensionCount || 0) || 0, countUnknownExtensions(extensions)) : 0,
+    latentControl: latent,
+    hookTrust,
+    hookUntrusted: hookTrust.untrusted,
+    feeCeiling: feeCeilingBps(mintInfo),
+    lpSafety: lpNorm || null,
+    volumeUnproven: volProv.isVolumeUnproven,
+    liquidityNone: !isWsol && !poolsUnfetched && (pools.poolCount === 0 || totalLiq === 0 || zeroRealMajorLiq),
+    effective10kRoundTripBps: eff10k,
+    routeMismatch: slipMetrics.routeMismatch,
+    quoteAnomaly: slipMetrics.quoteAnomaly,
+    liveQuoteFailed: slipMetrics.liveQuoteFailed,
+    unverifiedPdaPct: typeof holders?.unverifiedPdaPct === "number" ? holders.unverifiedPdaPct : null,
+    telemetryCoverage: {
+      complete: missingTelemetry.length === 0,
+      missing: missingTelemetry,
+      degradedOptional
+    }
+  };
+}
+
+/**
+ * Unified Node === Browser Pre-Execution Verdict Engine.
+ * Enforces all R-01..R-37 hard-block and LIMIT invariants identically across CLI, Policy Engine, Guard, and Browser.
+ */
+export function deriveExecutionVerdict({
+  risk,
+  mintInfo,
+  walletClusters = null,
+  transferHookProgram = null,
+  lpSafety = null,
+  pools = null,
+  holders = null,
+  slippage = null,
+  jupiterMeta = null,
+  trustedHookPrograms = null,
+  nowUnixSec = null
+}) {
+  const rawScore = risk?.score;
+  const invalidScore = !(typeof rawScore === "number" && Number.isFinite(rawScore) && rawScore >= 0 && rawScore <= 100);
+  const score = invalidScore ? 100 : rawScore;
+  const ext = mintInfo?.extensionSummary || {};
+  const effJupiterMeta = jupiterMeta ?? (risk?.jupiterVerified ? { isVerified: true } : null);
+  // W6: Always recompute issuer classification from mintInfo (never blindly trust stale/forged risk.issuerProfile!)
+  const issuer = classifyRegulatedIssuer(mintInfo, { jupiterMeta: effJupiterMeta });
+  const isRegulatedIssuer = Boolean(issuer.isRegulatedIssuer);
+  const isWsol = isCleanNativeWsol(mintInfo);
+
+  const latent = evaluateLatentControl(mintInfo, { jupiterMeta: effJupiterMeta });
+  const feeInfo = feeCeilingBps(mintInfo);
+  const activeFeeBps = feeInfo.feeNow;
+  const pendingFeeBps = feeInfo.feeNext;
+
+  const slipMetrics = slippage
+    ? evaluateSlippageMetrics({ ...slippage, transferFeeBps: Math.max(posFinOrZero(slippage.transferFeeBps), posFinOrZero(slippage.transferFeeBpsUsed), activeFeeBps) })
+    : null;
+  const riskEffRtNeg = typeof risk?.effective10kRoundTripBps === "number" && risk.effective10kRoundTripBps < 0;
+  const minMintFeeRt = activeFeeBps > 0 ? Math.round((1 - Math.pow(1 - Math.min(10000, activeFeeBps) / 10000, 2)) * 10000 * 100) / 100 : 0;
+  const rawEffRt10k = slipMetrics?.effective10kRoundTripBps ?? (typeof risk?.effective10kRoundTripBps === "number" && Number.isFinite(risk.effective10kRoundTripBps) && risk.effective10kRoundTripBps >= 0 ? risk.effective10kRoundTripBps : null);
+  const effRt10k = rawEffRt10k !== null && minMintFeeRt > 0 ? Math.max(rawEffRt10k, minMintFeeRt) : rawEffRt10k;
+  const effTop10 = resolveEffectiveTop10Pct(holders) ?? (typeof risk?.effectiveConcentrationPct === "number" && Number.isFinite(risk.effectiveConcentrationPct) && risk.effectiveConcentrationPct >= 0 && risk.effectiveConcentrationPct <= 105 ? Math.min(100, risk.effectiveConcentrationPct) : null);
+
+  const effLp = lpSafety ?? risk?.lpSafety ?? null;
+  const lpNorm = normalizeLpMetrics(effLp, posFinOrZero(pools?.topPoolLiquidityUsd) || null);
+  // W7: Always recompute lpExempt & established from primary inputs — never trust forged risk.isLpExempt / risk.isEstablishedMarket!
+  const lpExempt = isLpSafetyExempt({ mintInfo, pools, jupiterMeta: effJupiterMeta, issuer, latent, lpNorm });
+
+  const established = isEstablishedOrganicMarket({
+    mintInfo,
+    pools,
+    jupiterMeta: effJupiterMeta,
+    issuer,
+    latent,
+    lpNorm,
+    slipMetrics: slipMetrics || {
+      effective10kRoundTripBps: effRt10k,
+      liveQuoteFailed: Boolean(risk?.liveQuoteFailed),
+      routeMismatch: Boolean(risk?.routeMismatch),
+      quoteAnomaly: Boolean(risk?.quoteAnomaly || riskEffRtNeg)
+    },
+    walletClusters
+  });
+
+  const hardBlocks = [];
+  if (invalidScore) hardBlocks.push("invalid-risk-score");
+  const limitReasons = [];
+
+  if (walletClusters?.verdict === "CABAL_ALERT") hardBlocks.push("cabal-alert");
+
+  // R-06 / R-07 / EV-19: Liquidity & Slippage floors (sanitize non-finite / negative liquidity!)
+  const vPoolsUnfetched = Boolean(pools && pools.totalLiquidityUsd === null && pools.poolCount === null);
+  const vTotalLiq = pools ? posFinOrZero(pools.totalLiquidityUsd) : null;
+  const vTopLiq = pools ? posFinOrZero(pools.topPoolLiquidityUsd) : null;
+  const vHasExplicitMajorLiq = Boolean(pools && pools.majorQuoteLiquidityUsd !== undefined && pools.majorQuoteLiquidityUsd !== null);
+  const vHasExplicitTopLiq = Boolean(pools && pools.topPoolLiquidityUsd !== undefined && pools.topPoolLiquidityUsd !== null);
+  const vZeroMajor = Boolean(
+    pools && (
+      (pools.majorQuotePoolCount === 0 && (posFinOrZero(pools.poolCount) > 0 || vTotalLiq > 0 || vTopLiq === 0)) ||
+      (vHasExplicitMajorLiq && posFinOrZero(pools.majorQuoteLiquidityUsd) <= 0 && (posFinOrZero(pools.poolCount) > 0 || vTotalLiq > 0)) ||
+      (pools.majorQuotePoolCount > 0 && vHasExplicitTopLiq && vTopLiq <= 0 && vTotalLiq > 0)
+    )
+  );
+  if (risk?.liquidityNone || (!isWsol && pools && !vPoolsUnfetched && (pools.poolCount === 0 || vTotalLiq <= 0 || vZeroMajor))) {
+    hardBlocks.push("liquidity-none");
+  }
+  const canonicalMultiPoolCheck = Boolean(
+    isCanonicalBlueChipClean(mintInfo, issuer, latent) &&
+    Number(pools?.totalLiquidityUsd || 0) >= 250_000 &&
+    Number(pools?.majorQuotePoolCount ?? pools?.poolCount ?? 0) >= 2
+  );
+  const attenuatedNoQuoteFallback = Boolean(
+    canonicalMultiPoolCheck &&
+    slipMetrics &&
+    slipMetrics.validLive10k === null &&
+    slipMetrics.cp10k !== null &&
+    (!slipMetrics.quoteAnomaly || slipMetrics.minorSpotDriftOnly)
+  );
+  const verdictEffRt10k = attenuatedNoQuoteFallback
+    ? Math.round(Math.max(slipMetrics.cpFloor, slipMetrics.minFeeRtBps || 0) * 100) / 100
+    : effRt10k;
+  if (!isRegulatedIssuer && typeof verdictEffRt10k === "number") {
+    if (verdictEffRt10k >= 1500) hardBlocks.push("slippage-cliff");
+    else if (verdictEffRt10k >= 500) limitReasons.push("slippage-severe");
+    else if (verdictEffRt10k >= 300) limitReasons.push("slippage-high");
+  }
+  if (!isRegulatedIssuer && (risk?.routeMismatch || slipMetrics?.routeMismatch || slippage?.routeMismatch)) {
+    limitReasons.push("slippage-route-mismatch");
+  }
+  if (risk?.quoteAnomaly || riskEffRtNeg || slipMetrics?.quoteAnomaly || slippage?.quoteAnomaly) limitReasons.push("slippage-quote-anomaly");
+
+  // W5-13 / W7: Regulated issuers with active clawback/freeze/mint/scaled-UI custody MUST stay LIMIT (check extensions[] too!).
+  const regT22 = resolveT22Flags(mintInfo);
+  const hasScaledExt = Boolean(mintInfo?.extensionSummary?.scaledUiAmount || findExtensionByNameOrTypeId(mintInfo?.extensions, "ScaledUiAmount", 25));
+  if (isRegulatedIssuer && (regT22.permanentDelegate || mintInfo?.freezeAuthority || mintInfo?.mintAuthority || hasScaledExt)) {
+    limitReasons.push("regulated-issuer-custody");
+  }
+
+  // EV-02: liveQuoteFailed & COORDINATED_OBSERVATION & volume-unproven are NEVER exempted by age!
+  const isCanonicalNonMutable = isCanonicalBlueChipClean(mintInfo, issuer, latent);
+  if (!isCanonicalNonMutable && (risk?.liveQuoteFailed || slipMetrics?.liveQuoteFailed)) {
+    limitReasons.push("slippage-live-failed");
+  }
+  if (!isCanonicalNonMutable && walletClusters?.verdict === "COORDINATED_OBSERVATION") {
+    limitReasons.push("cabal-coordinated-young");
+  }
+  const volUnproven = Boolean(risk?.volumeUnproven) || evaluateVolumeProvenance(pools, mintInfo).isVolumeUnproven;
+  if (volUnproven) {
+    limitReasons.push("volume-unproven");
+  }
+
+  // EV-03 / EV-06 / R-23: Unconditional unlocked-LP enforcement (no dust-burn or partial-lock cliff!)
+  if (!lpExempt && lpNorm && lpNorm.unlockedPct > 20) {
+    const singleDominant = !lpNorm.isAggregateOnly && lpNorm.top1LpPct >= 50;
+    const groupDominant = !lpNorm.isAggregateOnly && (lpNorm.top3LpPct >= 70 || lpNorm.top5LpPct >= 80);
+    if (singleDominant) hardBlocks.push("lp-deployer-withdrawable");
+    else if (groupDominant) hardBlocks.push("lp-concentrated-withdrawable");
+    else limitReasons.push(lpNorm.unlockedPct > 70 ? "lp-unlocked" : "lp-partial-unlocked");
+  }
+
+  // EV-02 / R-04: Concentration & Unverified-PDA (only softened by multi-factor established organic market!)
+  if (!established && !isWsol) {
+    const finNonNeg = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+    const unvPdaPct = Math.max(
+      finNonNeg(walletClusters?.creatorLink?.unverifiedPdaPct),
+      finNonNeg(holders?.unverifiedPdaPct),
+      finNonNeg(risk?.unverifiedPdaPct)
+    );
+    if (unvPdaPct >= 10) hardBlocks.push("unverified-pda-young");
+    if (typeof effTop10 === "number") {
+      if (effTop10 >= 60) hardBlocks.push("concentration-extreme-young");
+      else if (effTop10 >= 45) limitReasons.push("concentration-high-young");
+    }
+  } else if (!isCanonicalNonMutable && !isWsol && typeof effTop10 === "number" && effTop10 >= 60) {
+    // Established non-canonical high concentration (e.g. GTR) stays LIMIT, never silent ALLOW
+    limitReasons.push("concentration-high-established");
+  }
+
+  // EV-08 / R-25: Base SPL + Token-2022 ALM outside isToken2022 gate!
+  if (latent.soloHardBlockKeys.includes("freeze")) hardBlocks.push("freeze-authority-active");
+  if (latent.soloHardBlockKeys.includes("mint")) hardBlocks.push("mint-authority-active");
+  if (latent.pinnedProtocolMintOnly && latent.limitFloor) limitReasons.push("mint-authority-protocol");
+
+  // Token-2022 Hard-Blocks & LIMIT Floors (W4-11/W4-12/W4-17 + W5-14 resolveT22Flags fallback)
+  if (isToken2022Mint(mintInfo)) {
+    const t22v = resolveT22Flags(mintInfo);
+    if (t22v.isNonTransferable) hardBlocks.push("t22-non-transferable");
+    if (t22v.isPaused) hardBlocks.push("t22-paused");
+    if (t22v.defaultAccountState === "Frozen") hardBlocks.push("t22-default-frozen");
+    if (t22v.permanentDelegate && !isRegulatedIssuer) hardBlocks.push("t22-permanent-delegate");
+    if ((Array.isArray(mintInfo?.extensions) && (mintInfo.extensions.some((e) => Boolean(e && e.decodeError)) || hasDuplicateExtensions(mintInfo.extensions))) || risk?.hasMalformedExtension) {
+      hardBlocks.push("t22-malformed-extension");
+    }
+    if (latent.hardBlock && (latent.t22ExtCount >= 1 || latent.pairHardBlock)) {
+      hardBlocks.push("t22-latent-authorities");
+    }
+    if (pendingFeeBps >= 500) hardBlocks.push("t22-fee-timebomb");
+    if (activeFeeBps >= 500) hardBlocks.push("t22-excessive-transfer-fee");
+
+    const activeHookId = resolveHookProgramId(mintInfo);
+    // W7: Never accept forged risk.hookTrust as trusted when transferHookProgram is absent; only reuse cached hookTrust if it is untrusted or no active hook exists!
+    const computedHookTrust = evaluateTransferHookTrust({ mintInfo, transferHookProgram, trustedHookPrograms });
+    const callerProvidedHookOverride = Boolean(transferHookProgram || trustedHookPrograms);
+    const hookTrust = (!callerProvidedHookOverride && activeHookId && risk?.hookTrust?.active === true && risk.hookTrust.programId === activeHookId && risk.hookTrust.untrusted === true)
+      ? risk.hookTrust
+      : computedHookTrust;
+    if (hookTrust.untrusted) hardBlocks.push("t22-transfer-hook-untrusted");
+    else if (hookTrust.active && !hookTrust.simulationVerified) limitReasons.push("t22-transfer-hook-active");
+
+    if (latent.limitFloor && latent.t22ExtCount >= 1) limitReasons.push("t22-latent-authorities");
+    if (!isRegulatedIssuer && (activeFeeBps > 0 || pendingFeeBps > 0)) limitReasons.push("t22-transfer-fee");
+    const scaledObj = ext.scaledUiAmount || findExtensionByNameOrTypeId(mintInfo?.extensions, "ScaledUiAmount", 25)?.data || null;
+    const hasPendingScaledFromMint = (() => {
+      if (!scaledObj || typeof scaledObj !== "object") return false;
+      const tsRaw = scaledObj.newMultiplierEffectiveTimestamp;
+      if (tsRaw == null || !/^-?\d+$/.test(String(tsRaw))) return false;
+      const tsBig = BigInt(String(tsRaw));
+      const effSec = BigInt(resolveNowUnixSec(nowUnixSec));
+      const curM = Number(scaledObj.multiplier);
+      const newM = Number(scaledObj.newMultiplier);
+      return tsBig > effSec && Number.isFinite(curM) && Number.isFinite(newM) && newM !== curM;
+    })();
+    if (!isRegulatedIssuer && (hasPendingScaledFromMint || (risk?.factors || []).some((f) => f && f.id === "t22-scaled-ui-pending-change"))) {
+      limitReasons.push("t22-scaled-ui-pending-change");
+    }
+    const unkExt = Math.max(
+      Number(risk?.unknownExtensionCount || 0) || 0,
+      Number(ext.unknownExtensionCount || 0) || 0,
+      countUnknownExtensions(mintInfo?.extensions)
+    );
+    if (unkExt > 0) limitReasons.push("t22-unknown-extension");
+  }
+
+  const roundedScore = Math.max(0, Math.min(100, Math.round(score)));
+  const uniqHardBlocks = [...new Set(hardBlocks)];
+  const uniqLimitReasons = [...new Set(limitReasons)];
+  const missingTelemetry = Array.isArray(risk?.telemetryCoverage?.missing) ? risk.telemetryCoverage.missing : [];
+  const transferTaxFloorApplied = (activeFeeBps >= TRANSFER_TAX_FLOOR_BPS || (!isRegulatedIssuer && (activeFeeBps > 0 || pendingFeeBps > 0))) && uniqHardBlocks.length === 0 && roundedScore < 50;
+  const latentFloorApplied = uniqLimitReasons.length > 0 && uniqHardBlocks.length === 0 && roundedScore < 30;
+  const coverageFloorApplied = missingTelemetry.length > 0 && uniqHardBlocks.length === 0 && roundedScore < 30 && !transferTaxFloorApplied;
+
+  const verdict =
+    uniqHardBlocks.length > 0 || roundedScore >= 50
+      ? "BLOCK"
+      : roundedScore >= 30 || transferTaxFloorApplied || latentFloorApplied || coverageFloorApplied
+        ? "LIMIT"
+        : "ALLOW";
+
+  return {
+    verdict,
+    hardBlocks: uniqHardBlocks,
+    limitReasons: uniqLimitReasons,
+    transferTaxFloorApplied,
+    latentFloorApplied,
+    coverageFloorApplied,
+    missingTelemetry,
+    activeFeeBps,
+    pendingFeeBps
+  };
+}

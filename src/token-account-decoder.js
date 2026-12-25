@@ -4,8 +4,14 @@
 // 3. SPL Transfer Hook ExtraAccountMetaList TLV binary decoder (spl-tlv-account-resolution layout)
 
 import { encodeBase58 } from "./base58.js";
+import { decodeBase64Strict } from "./core/bytes.js";
+import { isValidSolanaAddress } from "./core/base58.js";
+import { decodeExtraAccountMetaList as decodeExtraAccountMetaListCore } from "./core/mint-decoder.js";
+import { VERIFIED_PROTOCOL_REGISTRY } from "./core/program-ids.js";
 import { isOnEd25519Curve } from "./ed25519-curve.js";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "./presets.js";
+
+export { VERIFIED_PROTOCOL_REGISTRY };
 
 export const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
 
@@ -24,59 +30,7 @@ const ACCOUNT_EXTENSION_NAMES = Object.freeze({
   27: "PausableAccount"
 });
 
-// All 20 protocol addresses verified live on Solana Mainnet (Epoch 1110)
-export const VERIFIED_PROTOCOL_REGISTRY = Object.freeze({
-  signerPdas: Object.freeze({
-    "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1": Object.freeze({
-      label: "Raydium V4 Authority",
-      programId: "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
-    }),
-    "GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL": Object.freeze({
-      label: "Raydium CPMM Authority",
-      programId: "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C"
-    }),
-    "GugU1tP7doLeTw9hQP51xRJyS8Da1fWxuiy2rVrnMD2m": Object.freeze({
-      label: "Wormhole Custody",
-      programId: "wormDTUJ6AWPNvk59vGQbDvGJmqbDTdgWgAqcLBCgUb"
-    }),
-    "WLHv2UAZm6z4KyaaELi5pjdbJh6RESMva1Rnn8pJVVh": Object.freeze({
-      label: "Raydium LaunchLab Authority",
-      programId: "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj"
-    }),
-    "DdZR6zRFiUt4S5mg7AV1uKB2z1f1WzcNYCaTEEWPAuby": Object.freeze({
-      label: "Save (Solend) Main Pool Authority",
-      programId: "So1endDq2YkqhipRh3WViPa8hdiSpxWy6z3Z6tMCpAo"
-    }),
-    "9DrvZvyWh1HuAoZxvYWMvkf2XCzryCpGgHqrMjyDWpmo": Object.freeze({
-      label: "Kamino Lending Vault Authority",
-      programId: "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
-    })
-  }),
-  defiPrograms: Object.freeze({
-    "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj": "Raydium LaunchLab",
-    "So1endDq2YkqhipRh3WViPa8hdiSpxWy6z3Z6tMCpAo": "Save (Solend)",
-    "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": "Raydium AMM v4",
-    "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK": "Raydium CLMM",
-    "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C": "Raydium CPMM",
-    "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc": "Orca Whirlpool",
-    "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo": "Meteora DLMM",
-    "Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB": "Meteora Pools",
-    "24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi": "Meteora Vault",
-    "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD": "Kamino Lending",
-    "dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH": "Drift",
-    "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA": "Marginfi",
-    "voTpe3tHQ7AjQHMapgSue2HJFAh2cGsdokqN3XqmVSj": "Jupiter Vote/Locker",
-    "LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn": "Jupiter Lock",
-    "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m": "Streamflow",
-    "FEESngU3neckdwib9X3KWqdL7Mjmqk9XNp3uh5JbP4KP": "Meteora Stake2Earn"
-  }),
-  multisigPrograms: Object.freeze({
-    "SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu": "Squads v3",
-    "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf": "Squads v4",
-    "GovER5Lthms3bLBqWub97yVrMmEogzX7xNjdXpPPCVZw": "SPL Governance"
-  })
-});
-
+// VERIFIED_PROTOCOL_REGISTRY imported from ./core/program-ids.js (single source of truth).
 const EXCHANGE_LABEL_RE =
   /\b(binance|coinbase|okx|bybit|kraken|upbit|kucoin|gate|bitget|mexc|exchange|custody|hot\s+wallet|cold\s+wallet)\b/i;
 const MULTISIG_LABEL_RE = /\b(multisig|squads|governance)\b/i;
@@ -144,9 +98,12 @@ export function decodeTokenAccount(address, base64Data, ownerProgram = TOKEN_PRO
 
   const buf = Buffer.isBuffer(base64Data)
     ? base64Data
-    : base64Data instanceof Uint8Array
-      ? Buffer.from(base64Data)
-      : Buffer.from(String(base64Data ?? ""), "base64");
+    : (base64Data instanceof Uint8Array || (ArrayBuffer.isView(base64Data) && Object.prototype.toString.call(base64Data) === "[object Uint8Array]"))
+      ? Buffer.from(base64Data.buffer, base64Data.byteOffset, base64Data.byteLength)
+      : Buffer.from(decodeBase64Strict(String(base64Data ?? ""), { maxBytes: 65536 }));
+  if (buf.length > 65536) {
+    throw new Error(`Token account data exceeds 65536-byte safety cap (got ${buf.length} bytes)`);
+  }
 
   if (buf.length === MULTISIG_LEN) {
     throw new Error(`Account ${address} is 355 bytes (SPL Multisig::LEN), not a Token Account`);
@@ -186,14 +143,37 @@ export function decodeTokenAccount(address, base64Data, ownerProgram = TOKEN_PRO
       throw new Error(`Expected Token-2022 AccountType::Account (2), got ${accountType}`);
     }
     let offset = 166;
+    const MAX_ACCOUNT_TLVS = 32;
     while (offset + 4 <= buf.length) {
       const typeId = buf.readUInt16LE(offset);
       const length = buf.readUInt16LE(offset + 2);
       offset += 4;
-      if (typeId === 0) break; // Uninitialized trailing zero-padding
-      if (offset + length > buf.length) break;
+      if (typeId === 0) {
+        if (length !== 0) {
+          throw new Error(`Malformed Token-2022 account TLV: Uninitialized type 0 has non-zero length ${length}`);
+        }
+        for (let z = offset; z < buf.length; z++) {
+          if (buf[z] !== 0) {
+            throw new Error(`Malformed Token-2022 account TLV: non-zero trailing byte at offset ${z} after zero terminator`);
+          }
+        }
+        break;
+      }
+      if (extensions.length >= MAX_ACCOUNT_TLVS) {
+        throw new Error(`Token-2022 account TLV count exceeds ${MAX_ACCOUNT_TLVS}-extension safety cap`);
+      }
+      if (offset + length > buf.length) {
+        throw new Error(`Malformed Token-2022 account TLV type ${typeId}: length ${length} exceeds buffer (${buf.length - offset}B remaining)`);
+      }
       extensions.push(decodeAccountTlvExtension(typeId, buf.subarray(offset, offset + length)));
       offset += length;
+    }
+    if (offset < buf.length) {
+      for (let z = offset; z < buf.length; z++) {
+        if (buf[z] !== 0) {
+          throw new Error(`Malformed Token-2022 account TLV: non-zero trailing byte at offset ${z} (${buf.length - offset}B remainder)`);
+        }
+      }
     }
   }
 
@@ -228,13 +208,28 @@ export function decodeTokenAccount(address, base64Data, ownerProgram = TOKEN_PRO
  * verified DeFi/vesting/multisig protocol in VERIFIED_PROTOCOL_REGISTRY (e.g. Streamflow)
  * was actually invoked as a program in top-level or inner instructions.
  */
-const DIRECT_PDA_CREATE_TYPES = new Set(["createAccount", "createAccountWithSeed"]);
+const DIRECT_PDA_CREATE_TYPES = new Set(["createAccount"]);
 const TOKEN_INIT_TYPES = new Set(["initializeAccount", "initializeAccount2", "initializeAccount3"]);
+
+export function isCancelableOrRevocableHolder(h) {
+  if (!h || typeof h !== "object") return false;
+  return Boolean(
+    h.cancelable === true ||
+    h.cancellable === true ||
+    h.revocable === true ||
+    h.cancelableBySender === true ||
+    h.cancelableByRecipient === true ||
+    h.withdrawable === true ||
+    h.mutable === true ||
+    Boolean(h.cancelAuthority) ||
+    Boolean(h.withdrawAuthority)
+  );
+}
 
 export function extractVerifiedProtocolFromTx(tx, targetPda) {
   if (!tx || typeof tx !== "object") return null;
   if (!tx.meta || tx.meta.err !== null) return null;
-  if (typeof targetPda !== "string" || targetPda.length < 32) return null;
+  if (typeof targetPda !== "string" || !isValidSolanaAddress(targetPda)) return null;
   try {
     if (isOnEd25519Curve(targetPda)) return null;
   } catch {
@@ -246,7 +241,7 @@ export function extractVerifiedProtocolFromTx(tx, targetPda) {
   if (topIxs.length === 0) return null;
 
   const keys = Array.isArray(msg?.accountKeys)
-    ? msg.accountKeys.map((k) => (typeof k === "string" ? k : k?.pubkey)).filter(Boolean)
+    ? msg.accountKeys.map((k) => (typeof k === "string" ? k : k?.pubkey ?? null))
     : [];
   const loaded = tx.meta?.loadedAddresses;
   if (loaded) {
@@ -255,12 +250,24 @@ export function extractVerifiedProtocolFromTx(tx, targetPda) {
   }
 
   const innerByIndex = new Map();
+  const allInners = [];
   for (const grp of Array.isArray(tx.meta?.innerInstructions) ? tx.meta.innerInstructions : []) {
-    if (typeof grp?.index === "number") innerByIndex.set(grp.index, grp.instructions || []);
+    if (grp && typeof grp.index === "number" && Array.isArray(grp.instructions)) {
+      const list = grp.instructions.filter((x) => x && typeof x === "object");
+      innerByIndex.set(grp.index, list);
+      for (const inIx of list) allInners.push(inIx);
+    }
   }
 
-  const resolvePid = (ix) =>
-    ix?.programId || (typeof ix?.programIdIndex === "number" ? keys[ix.programIdIndex] : null) || null;
+  const resolvePid = (ix) => {
+    if (!ix || typeof ix !== "object") return null;
+    if (ix.programId) return ix.programId;
+    if (typeof ix.programIdIndex === "number") return keys[ix.programIdIndex] || null;
+    if (ix.program === "system") return SYSTEM_PROGRAM_ID;
+    if (ix.program === "spl-token") return TOKEN_PROGRAM_ID;
+    if (ix.program === "spl-token-2022") return TOKEN_2022_PROGRAM_ID;
+    return null;
+  };
   const resolveAccounts = (ix) => {
     const rawAccs = Array.isArray(ix?.accounts)
       ? ix.accounts
@@ -272,6 +279,31 @@ export function extractVerifiedProtocolFromTx(tx, targetPda) {
       .filter(Boolean);
   };
 
+  const isHostileTokenOp = (tIx, allowOmittedOwner = false) => {
+    const tPid = resolvePid(tIx);
+    if (tPid !== TOKEN_PROGRAM_ID && tPid !== TOKEN_2022_PROGRAM_ID) return false;
+    const pType = tIx?.parsed?.type;
+    const pInfo = tIx?.parsed?.info || {};
+    if (!pType) {
+      return resolveAccounts(tIx).includes(targetPda);
+    }
+    if (TOKEN_INIT_TYPES.has(pType) && pInfo.account === targetPda) {
+      if (!pInfo.owner) return !allowOmittedOwner;
+      return pInfo.owner !== targetPda && !Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, pInfo.owner);
+    }
+    if (pType === "setAuthority" && pInfo.account === targetPda) {
+      const newAuth = pInfo.newAuthority;
+      if (newAuth && newAuth !== targetPda && !Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, newAuth)) {
+        return true;
+      }
+    }
+    if (pType === "closeAccount" && pInfo.account === targetPda) {
+      return true;
+    }
+    return false;
+  };
+  if (topIxs.some((tIx) => tIx && typeof tIx === "object" && isHostileTokenOp(tIx, false))) return null;
+
   for (let idx = 0; idx < topIxs.length; idx++) {
     const ix = topIxs[idx];
     const pid = resolvePid(ix);
@@ -281,6 +313,8 @@ export function extractVerifiedProtocolFromTx(tx, targetPda) {
     if (!topAccounts.includes(targetPda)) continue;
 
     const frameInners = innerByIndex.get(idx) || [];
+    const frameInnerSet = new Set(frameInners);
+    if (allInners.some((inIx) => isHostileTokenOp(inIx, frameInnerSet.has(inIx)))) continue;
     const directCreatedTarget = frameInners.some((inIx) => {
       if (inIx?.stackHeight != null && inIx.stackHeight !== 2) return false;
       if (resolvePid(inIx) !== SYSTEM_PROGRAM_ID) return false;
@@ -292,17 +326,6 @@ export function extractVerifiedProtocolFromTx(tx, targetPda) {
       return true;
     });
     if (!directCreatedTarget) continue;
-
-    const badInitOwner = frameInners.some((inIx) => {
-      const inPid = resolvePid(inIx);
-      if (inPid !== TOKEN_PROGRAM_ID && inPid !== TOKEN_2022_PROGRAM_ID) return false;
-      const pType = inIx?.parsed?.type;
-      const pInfo = inIx?.parsed?.info || {};
-      if (!pType || !TOKEN_INIT_TYPES.has(pType) || pInfo.account !== targetPda) return false;
-      if (!pInfo.owner) return false;
-      return pInfo.owner !== targetPda && !Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, pInfo.owner);
-    });
-    if (badInitOwner) continue;
 
     return {
       programId: pid,
@@ -326,6 +349,16 @@ export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = n
     };
   }
 
+  if (!isValidSolanaAddress(owner)) {
+    return {
+      ownerType: "unknown",
+      ownerOnCurve: null,
+      pdaKind: null,
+      pdaControllerProgram: null,
+      pdaControllerLabel: null,
+      isKnownProtocolOrExchange: false
+    };
+  }
   const label = typeof knownLabel === "string" ? knownLabel : "";
   const onCurve = isOnEd25519Curve(owner);
 
@@ -373,7 +406,7 @@ export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = n
   // 3a. multisig-pda FIRST
   const isKnownMultisigProg =
     pdaControllerProgram != null && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.multisigPrograms, pdaControllerProgram);
-  if (isKnownMultisigProg || MULTISIG_LABEL_RE.test(label)) {
+  if (isKnownMultisigProg) {
     return {
       ownerType: "multisig-pda",
       ownerOnCurve: false,
@@ -389,7 +422,7 @@ export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = n
     pdaControllerProgram != null && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, pdaControllerProgram);
   const labelIsProtocol = !TEAM_EXCLUDE_RE.test(label) && PROTOCOL_LABEL_RE.test(label);
 
-  if (signerEntry != null || isKnownDefiProg || labelIsProtocol) {
+  if (signerEntry != null || isKnownDefiProg) {
     return {
       ownerType: "verified-protocol-pda",
       ownerOnCurve: false,
@@ -431,111 +464,27 @@ function isAllZero(buf, start, end) {
  * Zero padding bytes between outer TLV entries: [8B ArrayDiscriminator][4B u32 LE length][value].
  * Inside ExecuteInstruction value: [4B u32 LE count][count * 35B ExtraAccountMeta].
  */
-export function decodeExtraAccountMetaList(
-  base64OrBuffer,
-  { pda = null, bump = null, owner = null, hookProgramId = null } = {}
-) {
-  const base = {
-    pda,
-    bump,
-    exists: false,
-    owner: null,
-    ownerMatchesHook: false,
-    dataBytes: 0,
-    executeEntryFound: false,
-    extraAccountCount: 0,
-    staticAccountCount: 0,
-    dynamicPdaCount: 0,
-    externalPdaCount: 0,
-    pubkeyDataCount: 0,
-    writableCount: 0,
-    signerCount: 0,
-    staticPubkeys: [],
-    decodeError: null
-  };
+export function decodeExtraAccountMetaList(base64OrBuffer, opts = {}) {
+  return decodeExtraAccountMetaListCore(base64OrBuffer, opts);
+}
 
-  if (base64OrBuffer == null) return base;
-
-  const buf = Buffer.isBuffer(base64OrBuffer)
-    ? base64OrBuffer
-    : base64OrBuffer instanceof Uint8Array
-      ? Buffer.from(base64OrBuffer)
-      : Buffer.from(String(base64OrBuffer), "base64");
-
-  const out = {
-    ...base,
-    exists: true,
-    owner,
-    ownerMatchesHook: Boolean(owner && hookProgramId && owner === hookProgramId),
-    dataBytes: buf.length
-  };
-
-  let offset = 0;
-  while (offset < buf.length) {
-    if (offset + 8 > buf.length) {
-      if (!isAllZero(buf, offset, buf.length)) {
-        out.decodeError = "Truncated trailing TLV discriminator";
-      }
-      break;
-    }
-    if (isAllZero(buf, offset, offset + 8)) {
-      break;
-    }
-    if (offset + 12 > buf.length) {
-      out.decodeError = "Truncated TLV header";
-      break;
-    }
-
-    const isExecute = bytesEqual(buf, offset, EXECUTE_DISCRIMINATOR);
-    const tlvLength = buf.readUInt32LE(offset + 8);
-    const valueStart = offset + 12;
-    if (valueStart + tlvLength > buf.length) {
-      out.decodeError = "TLV entry exceeds account length";
-      break;
-    }
-
-    if (isExecute) {
-      out.executeEntryFound = true;
-      if (tlvLength < 4) {
-        out.decodeError = "ExecuteInstruction TLV value too short for ListView count";
-        break;
-      }
-      const count = buf.readUInt32LE(valueStart);
-      const maxFitting = Math.floor((tlvLength - 4) / 35);
-      if (count > maxFitting) {
-        out.decodeError = `ExtraAccountMeta count ${count} exceeds TLV capacity (${maxFitting})`;
-        break;
-      }
-
-      for (let i = 0; i < count; i++) {
-        const entryOff = valueStart + 4 + i * 35;
-        const disc = buf.readUInt8(entryOff);
-        const isSigner = buf.readUInt8(entryOff + 33) !== 0;
-        const isWritable = buf.readUInt8(entryOff + 34) !== 0;
-
-        if (disc === 0) {
-          out.staticAccountCount += 1;
-          out.staticPubkeys.push(encodeBase58(buf.subarray(entryOff + 1, entryOff + 33)));
-        } else if (disc === 1) {
-          out.dynamicPdaCount += 1;
-        } else if (disc === 2) {
-          out.pubkeyDataCount += 1;
-        } else if (disc >= 128) {
-          out.externalPdaCount += 1;
-        } else {
-          out.decodeError = `Unknown ExtraAccountMeta discriminator ${disc} at index ${i}`;
-          break;
-        }
-
-        out.extraAccountCount += 1;
-        if (isSigner) out.signerCount += 1;
-        if (isWritable) out.writableCount += 1;
-      }
-      break;
-    }
-
-    offset = valueStart + tlvLength;
+export function isRegistryVerifiedProtocolPda(holder) {
+  if (!holder || typeof holder !== "object" || holder.ownerType !== "verified-protocol-pda") return false;
+  if (holder.ownerOnCurve === true) return false;
+  if (isCancelableOrRevocableHolder(holder)) return false;
+  const ownerCands = [holder.owner, holder.wallet].filter((v) => v !== undefined && v !== null && v !== "");
+  const cands = ownerCands.length > 0
+    ? ownerCands
+    : [holder.address].filter((v) => v !== undefined && v !== null && v !== "");
+  if (cands.length === 0) return false;
+  const firstAddr = cands[0];
+  for (const a of cands) {
+    if (typeof a !== "string" || !isValidSolanaAddress(a)) return false;
+    if (isOnEd25519Curve(a)) return false;
   }
-
-  return out;
+  if (holder.owner && holder.wallet && holder.owner !== holder.wallet) return false;
+  const prog = holder.pdaControllerProgram || null;
+  if (prog && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, prog)) return true;
+  if (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, firstAddr)) return true;
+  return false;
 }

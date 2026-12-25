@@ -10,10 +10,10 @@
 
   var RECEIPT_WIDTH = 1200;
   var RECEIPT_HEIGHT = 630;
-  var SITE_URL = "https://newgodev.github.io/solscope/";
-  var SITE_LABEL = "newgodev.github.io/solscope/";
-  var TONES = { ok: "#14f195", warn: "#f59e0b", danger: "#f43f5e", unknown: "#94a3b8" };
-  var VERDICT_TONE = { ALLOW: "ok", SAFE: "ok", LIMIT: "warn", WARN: "warn", POLICY_WARN: "warn", BLOCK: "danger", DRAINER_BLOCK: "danger", POLICY_DENY: "danger", REJECTED: "danger" };
+  var SITE_URL = "https://solanasolscope.com/";
+  var SITE_LABEL = "solanasolscope.com";
+  var TONES = Object.assign(Object.create(null), { ok: "#14f195", warn: "#f59e0b", danger: "#f43f5e", unknown: "#94a3b8" });
+  var VERDICT_TONE = Object.assign(Object.create(null), { ALLOW: "ok", SAFE: "ok", LIMIT: "warn", WARN: "warn", POLICY_WARN: "warn", BLOCK: "danger", DRAINER_BLOCK: "danger", POLICY_DENY: "danger", REJECTED: "danger" });
   var MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   var SANS = "Inter, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif";
 
@@ -45,7 +45,7 @@
     if (lines.length === maxLines && i < words.length) lines[maxLines - 1] = clip(lines[maxLines - 1] + " …", maxChars);
     return lines;
   }
-  function toneOf(status) { return TONES[status] ? status : "unknown"; }
+  function toneOf(status) { return typeof status === "string" && Object.prototype.hasOwnProperty.call(TONES, status) ? status : "unknown"; }
 
   /** Pure-JS deterministic SHA-256 (FIPS 180-4) so every receipt PNG is cryptographically anchored even before Tab 4 bundle export. */
   var SHA_K = [
@@ -144,9 +144,12 @@
 
   function normalize(ticketData) {
     var t = ticketData || {};
-    var cells = Array.isArray(t.cells) ? t.cells.slice(0, 4) : [];
+    var cells = Array.isArray(t.cells)
+      ? t.cells.filter(function (c) { return c && typeof c === "object"; }).slice(0, 4)
+      : [];
     while (cells.length < 4) cells.push({ label: "—", value: "UNAVAILABLE", status: "unknown", detail: "" });
-    var verdict = String(t.verdict || "BLOCK").toUpperCase();
+    var rawVerdict = String(t.verdict || "BLOCK").trim().toUpperCase();
+    var verdict = Object.prototype.hasOwnProperty.call(VERDICT_TONE, rawVerdict) ? rawVerdict : "BLOCK";
     return {
       kind: t.kind === "tx" ? "tx" : "token",
       symbol: isSymbolLike(t.symbol) ? String(t.symbol) : clip(String(t.symbol || "TOKEN").replace(/[\x00-\x1F\x7F]/g, "").trim() || "TOKEN", 16),
@@ -156,10 +159,10 @@
       utc: String(t.utc || ""),
       modeLabel: String(t.modeLabel || (t.isFixture ? "OFFLINE FIXTURE" : "LIVE MAINNET")),
       verdict: verdict,
-      tone: VERDICT_TONE[verdict] || "unknown",
+      tone: VERDICT_TONE[verdict] || "danger",
       riskScore: typeof t.riskScore === "number" && isFinite(t.riskScore) ? Math.round(t.riskScore) : null,
       riskTier: String(t.riskTier || ""),
-      cells: cells.map(function (c) {
+      cells: cells.filter(function (c) { return c && typeof c === "object"; }).map(function (c) {
         return { label: String(c.label || ""), value: String(c.value || ""), status: toneOf(c.status), detail: String(c.detail || "") };
       }),
       bundleSha256: /^[0-9a-f]{64}$/.test(String(t.bundleSha256 || "")) ? String(t.bundleSha256) : null,
@@ -198,7 +201,14 @@
     p.push('<text x="56" y="168" font-family="' + SANS + '" font-size="' + symSize + '" font-weight="800" fill="#f8fafc">' + esc(symDisp) + "</text>");
     p.push('<text x="56" y="204" font-family="' + SANS + '" font-size="18.5" fill="#cbd5e1">' + esc(clip(t.name, 56)) + "</text>");
     p.push('<text x="56" y="238" font-family="' + MONO + '" font-size="16" fill="#7dd3fc">' + esc(t.kind === "tx" ? "FEE PAYER " : "MINT ") + esc(clip(t.mint || "n/a", 60)) + "</text>");
-    p.push('<text x="56" y="264" font-family="' + MONO + '" font-size="14" fill="#94a3b8">SLOT ' + esc(clip(t.slot, 14)) + " · UTC " + esc(clip(t.utc || "n/a", 26)) + " · " + esc(clip(t.modeLabel, 34)) + "</text>");
+    var isCachedL2Receipt = /CACHED L2/i.test(t.modeLabel) || t.cells.some(function (c) { return /\[Cached L2/i.test(c.value || ""); });
+    var modeClipLen = isCachedL2Receipt ? 48 : 34;
+    p.push('<text x="56" y="264" font-family="' + MONO + '" font-size="14" fill="' + (isCachedL2Receipt ? "#fde68a" : "#94a3b8") + '">SLOT ' + esc(clip(t.slot, 14)) + " · UTC " + esc(clip(t.utc || "n/a", 26)) + " · " + esc(clip(t.modeLabel, modeClipLen)) + "</text>");
+    if (isCachedL2Receipt) {
+      var cachedLabel = /CACHED L2/i.test(t.modeLabel) ? t.modeLabel : "CACHED L2 SNAPSHOT OVERLAY";
+      p.push('<rect x="56" y="272" width="380" height="20" rx="6" fill="#f59e0b" fill-opacity="0.16" stroke="#f59e0b" stroke-opacity="0.65" stroke-width="1"/>');
+      p.push('<text x="66" y="286" font-family="' + MONO + '" font-size="11.5" font-weight="800" fill="#fde68a" data-badge="CACHED_L2">' + esc(clip(cachedLabel, 50)) + "</text>");
+    }
 
     // Risk dial (v1.4.1: split score / /100 / tier cleanly inside r=66 inner chord so text NEVER crosses the arc)
     var cx = W - 146, cy = 196, r = 66;
@@ -217,7 +227,7 @@
     for (var i = 0; i < 4; i++) {
       var c = t.cells[i];
       var x = 56 + i * (boxW + gap);
-      var col = TONES[c.status];
+      var col = TONES[toneOf(c.status)];
       p.push('<g data-cell="' + i + '" data-status="' + c.status + '">');
       p.push('<rect x="' + x + '" y="' + boxY + '" width="' + boxW + '" height="' + boxH + '" rx="14" fill="' + col + '" fill-opacity="0.07" stroke="' + col + '" stroke-opacity="0.55" stroke-width="1.5"/>');
       p.push('<rect x="' + x + '" y="' + boxY + '" width="6" height="' + boxH + '" rx="3" fill="' + col + '"/>');

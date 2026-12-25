@@ -26,7 +26,7 @@ export function isValidMintInput(input) {
  * Normalize a batch target list (array or comma-separated string): trims, de-duplicates by resolved mint,
  * and enforces 1..MAX_BATCH_MINTS valid entries. Throws BatchInputError otherwise.
  */
-export function normalizeBatchInputs(input) {
+export function normalizeBatchInputs(input, opts = {}) {
   const raw = Array.isArray(input) ? input : typeof input === "string" ? input.split(",") : null;
   if (!raw) throw new BatchInputError("Batch requires a list of mints");
   if (raw.some((item) => typeof item !== "string")) throw new BatchInputError("Every batch entry must be a string");
@@ -35,15 +35,16 @@ export function normalizeBatchInputs(input) {
   if (entries.length > MAX_BATCH_MINTS) {
     throw new BatchInputError(`Batch accepts at most ${MAX_BATCH_MINTS} mints (got ${entries.length})`);
   }
+  const mock = Boolean(opts?.mock);
   const seen = new Set();
   const list = [];
   for (const clean of entries) {
-    if (!isValidMintInput(clean)) {
+    if (!mock && !isValidMintInput(clean)) {
       throw new BatchInputError(`Invalid Solana mint address or preset symbol: "${clean.slice(0, 64)}"`);
     }
-    const mint = resolveMintInput(clean).mint;
-    if (seen.has(mint)) continue;
-    seen.add(mint);
+    const dedupKey = mock ? (isValidMintInput(clean) ? resolveMintInput(clean).mint : clean.toUpperCase()) : resolveMintInput(clean).mint;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
     list.push(clean);
   }
   return list;
@@ -72,22 +73,26 @@ export async function mapWithConcurrency(items, limit, fn) {
  * @param {{ inspect: Function, policy?: object, rpcUrl?: string, enableLiveQuotes?: boolean, concurrency?: number }} opts
  */
 export async function runBatch(mints, opts) {
-  const inputs = normalizeBatchInputs(mints);
+  const mock = Boolean(opts?.mock);
+  const inputs = normalizeBatchInputs(mints, { mock });
   const policy = parsePolicyObject(opts.policy);
   const usePolicy = hasPolicyRules(policy);
   const concurrency = Math.max(1, Math.min(MAX_BATCH_CONCURRENCY, Math.floor(opts.concurrency || MAX_BATCH_CONCURRENCY)));
 
   const results = await mapWithConcurrency(inputs, concurrency, async (input) => {
-    const mint = resolveMintInput(input).mint;
+    const fallbackMint = isValidMintInput(input) ? resolveMintInput(input).mint : input;
     try {
       const report = await opts.inspect(input, {
         rpcUrl: opts.rpcUrl,
         enableLiveQuotes: opts.enableLiveQuotes,
+        useVerifiedL2Proofs: opts.useVerifiedL2Proofs !== false,
+        mock,
         fresh: opts.fresh
       });
+      const mint = report?.mint?.mint || report?.identity?.mint || fallbackMint;
       return { input, mint, ok: true, report, policy: usePolicy ? evaluatePolicy(report, policy) : null, error: null };
     } catch (err) {
-      return { input, mint, ok: false, report: null, policy: null, error: err?.message || String(err) };
+      return { input, mint: fallbackMint, ok: false, report: null, policy: null, error: err?.message || String(err) };
     }
   });
 

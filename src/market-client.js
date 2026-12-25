@@ -20,16 +20,34 @@ async function fetchJsonSafe(url, timeoutMs = 8000, maxRetries = 1) {
     try {
       const res = await fetch(url, {
         headers: DEFAULT_HEADERS,
+        redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs)
       });
       const latencyMs = Date.now() - t0;
-      if (res.ok) {
-        const data = await res.json();
-        return { ok: true, status: res.status, latencyMs, data, error: null };
+      if (res.status >= 300 && res.status < 400) {
+        res.body?.cancel?.().catch?.(() => {});
+        return { ok: false, status: res.status, latencyMs, data: null, error: `Blocked HTTP ${res.status} redirect` };
       }
+      if (res.ok) {
+        try {
+          const data = await res.json();
+          return { ok: true, status: res.status, latencyMs, data, error: null };
+        } catch (parseErr) {
+          return { ok: false, status: res.status, latencyMs, data: null, error: `Malformed JSON (${parseErr.message})` };
+        }
+      }
+      const raHeader = res.headers?.get?.("retry-after");
+      res.body?.cancel?.().catch?.(() => {});
       lastErr = { ok: false, status: res.status, latencyMs, data: null, error: `HTTP ${res.status}` };
       if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
-        await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+        let waitMs = 450 * (attempt + 1);
+        if (res.status === 429 && raHeader) {
+          const num = Number(raHeader);
+          const raMs = Number.isFinite(num) && num >= 0 ? num * 1000 : (Number.isFinite(Date.parse(raHeader)) ? Math.max(0, Date.parse(raHeader) - Date.now()) : null);
+          if (raMs !== null && raMs > 2000) return lastErr;
+          if (raMs !== null) waitMs = Math.min(1500, Math.max(200, raMs));
+        }
+        await new Promise((r) => setTimeout(r, waitMs));
         continue;
       }
       return lastErr;
@@ -106,7 +124,7 @@ export async function fetchDexScreenerPools(mint) {
   }
 
   const solanaPairs = res.data.pairs
-    .filter((p) => p.chainId === "solana")
+    .filter((p) => p && typeof p === "object" && p.chainId === "solana")
     .map((p) => mapDexPair(p, mint))
     .sort((a, b) => b.liquidityUsd - a.liquidityUsd);
 
@@ -241,7 +259,9 @@ export async function fetchRaydiumPools(mint) {
       feeRateBps,
       dayVolumeUsd: Number(p.day?.volume || 0),
       mintA: p.mintA?.address,
-      mintB: p.mintB?.address
+      mintB: p.mintB?.address,
+      lpMint: p.lpMint?.address || null,
+      burnPercent: typeof p.burnPercent === "number" && Number.isFinite(p.burnPercent) ? p.burnPercent : null
     };
     if (p.id) byId.set(p.id, item);
     return item;
@@ -259,22 +279,32 @@ const JUP_META_TTL_MS = 5 * 60 * 1000;
 export async function fetchJupiterTokenMeta(mint) {
   const hit = JUP_META_CACHE.get(mint);
   if (hit && Date.now() - hit.ts < JUP_META_TTL_MS) return hit.val;
+  const t0 = Date.now();
   const url = `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`;
-  let res = await fetchJsonSafe(url, 8000);
+  let res = await fetchJsonSafe(url, 4000, 0);
   if (!res.ok && res.status === 429) {
     await new Promise((r) => setTimeout(r, 650));
-    res = await fetchJsonSafe(url, 8000);
+    res = await fetchJsonSafe(url, 4000, 0);
   }
-  if (!res.ok || !Array.isArray(res.data) || res.data.length === 0) {
-    return { ok: false, token: null, latencyMs: res.latencyMs, error: res.error || "Not indexed" };
+  const totalLatencyMs = Date.now() - t0;
+  if (!res.ok) {
+    return { ok: false, status: "unavailable", unavailable: true, token: null, latencyMs: totalLatencyMs, error: res.error || `HTTP ${res.status}` };
   }
-  const exact = res.data.find((t) => t.id === mint) || null;
+  if (!Array.isArray(res.data)) {
+    return { ok: false, status: "unavailable", unavailable: true, token: null, latencyMs: totalLatencyMs, error: "Malformed Jupiter response (expected array)" };
+  }
+  if (res.data.length === 0) {
+    return { ok: false, status: "unverified", unavailable: false, token: null, latencyMs: totalLatencyMs, error: "Not indexed" };
+  }
+  const exact = res.data.find((t) => t && t.id === mint) || null;
   if (!exact) {
-    return { ok: false, token: null, latencyMs: res.latencyMs, error: "Exact mint not found" };
+    return { ok: false, status: "unverified", unavailable: false, token: null, latencyMs: totalLatencyMs, error: "Exact mint not found" };
   }
   const out = {
     ok: true,
-    latencyMs: res.latencyMs,
+    status: exact.isVerified ? "verified" : "unverified",
+    unavailable: false,
+    latencyMs: totalLatencyMs,
     token: {
       mint: exact.id,
       symbol: exact.symbol || null,
@@ -333,9 +363,66 @@ export async function fetchRugCheckHolders(mint) {
     knownType: known[h.owner]?.type || known[h.address]?.type || null
   }));
 
+  const rawMarkets = Array.isArray(res.data.markets) ? res.data.markets : [];
+  const markets = rawMarkets
+    .filter((m) => m && typeof m === "object")
+    .map((m) => {
+      const lp = m.lp && typeof m.lp === "object" ? m.lp : {};
+      const liqUsd = Number(lp.baseUSD || 0) + Number(lp.quoteUSD || 0);
+      return {
+        pubkey: m.pubkey || null,
+        programId: m.programId || m.programID || null,
+        marketType: m.marketType || null,
+        mintA: m.mintA || null,
+        mintB: m.mintB || null,
+        mintLP: m.mintLP || null,
+        liquidityUsd: Number.isFinite(liqUsd) ? liqUsd : 0,
+        lp: {
+          baseUSD: typeof lp.baseUSD === "number" && Number.isFinite(lp.baseUSD) ? lp.baseUSD : null,
+          quoteUSD: typeof lp.quoteUSD === "number" && Number.isFinite(lp.quoteUSD) ? lp.quoteUSD : null,
+          lpLockedPct: typeof lp.lpLockedPct === "number" ? lp.lpLockedPct : null,
+          lpLocked: typeof lp.lpLocked === "number" ? lp.lpLocked : null,
+          lpLockedUSD: typeof lp.lpLockedUSD === "number" ? lp.lpLockedUSD : null,
+          lpUnlocked: typeof lp.lpUnlocked === "number" ? lp.lpUnlocked : null,
+          lpBurned: typeof lp.lpBurned === "number" ? lp.lpBurned : null,
+          lpMaxSupply: typeof lp.lpMaxSupply === "number" ? lp.lpMaxSupply : null,
+          lpCurrentSupply: typeof lp.lpCurrentSupply === "number" ? lp.lpCurrentSupply : null,
+          lpTotalSupply: typeof lp.lpTotalSupply === "number" ? lp.lpTotalSupply : null,
+          holders: Array.isArray(lp.holders) ? lp.holders.slice(0, 20) : null
+        }
+      };
+    })
+    .sort((a, b) => (b.liquidityUsd || 0) - (a.liquidityUsd || 0))
+    .slice(0, 16);
+
+  const rawLockers = res.data.lockers && typeof res.data.lockers === "object" ? res.data.lockers : null;
+  const lockers = rawLockers
+    ? (Array.isArray(rawLockers) ? rawLockers.map((lk) => [null, lk]) : Object.entries(rawLockers))
+        .slice(0, 32)
+        .filter(([, lk]) => lk && typeof lk === "object")
+        .map(([key, lk]) => ({
+          ...lk,
+          pubkey: lk.pubkey || key || null,
+          address: lk.address || key || null,
+          programId: lk.programID || lk.programId || lk.ownerProgram || null,
+          ownerProgram: lk.ownerProgram || lk.programID || lk.programId || null,
+          tokenAccount: lk.tokenAccount || null,
+          owner: lk.owner || null,
+          type: lk.type || null,
+          unlockDate: lk.unlockDate ?? null,
+          usdcLocked: typeof lk.usdcLocked === "number" ? lk.usdcLocked : null
+        }))
+    : [];
+
   return {
     ok: holders.length > 0,
+    reportOk: true,
+    marketsOk: markets.length > 0,
     holders,
+    markets,
+    lockers,
+    knownAccounts: known,
+    totalMarketLiquidity: typeof res.data.totalMarketLiquidity === "number" ? res.data.totalMarketLiquidity : null,
     totalHolders: typeof res.data.totalHolders === "number" && res.data.totalHolders > 0 ? res.data.totalHolders : null,
     latencyMs: res.latencyMs,
     error: holders.length === 0 ? "RugCheck returned no topHolders for this mint" : null

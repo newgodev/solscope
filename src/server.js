@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { isValidSolanaAddress } from "./base58.js";
 import { BatchInputError, compareReports, isValidMintInput, MAX_BATCH_MINTS, runBatch } from "./compare-engine.js";
 import { inspectToken } from "./inspector.js";
-import { evaluateLazorKitGuard, GuardInputError } from "./lazorkit-guard.js";
+import { evaluateLazorKitGuard, GuardInputError, validateLazorKitGuardOpts } from "./lazorkit-guard.js";
 import { renderRiskBadgeSvg } from "./lp-verifier.js";
 import { compactReportForMcp } from "./mcp-server.js";
 import { buildAnalystBrief } from "./analyst-brief.js";
@@ -26,7 +26,9 @@ import {
   formatMarkdownReport,
   formatSarifReport,
   getPolicyPreset,
+  hasPolicyRules,
   listPolicyPresets,
+  listRejectedPolicyKeys,
   parsePolicyObject,
   POLICY_PRESET_NAMES,
   POLICY_PRESETS,
@@ -38,10 +40,13 @@ import { hasSolscanApiKey } from "./solscan-client.js";
 import { hasBirdeyeApiKey } from "./birdeye-client.js";
 import { runTrendingRadar } from "./radar-engine.js";
 import { getMintAddress } from "./report-utils.js";
-import { auditAlertSignalsCsv } from "./cluster-engine.js";
+import { RISK_FACTOR_IDS } from "./risk-engine.js";
+import { CsvAuditInputError, CsvAuditLimitError } from "./cluster-engine.js";
+import { CsvAuditBusyError, runCsvAuditIsolated } from "./csv-audit-worker.js";
 import { inspectTransaction } from "./tx-firewall.js";
 import { fetchNetworkPulse, scanTokens } from "./solscan-client.js";
 import { AgentPolicyInputError, evaluateAgentPolicyGate } from "./agent-policy-gate.js";
+import { AuditBundleInputError } from "./audit-bundle.js";
 import { runAuditBundle, summarizeAuditBundle } from "./audit-bundle-runner.js";
 import { runJudgeReplaySuite } from "./replay-suite.js";
 import { VERSION } from "./version.js";
@@ -57,6 +62,7 @@ const MAX_TX_INPUT_CHARS = 4096;
 /** v1.4.0 — explicit allowlist of files served under /live/ (docs/). Nothing else in docs/ is reachable. */
 export const LIVE_STATIC_FILES = Object.freeze([
   "index.html",
+  "live-core.js",
   "live-app.js",
   "live-styles.css",
   "receipt-card.js",
@@ -65,12 +71,45 @@ export const LIVE_STATIC_FILES = Object.freeze([
   "live-solscan-proofs.js",
   "trend-chart.js",
   "demo.mp4",
-  "deck.pdf"
+  "deck.pdf",
+  "privacy.html",
+  "manifest.webmanifest",
+  "assets/apple-touch-icon.png",
+  "assets/icon-512.png",
+  "assets/preview_mainnet_graph.png",
+  "assets/preview_tx_firewall.png"
 ]);
 
 const RPC_DISABLED_MESSAGE = "Custom RPC URL is disabled on HTTP routes; set SOLANA_RPC_URL server env instead";
 
 const VALID_SCAN_PLATFORMS = new Set(["all", "pumpfun", "raydium_launchlab", "meteora", "moonshot", "letsbonk"]);
+
+function validateHttpPolicyObject(rawPol) {
+  const proto = rawPol && typeof rawPol === "object" ? Object.getPrototypeOf(rawPol) : null;
+  if (
+    rawPol === null ||
+    typeof rawPol !== "object" ||
+    Array.isArray(rawPol) ||
+    (proto !== null && proto !== Object.prototype)
+  ) {
+    throw new HttpError(400, 'Body must include "policy": a plain JSON object');
+  }
+  const rejectedKeys = listRejectedPolicyKeys(rawPol);
+  if (rejectedKeys.length > 0) {
+    throw new HttpError(400, `Unsupported policy key(s): ${rejectedKeys.slice(0, 8).join(", ")}`);
+  }
+  const policy = parsePolicyObject(rawPol);
+  const unknownFlags = (policy.failOnFlags || []).filter(
+    (id) => !id.includes("*") && !RISK_FACTOR_IDS.includes(id)
+  );
+  if (unknownFlags.length > 0) {
+    throw new HttpError(400, `Unknown failOnFlags value(s): ${unknownFlags.slice(0, 8).join(", ")}`);
+  }
+  if (!hasPolicyRules(policy)) {
+    throw new HttpError(400, "Policy object must include at least one valid policy rule");
+  }
+  return policy;
+}
 const VALID_HISTORY_WINDOWS = new Set(["1D", "7D", "30D"]);
 
 const MIME_TYPES = {
@@ -81,7 +120,8 @@ const MIME_TYPES = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".mp4": "video/mp4",
-  ".pdf": "application/pdf"
+  ".pdf": "application/pdf",
+  ".webmanifest": "application/manifest+json; charset=utf-8"
 };
 
 const STATIC_SECURITY_HEADERS = {
@@ -118,10 +158,18 @@ export function resolvePublicPath(relPath) {
   return safePath === PUBLIC_DIR || safePath.startsWith(PUBLIC_DIR + sep) ? safePath : null;
 }
 
+const PLAIN_ERROR_SECURITY_HEADERS = {
+  "Content-Type": "text/plain; charset=utf-8",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer"
+};
+
 async function serveStatic(res, relPath) {
   const safePath = resolvePublicPath(relPath);
   if (!safePath) {
-    res.writeHead(403);
+    res.writeHead(403, PLAIN_ERROR_SECURITY_HEADERS);
     res.end("Forbidden");
     return;
   }
@@ -131,7 +179,7 @@ async function serveStatic(res, relPath) {
     res.writeHead(200, { "Content-Type": mime, ...STATIC_SECURITY_HEADERS });
     res.end(data);
   } catch {
-    res.writeHead(404);
+    res.writeHead(404, PLAIN_ERROR_SECURITY_HEADERS);
     res.end("Not Found");
   }
 }
@@ -201,13 +249,19 @@ export function readJsonBody(req, limitBytes) {
   });
 }
 
+function safePreview(value, maxLen = 64) {
+  if (typeof value === "string") return value.slice(0, maxLen);
+  if (value === null || value === undefined || typeof value !== "object") return String(value).slice(0, maxLen);
+  return Array.isArray(value) ? "[array]" : "[object]";
+}
+
 function invalidMintMessage(value) {
-  return `Invalid Solana mint address or preset symbol: "${String(value).slice(0, 64)}"`;
+  return `Invalid Solana mint address or preset symbol: "${safePreview(value, 64)}"`;
 }
 
 function upstreamStatus(err) {
   const msg = String(err?.message || "");
-  return msg.includes("Invalid Solana") || msg.includes("not found") || msg.includes("not SPL Token") ? 400 : 502;
+  return msg.includes("Invalid Solana") || msg.includes("not found") || msg.includes("not SPL Token") || msg.includes("Unknown mock fixture") || msg.includes("Unknown mock transaction preset") || /mock fixture|mock tx preset/i.test(msg) ? 400 : 502;
 }
 
 function assertNoClientRpc(source) {
@@ -278,19 +332,22 @@ export function createSolScopeServer(overrides = {}) {
       if (!VALID_SCAN_PLATFORMS.has(platform)) {
         throw new HttpError(400, `Invalid platform "${platform.slice(0, 32)}". Use: ${[...VALID_SCAN_PLATFORMS].join(", ")}`);
       }
-      const minLiquidity = Number(url.searchParams.get("minLiquidity") ?? 5000);
+      const minLiquidityRaw = url.searchParams.get("minLiquidity");
+      const minLiquidity = minLiquidityRaw !== null && minLiquidityRaw !== "" ? Number(minLiquidityRaw) : 5000;
       const maxLiquidityRaw = url.searchParams.get("maxLiquidity");
       const maxLiquidity = maxLiquidityRaw !== null && maxLiquidityRaw !== "" ? Number(maxLiquidityRaw) : null;
-      const minVolume24h = Number(url.searchParams.get("minVolume24h") ?? 10000);
+      const minVolume24hRaw = url.searchParams.get("minVolume24h");
+      const minVolume24h = minVolume24hRaw !== null && minVolume24hRaw !== "" ? Number(minVolume24hRaw) : 10000;
       const maxVolume24hRaw = url.searchParams.get("maxVolume24h");
       const maxVolume24h = maxVolume24hRaw !== null && maxVolume24hRaw !== "" ? Number(maxVolume24hRaw) : null;
-      const limit = Number(url.searchParams.get("limit") ?? 20);
+      const limitRaw = url.searchParams.get("limit");
+      const limit = limitRaw !== null && limitRaw !== "" ? Number(limitRaw) : 20;
       const mock = url.searchParams.get("mock") === "1";
       if (!Number.isFinite(minLiquidity) || minLiquidity < 0) throw new HttpError(400, "minLiquidity must be >= 0");
       if (maxLiquidity !== null && (!Number.isFinite(maxLiquidity) || maxLiquidity < 0)) throw new HttpError(400, "maxLiquidity must be >= 0");
       if (!Number.isFinite(minVolume24h) || minVolume24h < 0) throw new HttpError(400, "minVolume24h must be >= 0");
       if (maxVolume24h !== null && (!Number.isFinite(maxVolume24h) || maxVolume24h < 0)) throw new HttpError(400, "maxVolume24h must be >= 0");
-      if (!Number.isFinite(limit) || limit < 1 || limit > 30) throw new HttpError(400, "limit must be between 1 and 30");
+      if (!Number.isInteger(limit) || limit < 1 || limit > 30) throw new HttpError(400, "limit must be an integer between 1 and 30");
       try {
         return sendJson(
           res,
@@ -338,7 +395,7 @@ export function createSolScopeServer(overrides = {}) {
       const tradeUsd = rawAmt === null || rawAmt === "" ? 1000 : Number(rawAmt);
       if (!Number.isFinite(tradeUsd) || tradeUsd <= 0) throw new HttpError(400, "Invalid amountUsd");
       try {
-        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: isMockBrief });
         return sendJson(res, 200, compactReportForMcp(report, tradeUsd));
       } catch (err) {
         if (err instanceof GuardInputError) throw new HttpError(400, err.message);
@@ -373,7 +430,13 @@ export function createSolScopeServer(overrides = {}) {
       const action = url.searchParams.get("action") || "swap";
       const preset = url.searchParams.get("preset") || "agent-wallet";
       try {
-        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
+        validateLazorKitGuardOpts({ amountUsd, action, preset });
+      } catch (err) {
+        if (err instanceof GuardInputError) throw new HttpError(400, err.message);
+        throw new HttpError(400, err.message);
+      }
+      try {
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: isMock });
         return sendJson(res, 200, evaluateLazorKitGuard(report, { amountUsd, action, preset }));
       } catch (err) {
         if (err instanceof GuardInputError) throw new HttpError(400, err.message);
@@ -389,7 +452,7 @@ export function createSolScopeServer(overrides = {}) {
       if (!mint.trim()) throw new HttpError(400, "Missing ?mint=<address-or-symbol> query parameter");
       if (!isMock && !isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
       try {
-        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: url.searchParams.get("mock") === "1" });
+        const report = await inspect(mint, { enableLiveQuotes: url.searchParams.get("quotes") !== "0", mock: isMock });
         return sendJson(res, 200, buildMicroscopeAlert(report));
       } catch (err) {
         throw new HttpError(upstreamStatus(err), err.message);
@@ -445,10 +508,13 @@ export function createSolScopeServer(overrides = {}) {
         const rawTx = body.tx ?? body.base64 ?? body.signature ?? "";
         if (typeof rawTx !== "string") throw new HttpError(400, "tx must be a string");
         input = rawTx.trim();
-        mock = Boolean(body.mock);
-        simulate = Boolean(body.simulate);
+        if (body.mock !== undefined && typeof body.mock !== "boolean") throw new HttpError(400, '"mock" must be a boolean');
+        if (body.simulate !== undefined && typeof body.simulate !== "boolean") throw new HttpError(400, '"simulate" must be a boolean');
+        mock = body.mock === true;
+        simulate = body.simulate === true;
       }
       if (!mock && !input) throw new HttpError(400, "Provide ?sig=<tx> or POST { tx: '<base64|sig>' }");
+      if (input.length > MAX_TX_INPUT_CHARS) throw new HttpError(400, `tx exceeds ${MAX_TX_INPUT_CHARS} characters`);
       try {
         const report = await inspectTransaction(input || "drainer", { mock, simulate });
         return sendJson(res, 200, report);
@@ -484,13 +550,29 @@ export function createSolScopeServer(overrides = {}) {
       if (req.method === "POST") {
         const body = await readJsonBody(req, BODY_LIMITS.audit);
         assertNoClientRpc(body);
+        if (body.tx !== undefined && body.tx !== null && typeof body.tx !== "string") {
+          throw new HttpError(400, "tx must be a string");
+        }
+        const isPlainObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && (Object.getPrototypeOf(v) === null || Object.getPrototypeOf(v) === Object.prototype);
+        if (body.policy !== undefined && !isPlainObj(body.policy)) {
+          throw new HttpError(400, "policy must be a plain JSON object");
+        }
+        if (body.session !== undefined && !isPlainObj(body.session)) {
+          throw new HttpError(400, "session must be a plain JSON object");
+        }
+        if (body.mock !== undefined && typeof body.mock !== "boolean") {
+          throw new HttpError(400, "mock must be a boolean");
+        }
+        if (body.partnerFixtures !== undefined && typeof body.partnerFixtures !== "boolean") {
+          throw new HttpError(400, "partnerFixtures must be a boolean");
+        }
         args = {
           mint: typeof body.mint === "string" ? body.mint : "",
-          mock: body.mock === true || body.mock === 1 || body.mock === "1",
+          mock: body.mock === true,
           tx: typeof body.tx === "string" ? body.tx : "",
-          partnerFixtures: body.partnerFixtures === true || body.partnerFixtures === 1 || body.partnerFixtures === "1",
-          policy: body.policy && typeof body.policy === "object" && !Array.isArray(body.policy) ? body.policy : {},
-          session: body.session && typeof body.session === "object" && !Array.isArray(body.session) ? body.session : {},
+          partnerFixtures: body.partnerFixtures === true,
+          policy: body.policy !== undefined ? body.policy : {},
+          session: body.session !== undefined ? body.session : {},
           detail: body.detail === "brief" ? "brief" : "full"
         };
       } else {
@@ -510,13 +592,13 @@ export function createSolScopeServer(overrides = {}) {
       if (!args.mock && !isValidMintInput(mint)) throw new HttpError(400, invalidMintMessage(mint));
       if (args.tx.length > MAX_TX_INPUT_CHARS) throw new HttpError(400, `tx exceeds ${MAX_TX_INPUT_CHARS} characters`);
       try {
-        const { bundle, verification } = await runAuditBundle({ ...args, mint }, { inspectToken: inspect });
+        const { bundle, verification } = await runAuditBundle({ ...args, mint, allowCallerPrices: false }, { inspectToken: inspect });
         const payload = args.detail === "brief"
           ? summarizeAuditBundle(bundle, verification)
           : { ...bundle, verification: { ok: verification.ok, brokenAt: verification.brokenAt } };
         return sendJson(res, 200, payload);
       } catch (err) {
-        if (err instanceof AgentPolicyInputError) throw new HttpError(400, err.message);
+        if (err instanceof AgentPolicyInputError || err instanceof AuditBundleInputError) throw new HttpError(400, err.message);
         throw new HttpError(upstreamStatus(err) === 502 && /mock fixture|Base64|too short|Trailing garbage|zero instructions/i.test(String(err.message)) ? 400 : upstreamStatus(err), err.message);
       }
     },
@@ -529,7 +611,8 @@ export function createSolScopeServer(overrides = {}) {
       const rawGateTx = body.tx ?? body.base64 ?? "";
       if (typeof rawGateTx !== "string") throw new HttpError(400, "tx must be a string");
       const input = rawGateTx.trim();
-      const mock = Boolean(body.mock);
+      if (body.mock !== undefined && typeof body.mock !== "boolean") throw new HttpError(400, '"mock" must be a boolean');
+      const mock = body.mock === true;
       if (!mock && !input) throw new HttpError(400, "Body must include tx: '<base64>' (or mock: true with a fixture preset)");
       if (input.length > MAX_TX_INPUT_CHARS) throw new HttpError(400, `tx exceeds ${MAX_TX_INPUT_CHARS} characters`);
       let report;
@@ -539,11 +622,21 @@ export function createSolScopeServer(overrides = {}) {
         throw new HttpError(400, err.message);
       }
       try {
+        const isPlainObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && (Object.getPrototypeOf(v) === null || Object.getPrototypeOf(v) === Object.prototype);
+        if (body.policy !== undefined && !isPlainObj(body.policy)) {
+          throw new HttpError(400, "policy must be a plain JSON object");
+        }
+        const rawTxBase64 = !mock && report?.source === "raw-base64" ? input : null;
         const gate = evaluateAgentPolicyGate(
           report,
-          body.policy && typeof body.policy === "object" && !Array.isArray(body.policy) ? body.policy : {},
-          body.session && typeof body.session === "object" && !Array.isArray(body.session) ? body.session : {}
+          body.policy !== undefined ? body.policy : {},
+          body.session === undefined ? {} : body.session,
+          { allowCallerPrices: false, rawTxBase64 }
         );
+        const hasMalformedSession = Array.isArray(gate.violations) && gate.violations.some((v) => v?.code === "MALFORMED_SESSION");
+        const sessionTrust = body.session === undefined
+          ? "default-empty"
+          : (isPlainObj(body.session) && !hasMalformedSession ? "caller-supplied-unverified" : "malformed");
         return sendJson(res, 200, {
           txFirewall: {
             verdict: report.verdict,
@@ -553,7 +646,7 @@ export function createSolScopeServer(overrides = {}) {
             findings: report.findings.map((f) => ({ id: f.id, severity: f.severity, title: f.title })),
             decodedOutflow: report.decodedOutflow
           },
-          gate: { ...gate, sessionTrust: body.session ? "caller-supplied-unverified" : "default-empty" }
+          gate: { ...gate, sessionTrust }
         });
       } catch (err) {
         if (err instanceof AgentPolicyInputError) throw new HttpError(400, err.message);
@@ -573,11 +666,21 @@ export function createSolScopeServer(overrides = {}) {
       if (typeof body.signalsCsv !== "string" || !body.signalsCsv.trim()) {
         throw new HttpError(400, "Body must include non-empty signalsCsv string");
       }
-      const audit = auditAlertSignalsCsv({
-        signalsCsv: body.signalsCsv,
-        tradesCsv: typeof body.tradesCsv === "string" ? body.tradesCsv : ""
-      });
-      return sendJson(res, 200, audit);
+      if (body.tradesCsv !== undefined && body.tradesCsv !== null && typeof body.tradesCsv !== "string") {
+        throw new HttpError(400, "tradesCsv must be a string when provided");
+      }
+      try {
+        const audit = await runCsvAuditIsolated({
+          signalsCsv: body.signalsCsv,
+          tradesCsv: body.tradesCsv || ""
+        });
+        return sendJson(res, 200, audit);
+      } catch (err) {
+        if (err instanceof CsvAuditLimitError || err?.name === "CsvAuditLimitError") throw new HttpError(413, err.message);
+        if (err instanceof CsvAuditInputError || err?.name === "CsvAuditInputError") throw new HttpError(400, err.message);
+        if (err instanceof CsvAuditBusyError || err?.name === "CsvAuditBusyError") throw new HttpError(429, err.message);
+        throw err;
+      }
     },
 
     "/api/compare": async (req, res, url) => {
@@ -610,7 +713,9 @@ export function createSolScopeServer(overrides = {}) {
       if (body.quotes !== undefined && typeof body.quotes !== "boolean") {
         throw new HttpError(400, '"quotes" must be a boolean');
       }
-      const policy = parsePolicyObject(body.policy);
+      const policy = Object.hasOwn(body, "policy") && body.policy !== undefined
+        ? validateHttpPolicyObject(body.policy)
+        : parsePolicyObject(null);
       const batch = await runBatch(body.mints, { inspect, policy, enableLiveQuotes: body.quotes !== false });
       return sendJson(res, 200, batch);
     },
@@ -648,23 +753,13 @@ export function createSolScopeServer(overrides = {}) {
         if (typeof body.preset !== "string" || !Object.hasOwn(POLICY_PRESETS, body.preset)) {
           throw new HttpError(
             400,
-            `Unknown policy preset "${String(body.preset).slice(0, 64)}". Valid presets: ${POLICY_PRESET_NAMES.join(", ")}`
+            `Unknown policy preset "${safePreview(body.preset, 64)}". Valid presets: ${POLICY_PRESET_NAMES.join(", ")}`
           );
         }
         presetUsed = body.preset;
         policy = parsePolicyObject(getPolicyPreset(body.preset));
       } else {
-        const rawPol = body.policy;
-        const proto = rawPol && typeof rawPol === "object" ? Object.getPrototypeOf(rawPol) : null;
-        if (
-          rawPol === null ||
-          typeof rawPol !== "object" ||
-          Array.isArray(rawPol) ||
-          (proto !== null && proto !== Object.prototype)
-        ) {
-          throw new HttpError(400, 'Body must include "policy": a plain JSON object');
-        }
-        policy = parsePolicyObject(rawPol);
+        policy = validateHttpPolicyObject(body.policy);
       }
 
       const hasReport = Object.hasOwn(body, "report") && body.report !== undefined && body.report !== null;
@@ -677,12 +772,15 @@ export function createSolScopeServer(overrides = {}) {
       if (hasReport) {
         const r = body.report;
         const validShape =
-          typeof r === "object" && !Array.isArray(r) && r.mint && typeof r.mint === "object" && r.risk && typeof r.risk === "object";
+          typeof r === "object" && !Array.isArray(r) && r.mint && typeof r.mint === "object" && !Array.isArray(r.mint) && r.risk && typeof r.risk === "object" && !Array.isArray(r.risk);
         if (!validShape) throw new HttpError(400, '"report" must be a SolScope JSON report (with "mint" and "risk")');
         report = r;
       } else {
         if (typeof body.mint !== "string" || !isValidMintInput(body.mint)) {
           throw new HttpError(400, invalidMintMessage(body.mint));
+        }
+        if (body.quotes !== undefined && typeof body.quotes !== "boolean") {
+          throw new HttpError(400, "quotes must be a boolean");
         }
         try {
           report = await inspect(body.mint, { enableLiveQuotes: body.quotes !== false });
@@ -718,7 +816,12 @@ export function createSolScopeServer(overrides = {}) {
       if (!isAllowedLocalHost(req.headers?.host)) {
         return sendJson(res, 403, { error: "Forbidden Host header (local loopback only)" });
       }
-      const url = new URL(req.url || "/", "http://localhost");
+      let url;
+      try {
+        url = new URL(req.url || "/", "http://localhost");
+      } catch {
+        throw new HttpError(400, "Malformed request URL");
+      }
       const pathname = url.pathname;
 
       // Cross-origin / cross-site CSRF & paid-quota-burn guard on all /api/* routes (except public SVG badges)
@@ -770,7 +873,7 @@ export function createSolScopeServer(overrides = {}) {
       const isStaticReadMethod = req.method === "GET" || req.method === "HEAD";
       if (pathname === "/" || pathname === "/index.html") {
         if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
-        res.writeHead(302, { Location: "/live/", "Cache-Control": "no-store" });
+        res.writeHead(302, { Location: `/live/${url.search}`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
         return res.end();
       }
       if (pathname === "/legacy" || pathname === "/legacy/" || pathname === "/legacy/index.html") {
@@ -783,7 +886,7 @@ export function createSolScopeServer(overrides = {}) {
       }
       if (pathname === "/live") {
         if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
-        res.writeHead(302, { Location: `/live/${url.search}`, "Cache-Control": "no-store" });
+        res.writeHead(302, { Location: `/live/${url.search}`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
         return res.end();
       }
       const liveName = pathname === "/live/" ? "index.html" : pathname.startsWith("/live/") ? pathname.slice("/live/".length) : null;
@@ -797,7 +900,7 @@ export function createSolScopeServer(overrides = {}) {
         return res.end(req.method === "HEAD" ? "" : body);
       }
 
-      res.writeHead(404);
+      res.writeHead(404, PLAIN_ERROR_SECURITY_HEADERS);
       res.end("Not Found");
     } catch (err) {
       if (err instanceof HttpError) {

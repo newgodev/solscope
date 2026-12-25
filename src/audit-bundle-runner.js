@@ -3,7 +3,7 @@
 // (optional) offline partner contract replay -> seal hash-linked audit bundle -> self-verify.
 
 import { evaluateAgentPolicyGate } from "./agent-policy-gate.js";
-import { buildAuditBundle, verifyAuditBundle } from "./audit-bundle.js";
+import { AuditBundleInputError, buildAuditBundle, verifyAuditBundle } from "./audit-bundle.js";
 import { inspectToken } from "./inspector.js";
 import { buildPartnerReplay, loadPartnerContractFixtures } from "./partner-contracts.js";
 import { fetchMintAccountRaw } from "./rpc-client.js";
@@ -31,9 +31,23 @@ export async function runAuditBundle(args = {}, deps = {}) {
   const inspectFn = deps.inspectToken || inspectToken;
   const mock = Boolean(args.mock);
   const mint = String(args.mint || "").trim();
-  if (!mint) throw new Error("Missing required argument: mint");
+  if (!mint) throw new AuditBundleInputError("Missing required argument: mint");
 
-  const tokenReport = await inspectFn(mint, { enableLiveQuotes: !mock && args.enableLiveQuotes !== false, mock, rpcUrl: args.rpcUrl, fresh: true });
+  const txInput = args.tx === undefined || args.tx === null ? "" : String(args.tx).trim();
+  if (!mock && txInput && isTxFixturePreset(txInput)) {
+    throw new AuditBundleInputError(`Offline tx fixture preset "${txInput}" cannot be combined with a live mainnet mint (pass mock: true for offline fixture bundles).`);
+  }
+  if (!mock && args.partnerFixtures) {
+    throw new AuditBundleInputError("Offline partnerFixtures cannot be combined with a live mainnet mint (pass mock: true for offline fixture bundles).");
+  }
+
+  const tokenReport = await inspectFn(mint, {
+    enableLiveQuotes: !mock && args.enableLiveQuotes !== false,
+    mock,
+    rpcUrl: args.rpcUrl,
+    useVerifiedL2Proofs: args.useVerifiedL2Proofs !== false,
+    fresh: true
+  });
 
   let rawMintAccount = null;
   if (!mock && !tokenReport.mockMode && tokenReport.mint?.mint) {
@@ -47,11 +61,21 @@ export async function runAuditBundle(args = {}, deps = {}) {
 
   let txReport = null;
   let policyGate = null;
-  const txInput = args.tx === undefined || args.tx === null ? "" : String(args.tx).trim();
   if (txInput) {
     const fixture = mock || isTxFixturePreset(txInput);
     txReport = await inspectTransaction(txInput, { mock: fixture, simulate: !fixture && Boolean(args.simulate), rpcUrl: args.rpcUrl });
-    policyGate = evaluateAgentPolicyGate(txReport, args.policy || {}, args.session || {});
+    const rawTxBase64 = !fixture && txReport?.source === "raw-base64" ? txInput : null;
+    policyGate = evaluateAgentPolicyGate(
+      txReport,
+      args.policy === undefined ? {} : args.policy,
+      args.session === undefined ? {} : args.session,
+      {
+        allowCallerPrices: args.allowCallerPrices === true,
+        rawTxBase64,
+        resolvedAltKeys: txReport?.resolvedAltKeys || null,
+        tokenAccountMeta: txReport?.resolvedTokenAccountMeta || null
+      }
+    );
   }
 
   const partnerReplay = args.partnerFixtures
@@ -69,6 +93,9 @@ export function summarizeAuditBundle(bundle, verification) {
     schema: bundle.schema,
     bundleSha256: bundle.bundleSha256,
     verified: Boolean(verification?.ok),
+    hashChainOk: verification?.hashChainOk ?? Boolean(verification?.ok),
+    semanticOk: verification?.semanticOk ?? Boolean(verification?.ok),
+    trustLevel: verification?.trustLevel || null,
     generatedAt: bundle.generatedAt,
     subject: bundle.subject,
     risk: { score: bundle.mintLayer.risk.score, tier: bundle.mintLayer.risk.tier, verdict: bundle.mintLayer.risk.verdict },
@@ -78,11 +105,22 @@ export function summarizeAuditBundle(bundle, verification) {
       cabal: bundle.mintLayer.tradeTicket.cabal.value,
       exitCost: bundle.mintLayer.tradeTicket.exitCost.value
     },
-    cluster: { verdict: bundle.clusterLayer.verdict, atMostEffectiveActors: bundle.clusterLayer.atMostEffectiveActors, unresolved: bundle.clusterLayer.unresolvedWallets.length },
+    cluster: {
+      verdict: bundle.clusterLayer.verdict,
+      atMostEffectiveActors: bundle.clusterLayer.atMostEffectiveActors,
+      unresolved: bundle.clusterLayer.unresolvedWallets.length,
+      sourceMode: bundle.clusterLayer.sourceMode || null,
+      provenance: bundle.clusterLayer.provenance || null
+    },
     execution: bundle.executionLayer.included
       ? {
           verdict: bundle.executionLayer.txFirewall.verdict,
           allowSign: bundle.executionLayer.txFirewall.allowSign,
+          source: bundle.executionLayer.txFirewall.source || null,
+          sourceMode: bundle.executionLayer.txFirewall.sourceMode || null,
+          mockMode: Boolean(bundle.executionLayer.txFirewall.mockMode),
+          mockPreset: bundle.executionLayer.txFirewall.mockPreset || null,
+          simulationSource: bundle.executionLayer.txFirewall.simulation?.source || null,
           rules: bundle.executionLayer.txFirewall.findings.map((f) => f.id),
           gate: bundle.executionLayer.agentPolicyGate ? bundle.executionLayer.agentPolicyGate.decision : null,
           advisoryOnly: true

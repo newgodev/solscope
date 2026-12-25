@@ -2,7 +2,7 @@
 
 import { normalizeFactorId, POLICY_PRESET_NAMES, POLICY_PRESETS } from "./policy-engine.js";
 
-export const SUBCOMMANDS = Object.freeze(["compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "radar", "clusters", "tx", "bundle", "gate", "replay", "benchmark", "help"]);
+export const SUBCOMMANDS = Object.freeze(["inspect", "compare", "batch", "program", "diff", "init-policy", "guard", "mcp", "scan", "radar", "clusters", "tx", "bundle", "gate", "replay", "benchmark", "help"]);
 
 const FORMATS_BY_COMMAND = Object.freeze({
   inspect: ["json", "md", "sarif", "annotations", "brief", "microscope"],
@@ -20,7 +20,8 @@ const FORMATS_BY_COMMAND = Object.freeze({
   gate: ["json"],
   replay: ["json"],
   benchmark: ["json"],
-  mcp: []
+  mcp: [],
+  help: []
 });
 
 const VALUE_FLAGS = new Set([
@@ -45,7 +46,11 @@ const VALUE_FLAGS = new Set([
   "--max-priority-fee",
   "--spent",
   "--balance",
-  "--allow"
+  "--allow",
+  "--max-usd",
+  "--daily-usd-cap",
+  "--spent-usd",
+  "--sol-usd-price"
 ]);
 const FORMAT_FLAGS = Object.freeze({
   "--json": "json",
@@ -88,6 +93,7 @@ export function parseCliArgs(argv) {
   let minLiquidity = 5000;
   let minVolume24h = 10000;
   let limit = 20;
+  let limitProvided = false;
   let csvPath = null;
   let tradesPath = null;
   let simulate = false;
@@ -125,7 +131,7 @@ export function parseCliArgs(argv) {
 
     if (VALUE_FLAGS.has(arg)) {
       const value = inlineValue !== null ? inlineValue : args[++i];
-      if (value === undefined || value === "" || (inlineValue === null && value.startsWith("--"))) {
+      if (value === undefined || value.trim() === "" || (inlineValue === null && value.startsWith("--"))) {
         throw new CliUsageError(`Option ${arg} requires a value`);
       }
       if (arg === "--rpc") {
@@ -177,6 +183,7 @@ export function parseCliArgs(argv) {
         const n = Number(value);
         if (!Number.isInteger(n) || n < 1 || n > 30) throw new CliUsageError("--limit must be an integer between 1 and 30");
         limit = n;
+        limitProvided = true;
       } else if (arg === "--csv") {
         csvPath = value;
       } else if (arg === "--trades") {
@@ -185,17 +192,31 @@ export function parseCliArgs(argv) {
         txInput = value;
       } else if (arg === "--verify") {
         verifyPath = value;
-      } else if (arg === "--max-sol" || arg === "--daily-cap" || arg === "--reserve" || arg === "--max-priority-fee" || arg === "--spent" || arg === "--balance") {
+      } else if (arg === "--max-sol" || arg === "--daily-cap" || arg === "--reserve" || arg === "--max-priority-fee" || arg === "--spent" || arg === "--balance" || arg === "--max-usd" || arg === "--daily-usd-cap" || arg === "--spent-usd" || arg === "--sol-usd-price") {
         const n = Number(value);
         if (!Number.isFinite(n) || n < 0) throw new CliUsageError(`${arg} must be a non-negative number`);
         if (arg === "--max-sol") gatePolicy.maxSolPerTx = n;
         else if (arg === "--daily-cap") gatePolicy.dailySolCap = n;
         else if (arg === "--reserve") gatePolicy.minReserveFloorSol = n;
-        else if (arg === "--max-priority-fee") gatePolicy.maxPriorityFeeLamports = n;
-        else if (arg === "--spent") gateSession.spentTodaySol = n;
-        else gateSession.walletSolBalance = n;
+        else if (arg === "--max-priority-fee") {
+          if (!Number.isInteger(n) || n > 1e12) throw new CliUsageError("--max-priority-fee must be a non-negative integer number of lamports");
+          gatePolicy.maxPriorityFeeLamports = n;
+        } else if (arg === "--spent") gateSession.spentTodaySol = n;
+        else if (arg === "--balance") gateSession.walletSolBalance = n;
+        else if (arg === "--max-usd") gatePolicy.maxUsdPerTx = n;
+        else if (arg === "--daily-usd-cap") gatePolicy.dailyUsdCap = n;
+        else if (arg === "--spent-usd") gateSession.spentTodayUsd = n;
+        else {
+          if (n < 1 || n >= 1e7) throw new CliUsageError("--sol-usd-price must be a finite USD number in [1, 10000000)");
+          gateSession.solUsdPrice = n;
+          gatePolicy.solUsdPrice = n;
+        }
       } else if (arg === "--allow") {
-        gatePolicy.recipientAllowlist = value.split(",").map((s) => s.trim()).filter(Boolean);
+        const parts = value.split(",").map((s) => s.trim());
+        if (parts.length === 0 || parts.some((p) => !p)) {
+          throw new CliUsageError("--allow requires one or more comma-separated Solana addresses (empty segments rejected)");
+        }
+        gatePolicy.recipientAllowlist = [...new Set([...(gatePolicy.recipientAllowlist || []), ...parts])];
       }
       continue;
     }
@@ -316,7 +337,7 @@ export function parseCliArgs(argv) {
     case "radar":
       if (positionals.length > 0) throw new CliUsageError(`Unexpected argument for radar: ${positionals[0]}`);
       out.targets = [];
-      out.limit = Math.max(1, Math.min(15, Math.floor(Number(limit) || 8)));
+      out.limit = limitProvided ? Math.max(1, Math.min(15, Math.floor(Number(limit) || 8))) : 8;
       break;
     case "clusters":
       if (csvPath) {

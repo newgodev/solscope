@@ -7,11 +7,13 @@
 //     policy gate on solscope_inspect_tx, and the backward-compatible alias solscope_inspect_token -> solscope_check_token.
 
 import { inspectToken } from "./inspector.js";
-import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
+import { evaluateLazorKitGuard, validateLazorKitGuardOpts } from "./lazorkit-guard.js";
+import { resolveEffectiveTop10Pct } from "./risk-engine.js";
 import { buildMicroscopeAlert, buildProgramMicroscopeAlert } from "./microscope-adapter.js";
 import { inspectProgram } from "./program-inspector.js";
-import { getRoundTripBps, sanitizeUntrustedText } from "./report-utils.js";
+import { deepSanitizeJsonStrings, getRoundTripBps, sanitizeUntrustedText, TRUST_BOUNDARY_NOTICE } from "./report-utils.js";
 import { auditAlertSignalsCsv } from "./cluster-engine.js";
+import { runCsvAuditIsolated } from "./csv-audit-worker.js";
 import { inspectTransaction } from "./tx-firewall.js";
 import { buildAnalystBrief } from "./analyst-brief.js";
 import { scanTokens } from "./solscan-client.js";
@@ -24,6 +26,23 @@ import { VERSION } from "./version.js";
 export const MCP_TOOL_ALIASES = Object.freeze({ solscope_inspect_token: "solscope_check_token" });
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
+const MCP_CSV_MAX_BYTES = 256 * 1024;
+const MCP_MAX_CSV_CALLS_PER_BATCH = 2;
+const MCP_MAX_TX_INPUT_CHARS = 4096;
+
+function finalizeMcpJson(payload, untrustedFields = []) {
+  const sanitized = deepSanitizeJsonStrings(payload, { maxStringLen: 2048 });
+  if (sanitized && typeof sanitized === "object" && !Array.isArray(sanitized)) {
+    const existing = Array.isArray(sanitized.untrustedFields) ? sanitized.untrustedFields : [];
+    const merged = [...new Set([...existing, ...untrustedFields])];
+    return {
+      ...sanitized,
+      untrustedFields: merged,
+      trustBoundary: sanitized.trustBoundary || TRUST_BOUNDARY_NOTICE
+    };
+  }
+  return sanitized;
+}
 
 export const MCP_TOOLS = Object.freeze([
   {
@@ -211,49 +230,58 @@ export function compactReportForMcp(report, tradeUsd = 1000) {
   const sigCounts = report?.signals?.counts || null;
   const topSignalAlert = (report?.signals?.items || []).find((s) => s.state === "alert")?.id || null;
 
+  const cluProv = report?.walletClusters?.provenance || null;
+  const dataMode = report?.mockMode
+    ? "offline-mock"
+    : (cluProv?.isCached || cluProv?.mode === "cached-solscan-l2")
+      ? "live-rpc+cached-solscan-l2"
+      : (report?.telemetry?.dataMode || "zero-key-public");
   return {
     m: sanitizeUntrustedText(report?.mint?.mint || "unknown", 64) || "unknown",
     sym: report?.identity?.symbol ? sanitizeUntrustedText(report.identity.symbol, 24) : null,
     untrustedFields: ["sym"],
+    mockMode: Boolean(report?.mockMode),
+    dataMode: sanitizeUntrustedText(String(dataMode), 48),
     t22: Boolean(report?.mint?.isToken2022),
     score: report?.risk?.score ?? null,
-    tier: report?.risk?.tier || "UNKNOWN",
+    tier: sanitizeUntrustedText(report?.risk?.tier || "UNKNOWN", 32) || "UNKNOWN",
     verdict: (guard?.decision === "BLOCK" || guard?.executionVerdict === "BLOCK") ? "BLOCK" : (guard?.decision === "LIMIT" || guard?.executionVerdict === "LIMIT") ? "LIMIT" : (guard?.executionVerdict || guard?.decision || "BLOCK"),
-    marketLabel: report?.marketInsights?.verdictLabel || null,
+    marketLabel: report?.marketInsights?.verdictLabel ? sanitizeUntrustedText(report.marketInsights.verdictLabel, 120) : null,
     summary: report?.marketInsights?.plainSummary ? sanitizeUntrustedText(report.marketInsights.plainSummary, 240) : null,
     auth: {
       mint: Boolean(report?.mint?.mintAuthority),
       freeze: Boolean(report?.mint?.freezeAuthority),
-      ext: extNames
+      ext: extNames.map((n) => sanitizeUntrustedText(String(n), 48)).filter(Boolean)
     },
     mkt: {
       liqUsd: report?.pools?.totalLiquidityUsd ?? null,
       vol24h: report?.pools?.totalVolume24hUsd ?? null,
-      wash: report?.marketInsights?.washVolume?.status || "UNKNOWN",
+      wash: sanitizeUntrustedText(report?.marketInsights?.washVolume?.status || "UNKNOWN", 32) || "UNKNOWN",
       volLiqX: report?.marketInsights?.washVolume?.volToLiqRatio ?? null,
       top5TradersPct: report?.marketInsights?.washVolume?.traderTop5VolumePct24h ?? null,
       rt1kBps: rtBps !== null ? Math.round(rtBps) : null,
-      top10Pct: report?.holders?.effectiveTop10Pct ?? report?.holders?.top10Pct ?? null
+      top10Pct: resolveEffectiveTop10Pct(report?.holders)
     },
     sig: sigCounts
-      ? { a: sigCounts.alert, o: sigCounts.observation, p: sigCounts.pass, u: sigCounts.unavailable, top: topSignalAlert }
+      ? { a: sigCounts.alert, o: sigCounts.observation, p: sigCounts.pass, u: sigCounts.unavailable, top: topSignalAlert ? sanitizeUntrustedText(String(topSignalAlert), 160) : null }
       : null,
     clu: report?.walletClusters
       ? {
-          v: report.walletClusters.verdict,
+          v: sanitizeUntrustedText(String(report.walletClusters.verdict || "UNAVAILABLE"), 40),
           w: report.walletClusters.analyzedWalletCount,
           a: report.walletClusters.effectiveActorCount,
           pct: report.walletClusters.largestCluster?.combinedPct ?? 0,
-          hhiDelta: report.walletClusters.hhiDelta
+          hhiDelta: report.walletClusters.hhiDelta,
+          provenance: cluProv ? deepSanitizeJsonStrings({ mode: cluProv.mode || null, isCached: Boolean(cluProv.isCached), capturedAtUtc: cluProv.capturedAtUtc || null }) : null
         }
       : null,
     guard: {
       decision: guard.decision,
       allow: guard.allow,
       maxSafeUsd: guard.maxSafeTradeUsd,
-      blocks: guard.hardBlockReasons.slice(0, 3)
+      blocks: guard.hardBlockReasons.slice(0, 3).map((b) => sanitizeUntrustedText(String(b), 240))
     },
-    flags: activeFlags.slice(0, 6)
+    flags: activeFlags.slice(0, 6).map((fl) => sanitizeUntrustedText(String(fl), 120))
   };
 }
 
@@ -269,7 +297,37 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
       return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "JSON-RPC 2.0 batch exceeds maximum of 50 requests" } };
     }
     const results = [];
+    let csvCallsInBatch = 0;
     for (const item of msg) {
+      const isValidNonNotification =
+        item &&
+        typeof item === "object" &&
+        !Array.isArray(item) &&
+        item.jsonrpc === "2.0" &&
+        item.id !== undefined;
+      const itemArgs = item?.params?.arguments;
+      const isCsvCall =
+        isValidNonNotification &&
+        item.method === "tools/call" &&
+        item.params?.name === "solscope_wallet_clusters" &&
+        itemArgs !== null &&
+        typeof itemArgs === "object" &&
+        !Array.isArray(itemArgs) &&
+        Boolean(itemArgs.signalsCsv);
+      if (isCsvCall) {
+        csvCallsInBatch += 1;
+        if (csvCallsInBatch > MCP_MAX_CSV_CALLS_PER_BATCH) {
+          results.push({
+            jsonrpc: "2.0",
+            id: item.id,
+            result: {
+              isError: true,
+              content: [{ type: "text", text: JSON.stringify(finalizeMcpJson({ error: `JSON-RPC batch exceeds max ${MCP_MAX_CSV_CALLS_PER_BATCH} CSV audit calls per batch` }, [])) }]
+            }
+          });
+          continue;
+        }
+      }
       const r = await handleMcpRequest(item, deps, true);
       if (r !== null) results.push(r);
     }
@@ -312,17 +370,52 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
         return { jsonrpc: "2.0", id: msg.id, result: { tools: MCP_TOOLS } };
 
       case "tools/call": {
-        const requestedName = msg.params?.name;
-        const name = Object.hasOwn(MCP_TOOL_ALIASES, String(requestedName)) ? MCP_TOOL_ALIASES[requestedName] : requestedName;
+        const rawReqName = msg.params?.name;
+        const requestedName = typeof rawReqName === "string" ? rawReqName : "";
+        const name = requestedName && Object.hasOwn(MCP_TOOL_ALIASES, requestedName) ? MCP_TOOL_ALIASES[requestedName] : requestedName;
         const rawArgs = msg.params?.arguments;
         if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
           return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Invalid params: arguments must be a JSON object" } };
         }
         const args = rawArgs || {};
+        const parseStrictBool = (val, field) => {
+          if (val === undefined) return false;
+          if (typeof val !== "boolean") throw new Error(`Invalid argument "${field}": expected boolean`);
+          return val;
+        };
+
+        const VALID_MCP_SCAN_PLATFORMS = new Set(["all", "pumpfun", "raydium_launchlab", "meteora", "moonshot", "letsbonk"]);
+        const isPlainMcpObj = (v) => {
+          if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
+          const proto = Object.getPrototypeOf(v);
+          return proto === Object.prototype || proto === null;
+        };
+        const parseStrictNonNegNum = (val, fallback, field) => {
+          if (val === undefined) return fallback;
+          if (typeof val !== "number" || !Number.isFinite(val) || val < 0) {
+            throw new Error(`${field} must be a finite number >= 0`);
+          }
+          return val;
+        };
+        const parseStrictIntRange = (val, fallback, min, max, field) => {
+          if (val === undefined) return fallback;
+          if (typeof val !== "number" || !Number.isInteger(val) || val < min || val > max) {
+            throw new Error(`${field} must be an integer between ${min} and ${max}`);
+          }
+          return val;
+        };
 
         if (name === "solscope_check_token") {
-          if (!args.mint) throw new Error("Missing required argument: mint");
-          const report = await inspectFn(String(args.mint), { enableLiveQuotes: true, mock: Boolean(args.mock) });
+          const mint = typeof args.mint === "string" ? args.mint.trim() : "";
+          if (!mint) throw new Error("Missing required argument: mint");
+          const mockFlag = parseStrictBool(args.mock, "mock");
+          if (args.tradeUsd !== undefined) {
+            if (args.tradeUsd === null || (typeof args.tradeUsd === "string" && args.tradeUsd.trim() === "")) {
+              throw new Error("tradeUsd must be a positive number when provided");
+            }
+            validateLazorKitGuardOpts({ amountUsd: args.tradeUsd });
+          }
+          const report = await inspectFn(mint, { enableLiveQuotes: true, mock: mockFlag });
           const detail = args.detail === "full" ? "full" : "brief";
           const payload =
             detail === "full"
@@ -332,39 +425,60 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
             jsonrpc: "2.0",
             id: msg.id,
             result: {
-              content: [{ type: "text", text: JSON.stringify(payload) }]
+              content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(payload, ["sym", "symbol", "name", "summary"])) }]
             }
           };
         }
 
         if (name === "solscope_lazorkit_guard") {
-          if (!args.mint) throw new Error("Missing required argument: mint");
+          const mint = typeof args.mint === "string" ? args.mint.trim() : "";
+          if (!mint) throw new Error("Missing required argument: mint");
+          const mockFlag = parseStrictBool(args.mock, "mock");
+          if (args.preset !== undefined && (typeof args.preset !== "string" || args.preset.trim() === "")) {
+            throw new Error("preset must be a non-empty string when provided");
+          }
+          if (args.action !== undefined && (typeof args.action !== "string" || args.action.trim() === "")) {
+            throw new Error("action must be a non-empty string when provided");
+          }
+          if (args.amountUsd !== undefined && (args.amountUsd === null || (typeof args.amountUsd === "string" && args.amountUsd.trim() === ""))) {
+            throw new Error("amountUsd must be a positive number when provided");
+          }
+          const effPreset = args.preset === undefined ? "agent-wallet" : args.preset.trim();
+          validateLazorKitGuardOpts({
+            amountUsd: args.amountUsd,
+            action: args.action,
+            preset: effPreset
+          });
           const guardInspectOpts = { enableLiveQuotes: true };
-          if (args.mock === true) guardInspectOpts.mock = true;
-          const report = await inspectFn(String(args.mint), guardInspectOpts);
+          if (mockFlag) guardInspectOpts.mock = true;
+          const report = await inspectFn(mint, guardInspectOpts);
           const guard = evaluateLazorKitGuard(report, {
             amountUsd: args.amountUsd,
             action: args.action,
-            preset: args.preset || "agent-wallet"
+            preset: effPreset
           });
           return {
             jsonrpc: "2.0",
             id: msg.id,
             result: {
-              content: [{ type: "text", text: JSON.stringify(guard) }]
+              content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(guard, ["symbol"])) }]
             }
           };
         }
 
         if (name === "solscope_check_program") {
-          if (!args.programId) throw new Error("Missing required argument: programId");
-          const prog = await programFn(String(args.programId));
-          const isUpgradeable = prog.isUpgradeable !== undefined ? Boolean(prog.isUpgradeable) : (prog.upgradeable !== undefined ? Boolean(prog.upgradeable) : null);
-          const immutable = prog.immutable !== undefined ? prog.immutable : (typeof isUpgradeable === "boolean" ? !isUpgradeable : null);
+          const programId = typeof args.programId === "string" ? args.programId.trim() : "";
+          if (!programId) throw new Error("Missing required argument: programId");
+          const prog = await programFn(programId);
+          const isExecutable = typeof prog.executable === "boolean" ? prog.executable : null;
+          const rawUp = typeof prog.isUpgradeable === "boolean" ? prog.isUpgradeable : (typeof prog.upgradeable === "boolean" ? prog.upgradeable : null);
+          const isUpgradeable = isExecutable === false ? null : rawUp;
+          const immutable = isExecutable === false ? null : (typeof prog.immutable === "boolean" ? prog.immutable : (isExecutable === true && typeof isUpgradeable === "boolean" ? !isUpgradeable : null));
           const lastDeploySlot = prog.lastDeploySlot ?? prog.lastDeployedSlot ?? null;
           const loaderType = prog.loaderType || prog.loader || prog.owner || null;
           const compact = {
             programId: prog.programId,
+            executable: typeof prog.executable === "boolean" ? prog.executable : null,
             isUpgradeable,
             upgradeable: isUpgradeable,
             immutable,
@@ -373,27 +487,45 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
             lastDeployedSlot: lastDeploySlot,
             loaderType,
             loader: loaderType,
+            note: prog.note || null,
+            error: prog.error || null,
             microscope: buildProgramMicroscopeAlert(prog)
           };
           return {
             jsonrpc: "2.0",
             id: msg.id,
             result: {
-              content: [{ type: "text", text: JSON.stringify(compact) }]
+              content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(compact, [])) }]
             }
           };
         }
 
         if (name === "solscope_batch_guard") {
-          const mints = Array.isArray(args.mints) ? args.mints.slice(0, 10) : [];
-          if (mints.length === 0) throw new Error("Missing required argument: mints (1..10 items)");
+          if (!Array.isArray(args.mints) || args.mints.length === 0 || args.mints.length > 10) {
+            throw new Error("mints must be an array of 1..10 mint addresses");
+          }
+          const mints = args.mints;
+          const mockFlag = parseStrictBool(args.mock, "mock");
+          if (args.preset !== undefined && (typeof args.preset !== "string" || args.preset.trim() === "")) {
+            throw new Error("preset must be a non-empty string when provided");
+          }
+          if (args.amountUsd !== undefined && (args.amountUsd === null || (typeof args.amountUsd === "string" && args.amountUsd.trim() === ""))) {
+            throw new Error("amountUsd must be a positive number when provided");
+          }
+          const effBatchPreset = args.preset === undefined ? "agent-wallet" : args.preset.trim();
+          validateLazorKitGuardOpts({
+            amountUsd: args.amountUsd,
+            preset: effBatchPreset
+          });
           const rows = await Promise.all(
             mints.map(async (m) => {
               try {
-                const r = await inspectFn(String(m), { enableLiveQuotes: false, mock: Boolean(args.mock) });
+                const mintTrim = typeof m === "string" ? m.trim() : "";
+                if (!mintTrim) throw new Error("Missing required argument: mint");
+                const r = await inspectFn(mintTrim, { enableLiveQuotes: false, mock: mockFlag });
                 const g = evaluateLazorKitGuard(r, {
                   amountUsd: args.amountUsd,
-                  preset: args.preset || "agent-wallet"
+                  preset: effBatchPreset
                 });
                 return {
                   m: g.mint,
@@ -403,10 +535,12 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
                   score: g.riskScore,
                   maxSafeUsd: g.maxSafeTradeUsd,
                   wash: g.washVolumeStatus,
+                  mockMode: Boolean(g.mockMode),
+                  clusterProvenance: g.clusterProvenance || null,
                   topBlock: g.hardBlockReasons[0] || null
                 };
               } catch (err) {
-                return { m: String(m), decision: "BLOCK", allow: false, error: err.message };
+                return { m: sanitizeUntrustedText(String(m), 64), decision: "BLOCK", allow: false, error: sanitizeUntrustedText(err?.message || "Inspection failed", 240) };
               }
             })
           );
@@ -414,66 +548,97 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
             jsonrpc: "2.0",
             id: msg.id,
             result: {
-              content: [{ type: "text", text: JSON.stringify({ count: rows.length, results: rows }) }]
+              content: [{ type: "text", text: JSON.stringify(finalizeMcpJson({ count: rows.length, results: rows }, ["results[].sym"])) }]
             }
           };
         }
 
         if (name === "solscope_scan_tokens") {
+          const mockFlag = parseStrictBool(args.mock, "mock");
+          let platform = "all";
+          if (args.platform !== undefined) {
+            if (typeof args.platform !== "string") throw new Error("platform must be a string");
+            platform = args.platform.toLowerCase().trim();
+            if (!VALID_MCP_SCAN_PLATFORMS.has(platform)) {
+              throw new Error(`Invalid platform "${platform.slice(0, 32)}". Use: ${[...VALID_MCP_SCAN_PLATFORMS].join(", ")}`);
+            }
+          }
+          const minLiquidity = parseStrictNonNegNum(args.minLiquidity, 5000, "minLiquidity");
+          const minVolume24h = parseStrictNonNegNum(args.minVolume24h, 10000, "minVolume24h");
+          const limit = parseStrictIntRange(args.limit, 10, 1, 30, "limit");
           const scan = await scanFn({
-            platform: args.platform || "all",
-            minLiquidity: args.minLiquidity ?? 5000,
-            minVolume24h: args.minVolume24h ?? 10000,
-            limit: Math.min(30, Math.max(1, Number(args.limit ?? 10) || 10)),
-            mock: Boolean(args.mock)
+            platform,
+            minLiquidity,
+            minVolume24h,
+            limit,
+            mock: mockFlag
           });
           if (scan && scan.ok === false) {
-            return { jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: String(scan.error || "Upstream scan failed") }) }] } };
+            return { jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: JSON.stringify(finalizeMcpJson({ ok: false, error: sanitizeUntrustedText(String(scan.error || "Upstream scan failed"), 240) }, [])) }] } };
           }
           const compact = {
             mode: scan.mode,
             matched: scan.totalMatched,
             rows: (scan.results || []).map((r) => ({
-              m: r.mint,
-              sym: r.symbol,
-              plat: r.platform,
+              m: sanitizeUntrustedText(String(r.mint || ""), 64),
+              sym: r.symbol ? sanitizeUntrustedText(String(r.symbol), 24) : null,
+              plat: r.platform ? sanitizeUntrustedText(String(r.platform), 32) : null,
               liqUsd: r.liquidityUsd,
               vol24h: r.volume24hUsd,
               top5Pct: r.traderTop5VolumePct24h,
               alerts: r.counts.alert,
               pass: r.counts.pass,
-              topAlert: r.alerts[0] || null
+              topAlert: r.alerts[0] ? sanitizeUntrustedText(String(r.alerts[0]), 240) : null
             }))
           };
           return {
             jsonrpc: "2.0",
             id: msg.id,
             result: {
-              content: [{ type: "text", text: JSON.stringify(compact) }]
+              content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(compact, ["rows[].sym"])) }]
             }
           };
         }
 
         if (name === "solscope_wallet_clusters") {
-          if (args.signalsCsv) {
-            const audit = auditAlertSignalsCsv({
-              signalsCsv: String(args.signalsCsv),
-              tradesCsv: args.tradesCsv ? String(args.tradesCsv) : ""
-            });
+          if (args.signalsCsv !== undefined && args.signalsCsv !== null) {
+            if (typeof args.signalsCsv !== "string" || args.signalsCsv.trim().length === 0) {
+              throw new Error("signalsCsv must be a non-empty string");
+            }
+            if (args.tradesCsv !== undefined && args.tradesCsv !== null && typeof args.tradesCsv !== "string") {
+              throw new Error("tradesCsv must be a string when provided");
+            }
+            const sCsv = args.signalsCsv;
+            const tCsv = typeof args.tradesCsv === "string" ? args.tradesCsv : "";
+            if (Buffer.byteLength(sCsv, "utf8") + Buffer.byteLength(tCsv, "utf8") > MCP_CSV_MAX_BYTES) {
+              throw new Error(`CSV input exceeds MCP limit of ${MCP_CSV_MAX_BYTES} bytes`);
+            }
+            const audit = deps.useSyncCsv
+              ? auditAlertSignalsCsv({ signalsCsv: sCsv, tradesCsv: tCsv })
+              : await runCsvAuditIsolated({ signalsCsv: sCsv, tradesCsv: tCsv });
+            if (audit && Array.isArray(audit.alerts)) {
+              for (const a of audit.alerts) {
+                if (a && typeof a.token === "string") a.token = sanitizeUntrustedText(a.token, 64);
+              }
+            }
             return {
               jsonrpc: "2.0",
               id: msg.id,
-              result: { content: [{ type: "text", text: JSON.stringify(audit) }] }
+              result: { content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(audit, ["alerts[].token"])) }] }
             };
           }
-          if (!args.mint) throw new Error("Provide either mint or signalsCsv");
-          const report = await inspectFn(String(args.mint), { enableLiveQuotes: false, mock: Boolean(args.mock) });
+          const mint = typeof args.mint === "string" ? args.mint.trim() : "";
+          if (!mint) throw new Error("Provide either mint or signalsCsv");
+          const mockFlag = parseStrictBool(args.mock, "mock");
+          const report = await inspectFn(mint, { enableLiveQuotes: false, mock: mockFlag });
           const c = report.walletClusters || {};
           const compact = {
             mint: report.identity?.mint,
             sym: report.identity?.symbol,
+            mockMode: Boolean(report.mockMode),
+            provenance: c.provenance || null,
             verdict: c.verdict,
-            headline: c.headline,
+            headline: c.headline ? sanitizeUntrustedText(String(c.headline), 240) : null,
             wallets: c.analyzedWalletCount,
             effectiveActors: c.effectiveActorCount,
             collapseRatio: c.collapseRatio,
@@ -491,27 +656,50 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
           return {
             jsonrpc: "2.0",
             id: msg.id,
-            result: { content: [{ type: "text", text: JSON.stringify(compact) }] }
+            result: { content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(compact, ["sym", "headline"])) }] }
           };
         }
 
         if (name === "solscope_inspect_tx") {
+          if (args.tx !== undefined && args.tx !== null) {
+            if (typeof args.tx !== "string") throw new Error("tx must be a string");
+            if (args.tx.trim().length > MCP_MAX_TX_INPUT_CHARS) throw new Error(`tx exceeds ${MCP_MAX_TX_INPUT_CHARS} characters`);
+          }
+          const mockFlag = parseStrictBool(args.mock, "mock");
+          const simFlag = parseStrictBool(args.simulate, "simulate");
           const txReport = await inspectTransaction(args.tx || "drainer", {
-            mock: Boolean(args.mock),
-            simulate: Boolean(args.simulate)
+            mock: mockFlag,
+            simulate: simFlag
           });
           const compact = {
             verdict: txReport.verdict,
             allowSign: txReport.allowSign,
             riskScore: txReport.riskScore,
+            source: txReport.source || null,
+            mockMode: Boolean(txReport.mockMode),
+            mockPreset: txReport.mockPreset || null,
+            simulationSource: txReport.simulation?.source || null,
             version: txReport.version,
             instructions: txReport.instructionCount,
             digest: txReport.firewallDigest,
             summary: txReport.summary,
             flags: txReport.findings.map((f) => `${f.id}:${f.title}`)
           };
+          if (args.policy !== undefined && !isPlainMcpObj(args.policy)) {
+            throw new Error("policy must be a plain JSON object when provided");
+          }
           if (args.policy !== undefined || args.session !== undefined) {
-            const gate = evaluateAgentPolicyGate(txReport, args.policy || {}, args.session || {});
+            const rawTxBase64 = !mockFlag && txReport?.source === "raw-base64" && typeof args.tx === "string" ? args.tx.trim() : null;
+            const gatePolicyIn = args.policy === undefined ? {} : args.policy;
+            const gateSessionIn = args.session === undefined ? {} : args.session;
+            const isPlainSession = gateSessionIn !== null && typeof gateSessionIn === "object" && !Array.isArray(gateSessionIn);
+            const gate = evaluateAgentPolicyGate(txReport, gatePolicyIn, gateSessionIn, {
+              allowCallerPrices: false,
+              rawTxBase64,
+              resolvedAltKeys: txReport?.resolvedAltKeys || null,
+              tokenAccountMeta: txReport?.resolvedTokenAccountMeta || null
+            });
+            const hasMalformedSession = Array.isArray(gate.violations) && gate.violations.some((v) => v?.code === "MALFORMED_SESSION");
             compact.gate = {
               advisoryOnly: true,
               enforcementMode: gate.enforcementMode,
@@ -522,36 +710,40 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
               projectedDailySpendSol: gate.projectedDailySpendSol,
               remainingDailySol: gate.remainingDailySol,
               policyDigest: gate.policyDigest,
-              sessionTrust: args.session ? "caller-supplied-unverified" : "default-empty"
+              sessionTrust: args.session === undefined ? "default-empty" : (isPlainSession && !hasMalformedSession ? "caller-supplied-unverified" : "malformed")
             };
           }
           return {
             jsonrpc: "2.0",
             id: msg.id,
-            result: { content: [{ type: "text", text: JSON.stringify(compact) }] }
+            result: { content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(compact, ["summary"])) }] }
           };
         }
 
         if (name === "solscope_research_brief") {
-          const mint = String(args?.mint || "").trim();
+          const mint = typeof args?.mint === "string" ? args.mint.trim() : "";
           if (!mint) throw new Error("Missing required argument: mint");
-          const report = await inspectFn(mint, { enableLiveQuotes: false, mock: Boolean(args?.mock) });
+          const mockFlag = parseStrictBool(args?.mock, "mock");
+          const report = await inspectFn(mint, { enableLiveQuotes: false, mock: mockFlag });
           const brief = report.analystBrief || buildAnalystBrief(report);
           const outText = args?.format === "markdown"
-            ? brief.markdown
-            : JSON.stringify({
+            ? sanitizeUntrustedText(String(brief.markdown || ""), 0, { preserveNewlines: true })
+            : JSON.stringify(finalizeMcpJson({
                 schema: brief.schema,
                 generatedAt: brief.generatedAt,
                 symbol: brief.symbol,
+                name: brief.name,
+                untrustedMetadataFields: brief.untrustedMetadataFields,
                 mint: brief.mint,
                 verdict: brief.verdict,
                 riskScore: brief.riskScore,
                 dataMode: brief.dataMode,
+                custodialHoldersFlagged: brief.custodialHoldersFlagged,
                 facts: brief.facts,
                 inferences: brief.inferences,
                 missing: brief.missing,
                 disclaimer: brief.disclaimer
-              });
+              }, brief.untrustedMetadataFields || ["symbol", "name"]));
           return {
             jsonrpc: "2.0",
             id: msg.id,
@@ -560,16 +752,26 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
         }
 
         if (name === "solscope_audit_bundle") {
-          const mint = String(args?.mint || "").trim();
+          const mint = typeof args?.mint === "string" ? args.mint.trim() : "";
           if (!mint) throw new Error("Missing required argument: mint");
+          const mockFlag = parseStrictBool(args.mock, "mock");
+          const partnerFixturesFlag = parseStrictBool(args.partnerFixtures, "partnerFixtures");
+          if (args.tx !== undefined && args.tx !== null) {
+            if (typeof args.tx !== "string") throw new Error("tx must be a string");
+            if (args.tx.trim().length > MCP_MAX_TX_INPUT_CHARS) throw new Error(`tx exceeds ${MCP_MAX_TX_INPUT_CHARS} characters`);
+          }
+          if (args.policy !== undefined && !isPlainMcpObj(args.policy)) {
+            throw new Error("policy must be a plain JSON object when provided");
+          }
           const { bundle, verification } = await runAuditBundle(
             {
               mint,
-              mock: Boolean(args.mock),
+              mock: mockFlag,
               tx: args.tx,
-              partnerFixtures: Boolean(args.partnerFixtures),
-              policy: args.policy,
-              session: args.session
+              partnerFixtures: partnerFixturesFlag,
+              policy: args.policy === undefined ? {} : args.policy,
+              session: args.session === undefined ? {} : args.session,
+              allowCallerPrices: false
             },
             { inspectToken: inspectFn }
           );
@@ -577,23 +779,26 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
           return {
             jsonrpc: "2.0",
             id: msg.id,
-            result: { content: [{ type: "text", text: JSON.stringify(payload) }] }
+            result: { content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(payload, ["subject.symbol"])) }] }
           };
         }
 
         if (name === "solscope_radar") {
           const radarFn = deps.runTrendingRadar || runTrendingRadar;
+          const mockFlag = parseStrictBool(args?.mock, "mock");
+          const liveQuotesFlag = parseStrictBool(args?.enableLiveQuotes, "enableLiveQuotes");
+          const radarLimit = parseStrictIntRange(args?.limit, 8, 1, 15, "limit");
           const result = await radarFn({
-            limit: args?.limit === undefined ? 8 : Number(args.limit),
-            mock: Boolean(args?.mock),
-            enableLiveQuotes: Boolean(args?.enableLiveQuotes)
+            limit: radarLimit,
+            mock: mockFlag,
+            enableLiveQuotes: liveQuotesFlag
           });
           return {
             jsonrpc: "2.0",
             id: msg.id,
             result: {
               isError: !result?.ok,
-              content: [{ type: "text", text: JSON.stringify(result) }]
+              content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(result, ["items[].symbol", "items[].name", "items[].headline"])) }]
             }
           };
         }
@@ -601,7 +806,7 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
         return {
           jsonrpc: "2.0",
           id: msg.id,
-          error: { code: -32601, message: `Unknown tool: ${requestedName}` }
+          error: { code: -32601, message: `Unknown tool: ${sanitizeUntrustedText(String(rawReqName ?? ""), 128)}` }
         };
       }
 
@@ -609,7 +814,7 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
         return {
           jsonrpc: "2.0",
           id: msg.id,
-          error: { code: -32601, message: `Method not found: ${String(msg.method).slice(0, 128)}` }
+          error: { code: -32601, message: `Method not found: ${sanitizeUntrustedText(String(msg.method), 128)}` }
         };
     }
   } catch (err) {
@@ -618,7 +823,7 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
       id: msg.id,
       result: {
         isError: true,
-        content: [{ type: "text", text: JSON.stringify({ error: err.message }) }]
+        content: [{ type: "text", text: JSON.stringify(finalizeMcpJson({ error: sanitizeUntrustedText(err?.message || "MCP tool execution error", 300) }, [])) }]
       }
     };
   }
@@ -653,8 +858,11 @@ export function startMcpStdioServer(deps = {}) {
   };
 
   let drainingOversizedHeader = false;
+  let drainingOversizedLine = false;
+  let orphanBytesRemaining = 0;
   let expectingOrphanBody = false;
   let expectingOptionalOrphanBody = false;
+  let drainingMalformedOrphan = false;
 
   const findBalancedJsonEnd = (b) => {
     if (!b.length || (b[0] !== 0x7b && b[0] !== 0x5b)) return -1;
@@ -682,6 +890,28 @@ export function startMcpStdioServer(deps = {}) {
 
   const processBuffer = async () => {
     while (buf.length > 0) {
+      if (drainingOversizedLine) {
+        const nl = buf.indexOf(0x0a);
+        if (nl === -1) {
+          buf = Buffer.alloc(0);
+          return;
+        }
+        buf = buf.subarray(nl + 1);
+        drainingOversizedLine = false;
+        continue;
+      }
+
+      if (orphanBytesRemaining > 0) {
+        if (buf.length <= orphanBytesRemaining) {
+          orphanBytesRemaining -= buf.length;
+          buf = Buffer.alloc(0);
+          return;
+        }
+        buf = buf.subarray(orphanBytesRemaining);
+        orphanBytesRemaining = 0;
+        continue;
+      }
+
       if (drainingOversizedHeader) {
         const crlf = buf.indexOf("\r\n\r\n");
         const lf = buf.indexOf("\n\n");
@@ -702,6 +932,26 @@ export function startMcpStdioServer(deps = {}) {
       if (trimStart > 0) buf = buf.subarray(trimStart);
       if (buf.length === 0) return;
 
+      if (drainingMalformedOrphan) {
+        let ws = 0;
+        while (ws < buf.length && (buf[ws] === 0x20 || buf[ws] === 0x09 || buf[ws] === 0x0d || buf[ws] === 0x0a)) ws++;
+        if (ws > 0) buf = buf.subarray(ws);
+        if (buf.length === 0) return;
+        if (looksLikeHeaderFrame(buf)) {
+          drainingMalformedOrphan = false;
+          expectingOrphanBody = false;
+          expectingOptionalOrphanBody = false;
+        } else {
+          const nl = buf.indexOf(0x0a);
+          if (nl !== -1) {
+            buf = buf.subarray(nl + 1);
+            continue;
+          }
+          if (buf.length > MCP_MAX_FRAME_BYTES) buf = Buffer.alloc(0);
+          return;
+        }
+      }
+
       if (expectingOrphanBody || expectingOptionalOrphanBody) {
         let ws = 0;
         while (ws < buf.length && (buf[ws] === 0x20 || buf[ws] === 0x09 || buf[ws] === 0x0d || buf[ws] === 0x0a)) ws++;
@@ -718,30 +968,37 @@ export function startMcpStdioServer(deps = {}) {
               // Content-Length: 0 followed by a valid newline-delimited JSON-RPC frame: preserve and execute it!
               expectingOptionalOrphanBody = false;
             } else {
-              // Discard exactly ONE rejected/smuggled JSON body (plus any same-line trailing junk) so it can NEVER execute or poison the next request.
+              // Discard exactly ONE rejected/smuggled JSON body plus ANY same-line trailing bytes (including concatenated `{...}` smuggling) up to LF or a fresh header frame.
               buf = buf.subarray(jsonEnd);
               let tws = 0;
               while (tws < buf.length && (buf[tws] === 0x20 || buf[tws] === 0x09)) tws++;
-              if (tws < buf.length && buf[tws] !== 0x0a && buf[tws] !== 0x0d && buf[tws] !== 0x7b && !looksLikeHeaderFrame(buf.subarray(tws))) {
+              if (tws < buf.length && buf[tws] !== 0x0a && buf[tws] !== 0x0d && !looksLikeHeaderFrame(buf.subarray(tws))) {
                 const tailNl = buf.indexOf(0x0a, tws);
-                buf = tailNl !== -1 ? buf.subarray(tailNl + 1) : Buffer.alloc(0);
+                if (tailNl !== -1) {
+                  buf = buf.subarray(tailNl + 1);
+                } else {
+                  buf = Buffer.alloc(0);
+                  drainingOversizedLine = true;
+                }
               }
               expectingOrphanBody = false;
               expectingOptionalOrphanBody = false;
               continue;
             }
           } else {
+            // Unclosed/multi-line or non-JSON orphan payload: enter strict drain mode until a fresh header frame arrives so smuggled lines can NEVER execute.
             const nl = buf.indexOf(0x0a);
             if (nl !== -1) {
               buf = buf.subarray(nl + 1);
               expectingOrphanBody = false;
               expectingOptionalOrphanBody = false;
+              drainingMalformedOrphan = true;
               continue;
             }
             if (buf.length > MCP_MAX_FRAME_BYTES) {
               buf = Buffer.alloc(0);
-              expectingOrphanBody = false;
               expectingOptionalOrphanBody = false;
+              drainingMalformedOrphan = true;
             }
             return;
           }
@@ -794,8 +1051,13 @@ export function startMcpStdioServer(deps = {}) {
         if (!Number.isSafeInteger(len) || len <= 0 || len > MCP_MAX_FRAME_BYTES) {
           buf = buf.subarray(bodyStart);
           // Content-Length: 0: discard a bare smuggled body (no LF), but preserve a valid NDJSON recovery request (with LF).
-          if (len === 0) expectingOptionalOrphanBody = true;
-          else expectingOrphanBody = true;
+          if (len === 0) {
+            expectingOptionalOrphanBody = true;
+          } else if (Number.isSafeInteger(len) && len > MCP_MAX_FRAME_BYTES && len <= MCP_MAX_FRAME_BYTES * 64) {
+            orphanBytesRemaining = len;
+          } else {
+            expectingOrphanBody = true;
+          }
           writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Content-Length ${clValues[0]} out of allowed range (1..${MCP_MAX_FRAME_BYTES})` } }, true);
           continue;
         }
@@ -807,13 +1069,14 @@ export function startMcpStdioServer(deps = {}) {
           const resp = await handleMcpRequest(parsed, deps);
           writeResponse(resp, true);
         } catch (err) {
-          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: `Parse error: ${err.message}` } }, true);
+          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: `Parse error: ${sanitizeUntrustedText(String(err?.message || "Invalid JSON"), 240)}` } }, true);
         }
       } else {
         const nl = buf.indexOf(0x0a);
         if (nl === -1) {
           if (buf.length > MCP_MAX_FRAME_BYTES) {
             buf = Buffer.alloc(0);
+            drainingOversizedLine = true;
             writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Line frame exceeds ${MCP_MAX_FRAME_BYTES} byte limit` } }, false);
           }
           return;
@@ -831,17 +1094,51 @@ export function startMcpStdioServer(deps = {}) {
           const resp = await handleMcpRequest(parsed, deps);
           writeResponse(resp, false);
         } catch (err) {
-          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: `Parse error: ${err.message}` } }, false);
+          writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: `Parse error: ${sanitizeUntrustedText(String(err?.message || "Invalid JSON"), 240)}` } }, false);
         }
       }
     }
   };
 
+  const HIGH_WATER_BYTES = MCP_MAX_FRAME_BYTES * 2;
+  const pendingChunks = [];
+  let pendingBytes = 0;
+  let paused = false;
+  let draining = false;
   let chain = Promise.resolve();
+  const drainQueue = async () => {
+    if (draining) return;
+    draining = true;
+    try {
+      while (pendingChunks.length > 0) {
+        const next = pendingChunks.shift();
+        pendingBytes -= next.length;
+        buf = buf.length > 0 ? Buffer.concat([buf, next]) : next;
+        await processBuffer();
+        if (paused && pendingBytes <= MCP_MAX_FRAME_BYTES && typeof input.resume === "function") {
+          paused = false;
+          input.resume();
+        }
+      }
+    } finally {
+      draining = false;
+      if (paused && pendingBytes <= MCP_MAX_FRAME_BYTES && typeof input.resume === "function") {
+        paused = false;
+        input.resume();
+      }
+    }
+  };
   input.on("data", (chunk) => {
     const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
-    buf = Buffer.concat([buf, b]);
-    chain = chain.then(processBuffer);
+    pendingChunks.push(b);
+    pendingBytes += b.length;
+    if (!paused && pendingBytes > HIGH_WATER_BYTES && typeof input.pause === "function") {
+      paused = true;
+      input.pause();
+    }
+    chain = chain.then(drainQueue).catch((err) => {
+      writeResponse({ jsonrpc: "2.0", id: null, error: { code: -32603, message: `Internal MCP stream error: ${sanitizeUntrustedText(err?.message || "unknown", 160)}` } }, false);
+    });
   });
   return { flush: () => chain };
 }

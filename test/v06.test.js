@@ -49,8 +49,8 @@ test("v0.6 name-spoofing: flags zero-width, RTL override, control chars, and fak
 
 test("v0.6 holder exclusion: zero-request Pool/DEX + CEX filtering stays fail-closed on unlabelled & team", () => {
   const holders = [
-    { rank: 1, address: "Pool1", owner: "P1", pct: 35, ownerType: "verified-protocol-pda", knownLabel: "Raydium AMM Pool" },
-    { rank: 2, address: "Cex1", owner: "C1", pct: 25, ownerType: "eoa-wallet", accountLabel: "Binance Hot Wallet", accountTags: ["cex"] },
+    { rank: 1, address: "Pool1", owner: "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1", pct: 35, ownerType: "verified-protocol-pda", knownLabel: "Raydium AMM Pool" },
+    { rank: 2, address: "Cex1", owner: "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9", pct: 25, ownerType: "eoa-wallet", accountLabel: "Binance Hot Wallet", accountTags: ["cex"] },
     { rank: 3, address: "Team1", owner: "T1", pct: 18, ownerType: "eoa-wallet", accountLabel: "Team Pool Wallet", accountTags: ["pool", "team"] },
     { rank: 4, address: "Anon1", owner: "A1", pct: 12, ownerType: "eoa-wallet", accountLabel: null, accountTags: [] }
   ];
@@ -97,7 +97,7 @@ test("v0.6 aggregator dedup: aggregateTopTraders1h deduplicates same trans_id ke
 
 test("v0.6 funding cluster & historical trend summarization", () => {
   const clusters = detectFundingClusters([
-    { address: "PoolA", pct: 30, ownerType: "verified-protocol-pda", fundedBy: "SameFunder" },
+    { address: "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1", owner: "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1", pct: 30, ownerType: "verified-protocol-pda", fundedBy: "SameFunder" },
     { address: "Whale1", pct: 15, ownerType: "eoa-wallet", fundedBy: "SameFunder" },
     { address: "Whale2", pct: 12, ownerType: "eoa-wallet", fundedBy: "SameFunder" },
     { address: "Solo1", pct: 5, ownerType: "eoa-wallet", fundedBy: "OtherFunder" }

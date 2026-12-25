@@ -59,11 +59,11 @@ test("v1.4.5 [2/18] normalizeSolscanAccountMetadata preserves activeAgeDays + se
 test("v1.4.5 [3/18] Creator-Link detects direct creator-funded top holder -> CABAL_ALERT + proofTxs", () => {
   const clu = buildWalletClusterGraph({
     topHolders: [
-      { owner: "Whale111111111111111111111111111111111111111", pct: 45.2, fundedBy: "Creator1111111111111111111111111111111111111", fundedByTx: "FundTx1" },
-      { owner: "Retail22222222222222222222222222222222222222", pct: 3.1, fundedBy: "IndepFunder111111111111111111111111111111111", fundedByTx: "FundTx2" }
+      { owner: "ERaX5fomrnVEBWkd9TmeHDkx7jh3E5U2iLj6firDpj9W", pct: 45.2, fundedBy: "ATa41mncQYpMPNcvNq2aN7N5uL5oXjCaa9VZDCCF3FeF", fundedByTx: "FundTx1" },
+      { owner: "6fVXiZjG9RFjkbUckWDRbrZAdNEbAWM3Soe7yt1pqKCQ", pct: 3.1, fundedBy: "9VQfgdgEmpgsCLNXCy4RoBTEMsZy1iY6CihU8WHjzo4y", fundedByTx: "FundTx2" }
     ],
     creatorProfile: {
-      address: "Creator1111111111111111111111111111111111111",
+      address: "ATa41mncQYpMPNcvNq2aN7N5uL5oXjCaa9VZDCCF3FeF",
       createTx: "CreateTx1",
       accountTags: ["token_creator"],
       isSerialCreator: false,
@@ -117,17 +117,17 @@ test("v1.4.5 [5/18] Creator-Link NEVER false-positives when creator & holder sha
   });
   assert.equal(clu.creatorLink.detected, false);
   assert.equal(clu.creatorLink.creatorIgnoredPublicFunder, coinbase);
-  assert.equal(clu.verdict, "UNAVAILABLE");
+  assert.equal(clu.verdict, "INCONCLUSIVE");
   assert.equal(clu.excludedPublicFunders.length, 1);
 });
 
 test("v1.4.5 [6/18] Signal engine keeps canonical 16 signals and elevates #16 on creatorLink", () => {
   const clu = buildWalletClusterGraph({
     topHolders: [
-      { owner: "W1111111111111111111111111111111111111111111", pct: 25, fundedBy: "Dev11111111111111111111111111111111111111111" },
-      { owner: "W2222222222222222222222222222222222222222222", pct: 5, fundedBy: "Indep111111111111111111111111111111111111111" }
+      { owner: "8kehEpMQb24U7Zn2DF5wMJ62U4nPDsQnVggcyved7HYB", pct: 25, fundedBy: "Fugbi4NtRa9a8VfCLK1TQzgHQEr7L7eQ41WMtREaurqd" },
+      { owner: "7AUPQs56dTEZPiWk3GgJvnwU6ZsWJiaqv7mCphjtATq9", pct: 5, fundedBy: "9tpAbUqf8ENJ8eSMyqdrQ3KTkvXh3uSixh2ToWgKqEq" }
     ],
-    creatorProfile: { address: "Dev11111111111111111111111111111111111111111", isSerialCreator: true }
+    creatorProfile: { address: "Fugbi4NtRa9a8VfCLK1TQzgHQEr7L7eQ41WMtREaurqd", isSerialCreator: true }
   });
   const sig = evaluateTokenSignals({
     identity: { symbol: "DEVT", name: "DevToken" },
@@ -147,10 +147,10 @@ test("v1.4.5 [6/18] Signal engine keeps canonical 16 signals and elevates #16 on
 test("v1.4.5 [7/18] Analyst brief surfaces CREATOR-LINKED CABAL and accurate collapsePct", () => {
   const clu = buildWalletClusterGraph({
     topHolders: [
-      { owner: "W1111111111111111111111111111111111111111111", pct: 20, fundedBy: "Dev11111111111111111111111111111111111111111" },
-      { owner: "W2222222222222222222222222222222222222222222", pct: 15, fundedBy: "Dev11111111111111111111111111111111111111111" }
+      { owner: "8kehEpMQb24U7Zn2DF5wMJ62U4nPDsQnVggcyved7HYB", pct: 20, fundedBy: "Fugbi4NtRa9a8VfCLK1TQzgHQEr7L7eQ41WMtREaurqd" },
+      { owner: "7AUPQs56dTEZPiWk3GgJvnwU6ZsWJiaqv7mCphjtATq9", pct: 15, fundedBy: "Fugbi4NtRa9a8VfCLK1TQzgHQEr7L7eQ41WMtREaurqd" }
     ],
-    creatorProfile: { address: "Dev11111111111111111111111111111111111111111", createTx: "TxCreate" }
+    creatorProfile: { address: "Fugbi4NtRa9a8VfCLK1TQzgHQEr7L7eQ41WMtREaurqd", createTx: "TxCreate" }
   });
   const brief = buildAnalystBrief({
     identity: { symbol: "TEST", mint: "M1111111111111111111111111111111111111111111" },
@@ -350,26 +350,29 @@ test("v1.4.5 [17/18] Zero Secret / JWT Leak Guard across docs/ and fixtures/", (
   const files = [
     "docs/index.html",
     "docs/live-app.js",
+    "docs/live-core.js",
+    "docs/audit-bundle.js",
     "docs/live-solscan-proofs.js",
     "docs/trend-chart.js",
     "docs/partner-fixtures.js",
     "fixtures/live-solscan-captures/solscan-l2-proofs.json"
   ];
+  const EMAIL_LEAK_RE = /[A-Za-z0-9._%+-]+@(?!example\.com\b|fluxrpc\.com\b|solscope\.invalid\b|placeholder\.invalid\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
   for (const f of files) {
     const txt = readFileSync(f, "utf8");
     assert.ok(!/eyJhbGciOiJIUzI1Ni/i.test(txt), `JWT leaked into ${f}!`);
-    assert.ok(!/benben@newgodev\.com/i.test(txt), `Personal account email leaked into ${f}!`);
+    assert.ok(!EMAIL_LEAK_RE.test(txt), `Personal account email leaked into ${f}!`);
   }
 });
 
 test("v1.4.5 [18/18] Full v1.4.5 Version Freeze across package.json, version.js, docs/index.html, docs/live-app.js & README.md", () => {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "1.6.0");
-  assert.equal(VERSION, "1.6.0");
-  assert.ok(readFileSync("docs/index.html", "utf8").includes("v1.6.0"));
-  assert.ok(readFileSync("docs/live-app.js", "utf8").includes("v1.6.0"));
-  assert.ok(readFileSync("README.md", "utf8").includes("1.6.0"));
-  assert.ok(readFileSync("docs/MAINNET_CASEBOOK.md", "utf8").includes("v1.6.0"));
+  assert.equal(pkg.version, "2.0.0");
+  assert.equal(VERSION, "2.0.0");
+  assert.ok(readFileSync("docs/index.html", "utf8").includes("v2.0.0"));
+  assert.ok(readFileSync("docs/live-app.js", "utf8").includes("v2.0.0"));
+  assert.ok(readFileSync("README.md", "utf8").includes("2.0.0"));
+  assert.ok(readFileSync("docs/MAINNET_CASEBOOK.md", "utf8").includes("v2.0.0"));
 });
 
 test("v1.4.5.2 [19/24] Ed25519 Off-Curve PDA Guard excludes GTR Streamflow vesting escrow from EOA creator cabal", () => {
@@ -617,7 +620,7 @@ test("v1.4.5.3 [28/30] Browser Receipt & Audit Bundle preserve Solscan L2 proven
     solscanSourceLabel: "VERIFIED L2 CAPTURE · SHA-256 abcdef1234",
     ticket: t
   }, "2026-12-24T06:00:00Z", "a".repeat(64));
-  assert.equal(rec.modeLabel, "LIVE MAINNET + VERIFIED L2 PROOF");
+  assert.equal(rec.modeLabel, "LIVE MAINNET + CACHED L2");
 });
 
 test("v1.4.5.3 [29/30] Browser normalizeSolscanClusterForBrowser populates red wallets & edges for KOLMAS proof", () => {
@@ -683,8 +686,8 @@ test("v1.4.5.4 [34/36] Zero stale 9-Tool / 14-rule / 260 / 278 counts across REA
     const s = readFileSync(rel, "utf8");
     assert.doesNotMatch(s, /9-Tool|9-tool|9 MCP tools|14-rule|14 transparent risk signals|260 \/ 260|260\/260|278 \/ 278|278\/278/, `Stale count found in ${rel}`);
   }
-  assert.ok(readFileSync("docs/index.html", "utf8").includes("445 / 445 PASS"));
-  assert.ok(readFileSync("README.md", "utf8").includes("445"));
+  assert.ok(readFileSync("docs/index.html", "utf8").includes("600 / 600 PASS"));
+  assert.ok(readFileSync("README.md", "utf8").includes("600"));
 });
 
 test("v1.4.5.4 [35/36] MAINNET_CASEBOOK has ONE canonical Solscan L2 section matching solscan-l2-proofs.json", () => {
@@ -695,10 +698,12 @@ test("v1.4.5.4 [35/36] MAINNET_CASEBOOK has ONE canonical Solscan L2 section mat
   assert.equal((cb.match(/## Live Authenticated Solscan Pro API v2 Level 2 Captures/g) || []).length, 1);
 });
 
-test("v1.4.5.4 [36/36] Zero personal email or JWT leakage across ALL judge collateral (incl. deck.html, README, Casebook)", () => {
-  for (const f of ["docs/index.html", "docs/deck.html", "docs/live-app.js", "docs/live-solscan-proofs.js", "docs/trend-chart.js", "README.md", "docs/MAINNET_CASEBOOK.md", "fixtures/live-solscan-captures/solscan-l2-proofs.json"]) {
+test("v1.4.5.4 [36/36] Zero personal email or JWT leakage across ALL judge collateral (incl. deck.html, README, Casebook, src & test)", () => {
+  const EMAIL_LEAK_RE = /[A-Za-z0-9._%+-]+@(?!example\.com\b|fluxrpc\.com\b|solscope\.invalid\b|placeholder\.invalid\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+  for (const f of ["docs/index.html", "docs/deck.html", "docs/live-app.js", "docs/live-core.js", "docs/audit-bundle.js", "docs/live-solscan-proofs.js", "docs/trend-chart.js", "README.md", "docs/MAINNET_CASEBOOK.md", "fixtures/live-solscan-captures/solscan-l2-proofs.json"]) {
     const txt = readFileSync(f, "utf8");
     assert.ok(!/eyJhbGciOiJIUzI1Ni/i.test(txt), `JWT leaked in ${f}`);
-    assert.ok(!/benben@newgodev\.com/i.test(txt), `Personal email leaked in ${f}`);
+    assert.ok(!EMAIL_LEAK_RE.test(txt), `Personal email leaked in ${f}`);
   }
+  assert.ok(!EMAIL_LEAK_RE.test(readFileSync("test/v145.test.js", "utf8")), "Personal email leaked in test/v145.test.js");
 });

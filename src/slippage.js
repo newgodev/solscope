@@ -1,101 +1,77 @@
-// Multi-Size Slippage & Round-Trip Cost Estimator:
+// Multi-Size Slippage & Round-Trip Cost Estimator (v2.0.0 EV-07):
 // 1) Analytical Constant-Product AMM Model (x * y = k) across $100, $1,000, $10,000
-//    incorporating pool USD reserve depth, LP fee tier, and Token-2022 transferFeeBps (2x on round-trip).
+//    shared from src/core/slippage-core.js.
 // 2) Live Jupiter Lite Mainnet Round-Trip Executable Quotes (USDC -> Token -> USDC,
-//    or WSOL -> USDC -> WSOL when inspecting USDC) computed with exact BigInt arithmetic.
+//    or USDT -> USDC -> USDT when inspecting USDC to eliminate volatile WSOL drift)
+//    with automatic single retry on negative spot-arb anomaly and strict >= 0 clamping.
 
 import { computeRoundTripLossBps, pow10BigInt } from "./bigint-math.js";
 import { fetchJupiterQuote } from "./market-client.js";
-import { USDC_MINT, WSOL_MINT } from "./presets.js";
+import { USDC_MINT } from "./presets.js";
+import {
+  TRADE_SIZES_USD,
+  estimateConstantProductTrade,
+  evaluateSlippageMetrics
+} from "./core/slippage-core.js";
 
-export const TRADE_SIZES_USD = [100, 1000, 10000];
+const USDT_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 
-/**
- * Pure analytical constant-product (x*y=k) single-pool buy + immediate sell round-trip estimator.
- *
- * Given total pool USD liquidity L, each side holds R = L / 2 USD value.
- * For an input trade of size d (USD), LP fee f = feeBps / 10000, and Token-2022 transfer fee t = transferFeeBps / 10000:
- *   Buy leg:
- *     effectiveIn = d * (1 - f)
- *     priceImpactBuy = effectiveIn / (R + effectiveIn)
- *     tokenValOutBeforeTax = (R * effectiveIn) / (R + effectiveIn)  (in quote-USD units at pre-trade mid)
- *     actually in x*y=k units (normalized mid price = 1, R_x = R, R_y = R):
- *       newR_x = R + effectiveIn
- *       tokensOutRaw = R - (R * R) / newR_x = (R * effectiveIn) / (R + effectiveIn)
- *       tokensReceived = tokensOutRaw * (1 - t)   [Token-2022 transfer fee withheld on receipt]
- *   Sell leg (immediate unwind against post-buy reserves):
- *     tokensSentToPool = tokensReceived * (1 - t) [Token-2022 transfer fee withheld on send]
- *     effectiveTokens = tokensSentToPool * (1 - f)
- *     postR_y = R - tokensOutRaw
- *     usdOut = (newR_x * effectiveTokens) / (postR_y + effectiveTokens)
- *
- * Note: Selling immediately back into the SAME pool recovers your own temporary price impact!
- * Wait — what if a trader buys into pool A and exits later against independent market impact (worst-case),
- * OR unwinds immediately in a single-block round-trip?
- * Let's compute BOTH:
- *   - buyPriceImpactBps: one-way execution price impact on entry (d / (R + d))
- *   - roundTripFeeAndTaxBps: irreducible round-trip friction (2x LP fee + 2x Token-2022 transfer fee)
- *   - stressedRoundTripBps: conservative round-trip cost if exit hits fresh pool depth of equal liquidity
- *     (2 * one-way impact + 2 * LP fee + 2 * transfer fee), which is what traders actually lose when
- *     entering & exiting across separate blocks after arbitrageurs rebalance the pool!
- *
- * @param {number} tradeUsd
- * @param {number} poolLiquidityUsd
- * @param {number} [lpFeeBps=30]
- * @param {number} [transferFeeBps=0]
- */
-export function estimateConstantProductTrade(tradeUsd, poolLiquidityUsd, lpFeeBps = 30, transferFeeBps = 0) {
-  if (!Number.isFinite(poolLiquidityUsd) || poolLiquidityUsd <= 0) {
+export { TRADE_SIZES_USD, estimateConstantProductTrade };
+
+async function fetchOneRoundTrip(quoteMint, targetMint, inAmountRaw, quoteSymbol, tradeUsd) {
+  const buy = await fetchJupiterQuote(quoteMint, targetMint, inAmountRaw, 150);
+  if (!buy.ok) {
     return {
       tradeUsd,
+      quoteSymbol,
       available: false,
-      oneWayImpactBps: null,
-      roundTripModelBps: null,
-      roundTripLossUsd: null,
-      lpFeeBps,
-      transferFeeBps
+      error: buy.error
     };
   }
 
-  const R = poolLiquidityUsd / 2; // Quote reserve USD (50/50 virtual depth)
-  const f = Math.max(0, lpFeeBps) / 10000;
-  const t = Math.max(0, Math.min(9999, transferFeeBps)) / 10000;
+  const sell = await fetchJupiterQuote(targetMint, quoteMint, buy.outAmount, 150);
+  if (!sell.ok) {
+    return {
+      tradeUsd,
+      quoteSymbol,
+      available: false,
+      buyOnly: true,
+      buyPriceImpactPct: buy.priceImpactPct,
+      buyRoute: buy.routeLabels,
+      error: `Exit leg failed: ${sell.error}`
+    };
+  }
 
-  // Buy leg against reserve R
-  const effIn = tradeUsd * (1 - f);
-  const buySlippageFrac = effIn / (R + effIn);
-  const tokensBoughtValue = (R * effIn) / (R + effIn);
-  const afterBuyTransfer = tokensBoughtValue * (1 - t);
-
-  // Independent-block exit leg (after arb rebalances pool back to R, selling afterBuyTransfer)
-  const afterSellTransfer = afterBuyTransfer * (1 - t);
-  const effSell = afterSellTransfer * (1 - f);
-  const usdReturned = (R * effSell) / (R + effSell);
-
-  const roundTripLossFrac = Math.max(0, (tradeUsd - usdReturned) / tradeUsd);
-  const oneWayImpactBps = Math.round(buySlippageFrac * 10000 * 100) / 100;
-  const roundTripModelBps = Math.round(roundTripLossFrac * 10000 * 100) / 100;
-  const roundTripLossUsd = Math.round((tradeUsd - usdReturned) * 100) / 100;
+  const rt = computeRoundTripLossBps(inAmountRaw, sell.outAmount);
+  const rawRoundTripBps = rt.lossBps;
+  const quoteAnomaly = Number.isFinite(rawRoundTripBps) && rawRoundTripBps < 0;
+  const safeRoundTripBps = quoteAnomaly ? 0 : rawRoundTripBps;
+  const safeRoundTripPct = Math.round(safeRoundTripBps) / 100;
+  const lossUsd = Math.round((tradeUsd * safeRoundTripBps) / 10000 * 100) / 100;
 
   return {
     tradeUsd,
+    quoteSymbol,
     available: true,
-    oneWayImpactBps,
-    oneWayImpactPct: Math.round(oneWayImpactBps) / 100,
-    roundTripModelBps,
-    roundTripModelPct: Math.round(roundTripModelBps) / 100,
-    roundTripLossUsd,
-    lpFeeBps,
-    transferFeeBps
+    inAmountRaw: inAmountRaw.toString(),
+    midTokenOutRaw: buy.outAmount,
+    outAmountRaw: sell.outAmount,
+    buyPriceImpactPct: Math.round(buy.priceImpactPct * 10000) / 10000,
+    sellPriceImpactPct: Math.round(sell.priceImpactPct * 10000) / 10000,
+    roundTripBps: safeRoundTripBps,
+    rawRoundTripBps,
+    quoteAnomaly,
+    roundTripPct: safeRoundTripPct,
+    roundTripLossUsd: lossUsd,
+    buyRoute: buy.routeLabels,
+    sellRoute: sell.routeLabels,
+    latencyMs: buy.latencyMs + sell.latencyMs
   };
 }
 
 /**
  * Fetch live Jupiter Lite round-trip quotes across $100, $1,000, $10,000.
- * Uses USDC as quote asset for all tokens, and WSOL when inspecting USDC itself.
- *
- * @param {string} targetMint
- * @param {{ solUsdPrice?: number, enabled?: boolean }} [opts]
+ * Uses USDC as quote asset for all tokens, and USDT when inspecting USDC itself.
  */
 export async function estimateLiveJupiterRoundTrips(targetMint, opts = {}) {
   if (opts.enabled === false) {
@@ -108,60 +84,21 @@ export async function estimateLiveJupiterRoundTrips(targetMint, opts = {}) {
   }
 
   const isUsdc = targetMint === USDC_MINT;
-  const quoteMint = isUsdc ? WSOL_MINT : USDC_MINT;
-  const quoteSymbol = isUsdc ? "SOL" : "USDC";
-  const quoteDecimals = isUsdc ? 9 : 6;
-  const solUsd = opts.solUsdPrice && opts.solUsdPrice > 1 ? opts.solUsdPrice : 150;
+  const quoteMint = isUsdc ? USDT_MINT : USDC_MINT;
+  const quoteSymbol = isUsdc ? "USDT" : "USDC";
+  const quoteDecimals = 6;
 
   const tasks = TRADE_SIZES_USD.map(async (tradeUsd) => {
-    // Compute exact integer input amount for quoteMint
-    const inAmountRaw = isUsdc
-      ? BigInt(Math.max(1, Math.round((tradeUsd / solUsd) * 1e9)))
-      : BigInt(tradeUsd) * pow10BigInt(quoteDecimals);
-
-    const buy = await fetchJupiterQuote(quoteMint, targetMint, inAmountRaw, 150);
-    if (!buy.ok) {
-      return {
-        tradeUsd,
-        quoteSymbol,
-        available: false,
-        error: buy.error
-      };
+    const inAmountRaw = BigInt(tradeUsd) * pow10BigInt(quoteDecimals);
+    let res = await fetchOneRoundTrip(quoteMint, targetMint, inAmountRaw, quoteSymbol, tradeUsd);
+    // v2.0.0 EV-07: Retry once on negative spot-arb drift anomaly
+    if (res.available && res.quoteAnomaly) {
+      const retry = await fetchOneRoundTrip(quoteMint, targetMint, inAmountRaw, quoteSymbol, tradeUsd);
+      if (retry.available && !retry.quoteAnomaly) {
+        res = { ...retry, retriedFromAnomaly: true };
+      }
     }
-
-    const sell = await fetchJupiterQuote(targetMint, quoteMint, buy.outAmount, 150);
-    if (!sell.ok) {
-      return {
-        tradeUsd,
-        quoteSymbol,
-        available: false,
-        buyOnly: true,
-        buyPriceImpactPct: buy.priceImpactPct,
-        buyRoute: buy.routeLabels,
-        error: `Exit leg failed: ${sell.error}`
-      };
-    }
-
-    // Exact BigInt round-trip loss computation
-    const rt = computeRoundTripLossBps(inAmountRaw, sell.outAmount);
-    const lossUsd = Math.round((tradeUsd * rt.lossBps) / 10000 * 100) / 100;
-
-    return {
-      tradeUsd,
-      quoteSymbol,
-      available: true,
-      inAmountRaw: inAmountRaw.toString(),
-      midTokenOutRaw: buy.outAmount,
-      outAmountRaw: sell.outAmount,
-      buyPriceImpactPct: Math.round(buy.priceImpactPct * 10000) / 10000,
-      sellPriceImpactPct: Math.round(sell.priceImpactPct * 10000) / 10000,
-      roundTripBps: rt.lossBps,
-      roundTripPct: rt.lossPct,
-      roundTripLossUsd: lossUsd,
-      buyRoute: buy.routeLabels,
-      sellRoute: sell.routeLabels,
-      latencyMs: buy.latencyMs + sell.latencyMs
-    };
+    return res;
   });
 
   return Promise.all(tasks);
@@ -188,7 +125,7 @@ export async function buildSlippageReport({
     const model = estimateConstantProductTrade(tradeUsd, topPoolLiquidityUsd, lpFee, transferFeeBps);
     const live = liveQuotes[idx];
     let modelVsLiveDeltaBps = null;
-    if (model.available && live?.available) {
+    if (model.available && live?.available && !live.quoteAnomaly) {
       modelVsLiveDeltaBps = Math.round((live.roundTripBps - model.roundTripModelBps) * 100) / 100;
     }
     return {
@@ -199,29 +136,23 @@ export async function buildSlippageReport({
     };
   });
 
-  // R-07 (v1.6.0): Monotonic slippage — clamp negative spot arbitrage bps to 0 and detect liquidity-cliff routeMismatch.
-  const row10k = rows.find((r) => r.tradeUsd === 10000);
-  const rawLive10k = row10k?.jupiterLive?.available ? row10k.jupiterLive.roundTripBps : null;
-  const quoteAnomaly = typeof rawLive10k === "number" && Number.isFinite(rawLive10k) && rawLive10k < 0;
-  const live10k = typeof rawLive10k === "number" && Number.isFinite(rawLive10k) ? Math.max(0, rawLive10k) : null;
-  const rawCp10k = row10k?.constantProduct?.available ? row10k.constantProduct.roundTripModelBps : null;
-  const cp10k = typeof rawCp10k === "number" && Number.isFinite(rawCp10k) ? Math.max(0, rawCp10k) : null;
-  const routeMismatch = cp10k !== null && live10k !== null && cp10k >= 1500 && live10k < 75;
-  const effective10kRoundTripBps =
-    live10k !== null && !routeMismatch
-      ? live10k
-      : cp10k !== null
-        ? Math.max(cp10k, live10k ?? 0)
-        : null;
+  const metrics = evaluateSlippageMetrics({
+    rows,
+    topPoolLiquidityUsd: topPoolLiquidityUsd || 0,
+    lpFeeBps: lpFee,
+    transferFeeBps: transferFeeBps || 0
+  });
 
   return {
     lpFeeBpsUsed: lpFee,
     transferFeeBpsUsed: transferFeeBps || 0,
     topPoolLiquidityUsd: topPoolLiquidityUsd || 0,
-    effective10kRoundTripBps,
-    routeMismatch,
-    quoteAnomaly,
-    liveUnavailable: live10k === null,
+    effective10kRoundTripBps: metrics.effective10kRoundTripBps,
+    effective1kRoundTripBps: metrics.effective1kRoundTripBps,
+    routeMismatch: metrics.routeMismatch,
+    quoteAnomaly: metrics.quoteAnomaly,
+    liveQuoteFailed: metrics.liveQuoteFailed,
+    liveUnavailable: rows.every((r) => !r.jupiterLive?.available),
     rows
   };
 }
