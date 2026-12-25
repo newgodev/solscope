@@ -1,4 +1,4 @@
-// SolScope v2.1.0 Persistent Sider-Style Chrome Side Panel Controller
+// SolScope v2.1.0 Zero-Scroll Sider-Style Chrome Side Panel Controller
 // Strict textContent-only DOM API, race-guarded reqSeq, live active-page auto-sync.
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const DANGER_TLV = new Set(["PermanentDelegate", "TransferHook", "TransferFeeConfig", "Pausable", "DefaultAccountState", "NonTransferable", "MintCloseAuthority"]);
@@ -11,7 +11,6 @@ const mintIn = document.getElementById("mintIn");
 const txIn = document.getElementById("txIn");
 const out = document.getElementById("out");
 const syncDot = document.getElementById("syncDot");
-const syncText = document.getElementById("syncText");
 const refreshBtn = document.getElementById("refreshBtn");
 const histWrap = document.getElementById("histWrap");
 const histRow = document.getElementById("histRow");
@@ -34,14 +33,21 @@ function clearNode(n) {
 function fmtUsd(v) {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) return "$0";
-  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
   if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}K`;
   return `$${Math.round(n)}`;
 }
 
 function fmtBps(v) {
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return "N/A";
-  return `${(Number(v) / 100).toFixed(2)}%`;
+  return `${(Number(v) / 100).toFixed(1)}%`;
+}
+
+function shortLp(status) {
+  const s = String(status || "unknown");
+  if (s === "clmm-nft-liquidity") return "CLMM NFT";
+  if (s === "protocol-vault") return "Protocol";
+  return s.slice(0, 12);
 }
 
 function extractAddressOrMint(raw) {
@@ -81,7 +87,7 @@ function renderStatusCard(title, detail, isErr = false) {
   clearNode(out);
   const box = el("div", `hero ${isErr ? "v-limit" : ""}`.trim());
   box.appendChild(el("div", "tok-sym", title));
-  box.appendChild(el("div", "tok-name", detail));
+  box.appendChild(el("div", "tok-sub", detail));
   out.appendChild(box);
 }
 
@@ -90,11 +96,11 @@ function renderHistory(history) {
     histWrap.style.display = "none";
     return;
   }
-  histWrap.style.display = "";
+  histWrap.style.display = "flex";
   clearNode(histRow);
-  for (const h of history.slice(0, 6)) {
+  for (const h of history.slice(0, 5)) {
     const cls = h.verdict === "BLOCK" ? "h-block" : h.verdict === "LIMIT" ? "h-limit" : "h-allow";
-    const btn = el("button", `hist-pill ${cls}`, `${h.symbol} · ${h.score}`);
+    const btn = el("button", `hist-pill ${cls}`, `${h.symbol} ${h.score}`);
     btn.type = "button";
     btn.title = h.mint;
     btn.addEventListener("click", () => {
@@ -108,15 +114,12 @@ function renderHistory(history) {
 
 function renderMintResult(res) {
   if (!res || !res.ok) {
-    renderStatusCard("Audit Failed", res?.error || "Public RPC unreachable — retry in a moment.", true);
+    renderStatusCard("Audit Failed", res?.error || "Public RPC unreachable — retry.", true);
     return;
   }
   currentMint = res.mint;
   refreshBtn.style.display = "";
   syncDot.classList.add("live");
-  syncText.textContent = res.sourceHost
-    ? `Synced live from ${res.sourceHost} · ${res.symbol}`
-    : `Live Mainnet Audit · ${res.symbol}`;
 
   clearNode(out);
   const vCls = res.verdict === "BLOCK" ? "v-block" : res.verdict === "LIMIT" ? "v-limit" : "v-allow";
@@ -125,20 +128,26 @@ function renderMintResult(res) {
 
   const hero = el("div", `hero ${vCls}`);
   const top = el("div", "hero-top");
-  const left = el("div");
-  left.appendChild(el("div", "tok-sym", res.symbol));
-  left.appendChild(el("div", "tok-name", `${res.name} · ${res.isToken2022 ? `Token-2022 (${res.extensionCount} TLV)` : "SPL Token"}`));
-  const mintChip = el("button", "tok-mint", `${res.mint.slice(0, 8)}...${res.mint.slice(-6)} · Copy`);
+  const left = el("div", "hero-left");
+  const tokRow = el("div", "tok-row");
+  tokRow.append(
+    el("span", "tok-sym", res.symbol),
+    el("span", "tok-sub", `${res.isToken2022 ? `T22 · ${res.extensionCount} TLV` : "SPL"}`)
+  );
+  left.appendChild(tokRow);
+  const metaRow = el("div", "meta-row");
+  const mintChip = el("button", "tok-mint", `${res.mint.slice(0, 6)}...${res.mint.slice(-4)} ⧉`);
   mintChip.type = "button";
   mintChip.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(res.mint);
-      mintChip.textContent = "Copied Mint Address ✓";
-      setTimeout(() => { mintChip.textContent = `${res.mint.slice(0, 8)}...${res.mint.slice(-6)} · Copy`; }, 1400);
+      mintChip.textContent = "Copied ✓";
+      setTimeout(() => { mintChip.textContent = `${res.mint.slice(0, 6)}...${res.mint.slice(-4)} ⧉`; }, 1200);
     } catch {}
   });
-  left.appendChild(mintChip);
-  top.append(left, el("span", `verdict-pill ${vpCls}`, `${res.verdict} · ${res.score}/100`));
+  metaRow.append(mintChip, el("span", "sync-tag", res.sourceHost ? `from ${res.sourceHost}` : res.name));
+  left.appendChild(metaRow);
+  top.append(left, el("span", `verdict-pill ${vpCls}`, `${res.verdict} · ${res.score}`));
   hero.appendChild(top);
 
   const track = el("div", "score-bar-track");
@@ -149,27 +158,27 @@ function renderMintResult(res) {
   hero.appendChild(track);
   out.appendChild(hero);
 
-  const grid = el("div", "grid");
+  const grid = el("div", "grid3");
   const authVal = res.permanentDelegate
-    ? "PERM DELEGATE"
+    ? "PERM DEL"
     : (res.mintAuthority || res.freezeAuthority)
-      ? `${res.mintAuthority ? "Mint" : ""}${res.mintAuthority && res.freezeAuthority ? "+" : ""}${res.freezeAuthority ? "Freeze" : ""}`
+      ? `${res.mintAuthority ? "Mint" : ""}${res.mintAuthority && res.freezeAuthority ? "+" : ""}${res.freezeAuthority ? "Frz" : ""}`
       : "Revoked";
   const authTone = res.permanentDelegate ? "bad" : (res.mintAuthority || res.freezeAuthority) ? "warn" : "good";
   const taxVal = res.pendingTransferFeeBps > res.transferFeeBps
-    ? `${(res.transferFeeBps / 100).toFixed(2)}% -> ${(res.pendingTransferFeeBps / 100).toFixed(2)}% PENDING`
+    ? `${(res.transferFeeBps / 100).toFixed(1)}→${(res.pendingTransferFeeBps / 100).toFixed(1)}%`
     : res.transferFeeBps > 0
-      ? `${(res.transferFeeBps / 100).toFixed(2)}% (${res.transferFeeBps} bps)`
-      : "0% (0 bps)";
+      ? `${(res.transferFeeBps / 100).toFixed(2)}%`
+      : "0%";
   const taxTone = res.pendingTransferFeeBps > res.transferFeeBps || res.transferFeeBps >= 500 ? "bad" : res.transferFeeBps > 0 ? "warn" : "good";
 
   const metrics = [
-    ["Authority / Drain", authVal, authTone],
-    ["Transfer Tax", taxVal, taxTone],
-    ["$1k / $10k Exit", `${fmtBps(res.effective1kBps)} / ${fmtBps(res.effective10kBps)}`, ""],
-    ["Liquidity & LP", `${fmtUsd(res.topPoolLiquidityUsd)} · ${res.lpStatus}`, res.lpStatus === "unlocked" ? "bad" : res.lpStatus === "locked" || res.lpStatus === "burned" ? "good" : ""],
-    ["24h Volume", fmtUsd(res.totalVolume24hUsd), ""],
-    ["Top-10 Owner", res.top10Pct !== null && res.top10Pct !== undefined ? `${res.top10Pct}%` : "N/A", Number(res.top10Pct) >= 50 ? "warn" : ""]
+    ["Auth / Drain", authVal, authTone],
+    ["Tax", taxVal, taxTone],
+    ["1k / 10k Exit", `${fmtBps(res.effective1kBps)} / ${fmtBps(res.effective10kBps)}`, ""],
+    ["Depth / 24h", `${fmtUsd(res.topPoolLiquidityUsd)} / ${fmtUsd(res.totalVolume24hUsd)}`, ""],
+    ["LP Safety", shortLp(res.lpStatus), res.lpStatus === "unlocked" ? "bad" : res.lpStatus === "locked" || res.lpStatus === "burned" ? "good" : ""],
+    ["Top-10 Own", res.top10Pct !== null && res.top10Pct !== undefined ? `${res.top10Pct}%` : "N/A", Number(res.top10Pct) >= 50 ? "warn" : ""]
   ];
   for (const [k, v, tone] of metrics) {
     const m = el("div", "metric");
@@ -178,9 +187,24 @@ function renderMintResult(res) {
   }
   out.appendChild(grid);
 
+  const flags = el("div", "flags");
+  if (Array.isArray(res.hardBlocks) && res.hardBlocks.length > 0) {
+    for (const hb of res.hardBlocks.slice(0, 2)) flags.appendChild(el("div", "flag-item", `BLOCK: ${hb}`));
+  } else if (Array.isArray(res.limitReasons) && res.limitReasons.length > 0) {
+    for (const lr of res.limitReasons.slice(0, 2)) flags.appendChild(el("div", "flag-item warn", `LIMIT: ${lr}`));
+  }
+  for (const f of (res.topFactors || []).slice(0, 2)) {
+    const cls = f.severity === "critical" || f.severity === "high" ? "flag-item" : "flag-item warn";
+    flags.appendChild(el("div", cls, `${f.title} (+${f.points})`));
+  }
+  if (flags.childNodes.length === 0) {
+    flags.appendChild(el("div", "flag-item good", "Clean mint — no critical drain or fee traps detected."));
+  }
+  out.appendChild(flags);
+
   if (Array.isArray(res.extensions) && res.extensions.length > 0) {
-    const tlvCard = el("div", "card");
-    tlvCard.appendChild(el("div", "mk", `Decoded Token-2022 TLV Extensions (${res.extensions.length})`));
+    const tlvCard = el("div", "tlv-box");
+    tlvCard.appendChild(el("div", "mk", `Token-2022 TLV (${res.extensions.length})`));
     const row = el("div", "tlv-list");
     for (const ext of res.extensions) {
       row.appendChild(el("span", `tlv-tag ${DANGER_TLV.has(ext) ? "danger" : ""}`.trim(), ext));
@@ -189,24 +213,8 @@ function renderMintResult(res) {
     out.appendChild(tlvCard);
   }
 
-  const flags = el("div", "flags");
-  if (Array.isArray(res.hardBlocks) && res.hardBlocks.length > 0) {
-    for (const hb of res.hardBlocks) flags.appendChild(el("div", "flag-item", `HARD BLOCK: ${hb}`));
-  }
-  if (Array.isArray(res.limitReasons) && res.limitReasons.length > 0) {
-    for (const lr of res.limitReasons) flags.appendChild(el("div", "flag-item warn", `LIMIT: ${lr}`));
-  }
-  for (const f of (res.topFactors || []).slice(0, 5)) {
-    const cls = f.severity === "critical" || f.severity === "high" ? "flag-item" : "flag-item warn";
-    flags.appendChild(el("div", cls, `${f.title} (+${f.points})`));
-  }
-  if (flags.childNodes.length === 0) {
-    flags.appendChild(el("div", "flag-item good", "No critical mint traps or drain vectors detected."));
-  }
-  out.appendChild(flags);
-
   if (res.fullReportUrl) {
-    const a = el("a", "action-link", "Open Full TLV X-Ray & Cabal Graph ↗");
+    const a = el("a", "action-link", "Open Full Cabal Graph & Audit Report ↗");
     a.href = res.fullReportUrl;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
@@ -217,7 +225,7 @@ function renderMintResult(res) {
 function renderTxResult(res) {
   clearNode(out);
   if (!res || !res.ok) {
-    renderStatusCard("Blocked (Parse Error)", res?.error || "Malformed Base64 transaction payload", true);
+    renderStatusCard("Blocked (Parse Error)", res?.error || "Malformed Base64 tx", true);
     return;
   }
   const isBlocked = !res.allowSign || res.policyDecision === "DENY" || res.verdict === "DRAINER_BLOCK" || res.verdict === "REJECTED";
@@ -227,28 +235,28 @@ function renderTxResult(res) {
 
   const hero = el("div", `hero ${vCls}`);
   const top = el("div", "hero-top");
-  const left = el("div");
+  const left = el("div", "hero-left");
   left.appendChild(el("div", "tok-sym", isBlocked ? "DO NOT SIGN" : isWarn ? "REVIEW CAREFULLY" : "SAFE TO SIGN"));
-  left.appendChild(el("div", "tok-name", `Firewall: ${res.verdict} · Policy Gate: ${res.policyDecision}`));
-  top.append(left, el("span", `verdict-pill ${vpCls}`, `${res.score}/100 · allowSign=${res.allowSign}`));
+  left.appendChild(el("div", "tok-sub", `${res.verdict} · Policy ${res.policyDecision}`));
+  top.append(left, el("span", `verdict-pill ${vpCls}`, `${res.score}/100 · allow=${res.allowSign}`));
   hero.appendChild(top);
   out.appendChild(hero);
 
   const flags = el("div", "flags");
   if (Array.isArray(res.findings) && res.findings.length > 0) {
-    for (const f of res.findings) {
+    for (const f of res.findings.slice(0, 4)) {
       flags.appendChild(el("div", "flag-item", `[${f.id}] ${f.title}${f.detail ? ` — ${f.detail}` : ""}`));
     }
   } else {
-    flags.appendChild(el("div", "flag-item good", "No drainer instructions (DRN-001..014) detected in raw wire bytes."));
+    flags.appendChild(el("div", "flag-item good", "No drainer instructions (DRN-001..014) detected."));
   }
   if (Array.isArray(res.policyViolations) && res.policyViolations.length > 0) {
-    for (const v of res.policyViolations) {
+    for (const v of res.policyViolations.slice(0, 2)) {
       flags.appendChild(el("div", "flag-item", `Policy ${v.code}: ${v.message}`));
     }
   }
   if (res.firewallDigest) {
-    flags.appendChild(el("div", "flag-item warn", `SHA-256 Digest: ${String(res.firewallDigest).slice(0, 28)}...`));
+    flags.appendChild(el("div", "flag-item warn", `SHA-256: ${String(res.firewallDigest).slice(0, 24)}...`));
   }
   out.appendChild(flags);
 }
@@ -258,7 +266,7 @@ function runMint(inputOverride, forceRefresh = false) {
   if (!clean) return;
   mintIn.value = clean;
   const mySeq = ++reqSeq;
-  renderStatusCard("Scanning Solana Mainnet...", `Decoding raw binary mint bytes for ${clean.slice(0, 12)}...`);
+  renderStatusCard("Scanning Mainnet...", `Decoding mint bytes for ${clean.slice(0, 12)}...`);
   chrome.runtime.sendMessage({ type: "SOLSCOPE_AUDIT_MINT", input: clean, forceRefresh }, (res) => {
     if (mySeq !== reqSeq || activeMode !== "mint") return;
     if (chrome.runtime.lastError || !res) {
@@ -330,7 +338,6 @@ document.getElementById("demoDrainer").addEventListener("click", () => {
   });
 });
 
-// Live auto-sync when the user navigates across supported Solana token tabs!
 chrome.runtime.onMessage.addListener((msg) => {
   if (!msg || msg.type !== "SOLSCOPE_LIVE_UPDATE") return;
   if (Array.isArray(msg.history)) renderHistory(msg.history);
@@ -340,7 +347,6 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
-// Hydrate immediately with the latest scanned page token on sidebar open
 chrome.runtime.sendMessage({ type: "SOLSCOPE_GET_LATEST" }, (snap) => {
   if (chrome.runtime.lastError || !snap || !snap.ok) return;
   renderHistory(snap.history);

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>SolScope Sidebar — Solana Pre-Execution Firewall</title>
+<title>SolScope Sidebar</title>
 <style>
   :root {
     --bg: #050b18;
@@ -21,359 +21,286 @@
   html, body {
     margin: 0;
     padding: 0;
-    min-height: 100vh;
-    background: radial-gradient(circle at top right, rgba(0, 212, 255, 0.09), transparent 45%),
-                radial-gradient(circle at top left, rgba(20, 241, 149, 0.08), transparent 42%),
+    height: 100vh;
+    background: radial-gradient(circle at top right, rgba(0, 212, 255, 0.08), transparent 40%),
+                radial-gradient(circle at top left, rgba(20, 241, 149, 0.07), transparent 38%),
                 var(--bg);
     color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
     -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
   }
   .shell {
     display: flex;
     flex-direction: column;
     min-height: 100vh;
-    padding: 12px 13px 16px;
-    gap: 10px;
+    padding: 9px 10px 10px;
+    gap: 7px;
   }
-  .header {
+  .topbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding-bottom: 8px;
+    gap: 6px;
+    padding-bottom: 6px;
     border-bottom: 1px solid var(--border);
   }
-  .brand-wrap {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
+  .brand-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .logo-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--accent);
-    box-shadow: 0 0 10px rgba(20, 241, 149, 0.8);
-    flex: 0 0 auto;
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--cyan); flex: 0 0 auto;
   }
-  .brand {
-    font-size: 15px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    color: #f8fafc;
-  }
+  .logo-dot.live { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .brand { font-size: 13.5px; font-weight: 800; letter-spacing: -0.02em; color: #f8fafc; white-space: nowrap; }
   .brand span { color: var(--accent); }
-  .pill-ver {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 7px;
-    border-radius: 999px;
-    border: 1px solid rgba(20, 241, 149, 0.4);
-    background: rgba(20, 241, 149, 0.09);
-    color: var(--accent);
-    white-space: nowrap;
-  }
-  .sync-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 10px;
-    border-radius: 10px;
-    border: 1px solid rgba(0, 212, 255, 0.22);
-    background: rgba(11, 20, 40, 0.85);
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .sync-left {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .sync-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--cyan);
-    flex: 0 0 auto;
-  }
-  .sync-dot.live { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
-  .tabs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-    background: rgba(11, 20, 40, 0.9);
-    padding: 4px;
-    border-radius: 11px;
+  .seg {
+    display: inline-flex;
+    background: rgba(11, 20, 40, 0.95);
     border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
   }
   .tab {
-    padding: 8px 6px;
-    border-radius: 8px;
-    border: 1px solid transparent;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: none;
     background: transparent;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
     cursor: pointer;
-    transition: all 140ms ease;
   }
-  .tab.active {
-    background: rgba(20, 241, 149, 0.14);
-    border-color: rgba(20, 241, 149, 0.45);
-    color: var(--accent);
-  }
-  .card {
-    background: var(--surface);
+  .tab.active { background: rgba(20, 241, 149, 0.16); color: var(--accent); }
+  .icon-btn {
+    padding: 4px 7px;
+    border-radius: 7px;
     border: 1px solid var(--border);
-    border-radius: 13px;
-    padding: 11px;
+    background: var(--surface-2);
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    flex: 0 0 auto;
   }
-  .input-box, .tx-area {
-    width: 100%;
-    padding: 9px 10px;
-    border-radius: 10px;
+  .icon-btn:hover { border-color: var(--cyan); color: #fff; }
+  .input-row {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+  }
+  .input-box {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 9px;
+    border-radius: 8px;
     border: 1px solid rgba(148, 163, 184, 0.28);
     background: #070f21;
     color: #f8fafc;
-    font-size: 12px;
+    font-size: 11.5px;
     font-family: ui-monospace, Consolas, Menlo, monospace;
     outline: none;
   }
-  .input-box:focus, .tx-area:focus {
-    border-color: var(--cyan);
-    box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.14);
-  }
-  .tx-area { resize: vertical; min-height: 74px; }
-  .btn-row {
-    display: flex;
-    gap: 7px;
-    margin-top: 8px;
+  .input-box:focus, .tx-area:focus { border-color: var(--cyan); }
+  .tx-area {
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: #070f21;
+    color: #f8fafc;
+    font-size: 11px;
+    font-family: ui-monospace, Consolas, Menlo, monospace;
+    resize: none;
+    height: 58px;
+    outline: none;
   }
   .btn-primary {
-    flex: 1;
-    padding: 9px 12px;
-    border-radius: 10px;
+    padding: 7px 11px;
+    border-radius: 8px;
     border: none;
     background: linear-gradient(135deg, #14f195, #00d4ff);
     color: #03101e;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 800;
     cursor: pointer;
-    transition: transform 120ms ease, filter 120ms ease;
+    white-space: nowrap;
   }
-  .btn-primary:hover { filter: brightness(1.06); transform: translateY(-1px); }
   .btn-sec {
-    flex: 0 0 auto;
-    padding: 9px 11px;
-    border-radius: 10px;
+    padding: 7px 8px;
+    border-radius: 8px;
     border: 1px solid rgba(148, 163, 184, 0.3);
     background: var(--surface-2);
     color: #e2e8f0;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
     cursor: pointer;
+    white-space: nowrap;
   }
   .btn-sec:hover { border-color: var(--cyan); color: #fff; }
   .btn-danger {
-    flex: 0 0 auto;
-    padding: 9px 10px;
-    border-radius: 10px;
-    border: 1px solid rgba(244, 63, 94, 0.48);
-    background: rgba(244, 63, 94, 0.12);
+    padding: 7px 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(244, 63, 94, 0.5);
+    background: rgba(244, 63, 94, 0.14);
     color: #fda4af;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
     cursor: pointer;
+    white-space: nowrap;
   }
-  .btn-danger:hover { background: rgba(244, 63, 94, 0.22); }
-  .chips-label {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-    margin: 9px 0 5px;
-  }
-  .chips {
+  .quick-strip {
     display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+    overflow: hidden;
   }
+  .q-lbl { font-size: 10px; color: var(--muted); white-space: nowrap; margin-right: 1px; }
   .chip {
-    padding: 4px 8px;
+    padding: 2.5px 7px;
     border-radius: 999px;
-    border: 1px solid rgba(148, 163, 184, 0.25);
+    border: 1px solid rgba(148, 163, 184, 0.24);
     background: rgba(16, 28, 54, 0.9);
     color: #cbd5e1;
-    font-size: 11px;
-    font-weight: 600;
+    font-size: 10.5px;
+    font-weight: 700;
     cursor: pointer;
+    white-space: nowrap;
   }
   .chip:hover { border-color: var(--accent); color: var(--accent); }
   .result-wrap {
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 7px;
     flex: 1;
   }
   .hero {
-    border-radius: 13px;
-    padding: 12px;
+    border-radius: 10px;
+    padding: 9px 10px;
     border: 1px solid var(--border);
     background: var(--surface);
   }
-  .hero.v-allow { border-color: rgba(20, 241, 149, 0.6); background: linear-gradient(160deg, rgba(20, 241, 149, 0.1), var(--surface) 58%); }
-  .hero.v-limit { border-color: rgba(245, 158, 11, 0.65); background: linear-gradient(160deg, rgba(245, 158, 11, 0.12), var(--surface) 58%); }
-  .hero.v-block { border-color: rgba(244, 63, 94, 0.75); background: linear-gradient(160deg, rgba(244, 63, 94, 0.15), #150915 62%); }
-  .hero-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .tok-sym { font-size: 17px; font-weight: 800; color: #fff; line-height: 1.2; }
-  .tok-name { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .hero.v-allow { border-color: rgba(20, 241, 149, 0.6); background: linear-gradient(155deg, rgba(20, 241, 149, 0.11), var(--surface) 60%); }
+  .hero.v-limit { border-color: rgba(245, 158, 11, 0.65); background: linear-gradient(155deg, rgba(245, 158, 11, 0.12), var(--surface) 60%); }
+  .hero.v-block { border-color: rgba(244, 63, 94, 0.78); background: linear-gradient(155deg, rgba(244, 63, 94, 0.16), #150915 62%); }
+  .hero-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .hero-left { min-width: 0; }
+  .tok-row { display: flex; align-items: baseline; gap: 6px; }
+  .tok-sym { font-size: 15.5px; font-weight: 800; color: #fff; line-height: 1.15; }
+  .tok-sub { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta-row { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
   .tok-mint {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 5px;
-    font-size: 11px;
+    font-size: 10px;
     font-family: ui-monospace, Consolas, monospace;
     color: #93c5fd;
-    background: rgba(15, 23, 42, 0.8);
-    padding: 3px 7px;
-    border-radius: 6px;
-    border: 1px solid rgba(148, 163, 184, 0.18);
+    background: rgba(15, 23, 42, 0.85);
+    padding: 1.5px 6px;
+    border-radius: 5px;
+    border: 1px solid rgba(148, 163, 184, 0.2);
     cursor: pointer;
   }
+  .sync-tag { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .verdict-pill {
-    padding: 5px 10px;
+    padding: 4px 8px;
     border-radius: 999px;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 800;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.03em;
     white-space: nowrap;
+    flex: 0 0 auto;
   }
   .vp-allow { background: rgba(20, 241, 149, 0.18); color: #14f195; border: 1px solid rgba(20, 241, 149, 0.55); }
   .vp-limit { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.55); }
   .vp-block { background: rgba(244, 63, 94, 0.22); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.65); }
-  .score-bar-track {
-    height: 6px;
-    border-radius: 999px;
-    background: rgba(148, 163, 184, 0.16);
-    margin-top: 10px;
-    overflow: hidden;
-  }
-  .score-bar-fill { height: 100%; border-radius: 999px; transition: width 260ms cubic-bezier(.22, 1, .36, 1); }
-  .grid {
+  .score-bar-track { height: 4px; border-radius: 999px; background: rgba(148, 163, 184, 0.16); margin-top: 7px; overflow: hidden; }
+  .score-bar-fill { height: 100%; border-radius: 999px; transition: width 220ms ease; }
+  .grid3 {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 7px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
   }
   .metric {
-    background: rgba(11, 20, 40, 0.92);
+    background: rgba(11, 20, 40, 0.94);
     border: 1px solid rgba(148, 163, 184, 0.16);
-    border-radius: 10px;
-    padding: 8px 9px;
+    border-radius: 8px;
+    padding: 6px 7px;
+    min-width: 0;
   }
-  .mk { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 3px; }
-  .mv { font-size: 12.5px; font-weight: 700; color: #f8fafc; word-break: break-word; }
+  .mk { font-size: 9px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mv { font-size: 11.5px; font-weight: 800; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mv.bad { color: #fb7185; }
   .mv.warn { color: #fbbf24; }
   .mv.good { color: #14f195; }
-  .tlv-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    margin-top: 4px;
-  }
-  .tlv-tag {
-    font-size: 10.5px;
-    font-family: ui-monospace, Consolas, monospace;
-    padding: 3px 7px;
-    border-radius: 6px;
-    background: rgba(0, 212, 255, 0.1);
-    border: 1px solid rgba(0, 212, 255, 0.32);
-    color: #7dd3fc;
-  }
-  .tlv-tag.danger {
-    background: rgba(244, 63, 94, 0.16);
-    border-color: rgba(244, 63, 94, 0.48);
-    color: #fda4af;
-  }
-  .flags { display: flex; flex-direction: column; gap: 6px; }
+  .flags { display: flex; flex-direction: column; gap: 4px; }
   .flag-item {
-    font-size: 11.5px;
-    line-height: 1.4;
-    padding: 7px 9px;
-    border-radius: 8px;
+    font-size: 11px;
+    line-height: 1.32;
+    padding: 5px 8px;
+    border-radius: 7px;
     background: rgba(244, 63, 94, 0.11);
     border-left: 3px solid var(--rose);
     color: #fecdd3;
   }
-  .flag-item.warn {
-    background: rgba(245, 158, 11, 0.11);
-    border-left-color: var(--amber);
-    color: #fde68a;
+  .flag-item.warn { background: rgba(245, 158, 11, 0.11); border-left-color: var(--amber); color: #fde68a; }
+  .flag-item.good { background: rgba(20, 241, 149, 0.09); border-left-color: var(--accent); color: #a7f3d0; }
+  .tlv-box {
+    background: rgba(11, 20, 40, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 8px;
+    padding: 6px 8px;
   }
-  .flag-item.good {
-    background: rgba(20, 241, 149, 0.09);
-    border-left-color: var(--accent);
-    color: #a7f3d0;
+  .tlv-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .tlv-tag {
+    font-size: 9.5px;
+    font-family: ui-monospace, Consolas, monospace;
+    padding: 2px 5.5px;
+    border-radius: 5px;
+    background: rgba(0, 212, 255, 0.1);
+    border: 1px solid rgba(0, 212, 255, 0.3);
+    color: #7dd3fc;
   }
+  .tlv-tag.danger { background: rgba(244, 63, 94, 0.16); border-color: rgba(244, 63, 94, 0.48); color: #fda4af; }
   .action-link {
     display: block;
     text-align: center;
-    padding: 9px 11px;
-    border-radius: 10px;
+    padding: 7px 10px;
+    border-radius: 8px;
     border: 1px solid rgba(20, 241, 149, 0.45);
     background: rgba(20, 241, 149, 0.12);
     color: var(--accent);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 800;
     text-decoration: none;
   }
   .action-link:hover { background: rgba(20, 241, 149, 0.22); }
   .empty-state {
     text-align: center;
-    padding: 22px 12px;
-    border-radius: 13px;
-    border: 1px dashed rgba(148, 163, 184, 0.25);
+    padding: 18px 10px;
+    border-radius: 10px;
+    border: 1px dashed rgba(148, 163, 184, 0.24);
     background: rgba(11, 20, 40, 0.55);
     color: var(--muted);
-    font-size: 12px;
-    line-height: 1.55;
+    font-size: 11.5px;
+    line-height: 1.5;
   }
-  .empty-state strong { color: #e2e8f0; display: block; margin-bottom: 5px; font-size: 13px; }
-  .history-card {
-    background: rgba(11, 20, 40, 0.72);
-    border: 1px solid var(--border);
-    border-radius: 11px;
-    padding: 8px 10px;
-  }
-  .history-row {
+  .empty-state strong { color: #e2e8f0; display: block; margin-bottom: 4px; font-size: 12.5px; }
+  .bottom-dock {
+    margin-top: auto;
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: 5px;
-    margin-top: 5px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
   }
+  .hist-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .hist-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 8px;
+    padding: 2px 7px;
     border-radius: 999px;
     border: 1px solid rgba(148, 163, 184, 0.24);
     background: #0a1428;
     color: #e2e8f0;
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
     cursor: pointer;
   }
@@ -381,13 +308,10 @@
   .hist-pill.h-limit { border-color: rgba(245, 158, 11, 0.5); }
   .hist-pill.h-block { border-color: rgba(244, 63, 94, 0.6); }
   .footer {
-    margin-top: auto;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 10.5px;
+    font-size: 10px;
     color: #64748b;
   }
   .footer a { color: #38bdf8; text-decoration: none; font-weight: 600; }
@@ -395,66 +319,58 @@
 </head>
 <body>
   <div class="shell">
-    <div class="header">
+    <div class="topbar">
       <div class="brand-wrap">
-        <span class="logo-dot"></span>
-        <div class="brand">Sol<span>Scope</span> Sidebar</div>
+        <span id="syncDot" class="logo-dot"></span>
+        <div class="brand">Sol<span>Scope</span></div>
       </div>
-      <span class="pill-ver">v2.1.0 · Zero-Key</span>
+      <div class="seg">
+        <button id="tMint" class="tab active" type="button">Token</button>
+        <button id="tTx" class="tab" type="button">Tx Guard</button>
+      </div>
+      <button id="refreshBtn" class="icon-btn" type="button" title="Refresh live scan" style="display:none;">↻</button>
     </div>
 
-    <div class="sync-bar">
-      <div class="sync-left">
-        <span id="syncDot" class="sync-dot"></span>
-        <span id="syncText">Auto-syncs when browsing Solana token pages</span>
+    <div id="pMint">
+      <div class="input-row">
+        <input id="mintIn" class="input-box" type="text" placeholder="Paste mint, pair, or URL..." />
+        <button id="pasteMint" class="btn-sec" type="button">Paste</button>
+        <button id="scanMint" class="btn-primary" type="button">Scan</button>
       </div>
-      <button id="refreshBtn" class="chip" type="button" style="display:none;">Refresh</button>
-    </div>
-
-    <div class="tabs">
-      <button id="tMint" class="tab active" type="button">Token X-Ray</button>
-      <button id="tTx" class="tab" type="button">Pre-Sign Tx Guard</button>
-    </div>
-
-    <div id="pMint" class="card">
-      <input id="mintIn" class="input-box" type="text" placeholder="Paste Solana mint, pair, or token URL..." />
-      <div class="btn-row">
-        <button id="pasteMint" class="btn-sec" type="button">Paste &amp; Scan</button>
-        <button id="scanMint" class="btn-primary" type="button">Inspect Live</button>
-      </div>
-      <div class="chips-label">1-Click Live Mainnet Test</div>
-      <div class="chips">
-        <button class="chip" type="button" data-mint="2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH">USDG (T22 PermDel)</button>
-        <button class="chip" type="button" data-mint="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo">PYUSD (8 TLV)</button>
-        <button class="chip" type="button" data-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">BONK (ALLOW)</button>
-        <button class="chip" type="button" data-mint="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN">JUP (ALLOW)</button>
+      <div class="quick-strip" style="margin-top:5px;">
+        <span class="q-lbl">Live:</span>
+        <button class="chip" type="button" data-mint="2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH">USDG</button>
+        <button class="chip" type="button" data-mint="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo">PYUSD</button>
+        <button class="chip" type="button" data-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">BONK</button>
+        <button class="chip" type="button" data-mint="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN">JUP</button>
       </div>
     </div>
 
-    <div id="pTx" class="card" style="display:none;">
-      <textarea id="txIn" class="tx-area" placeholder="Paste raw unsigned Base64 Solana Legacy or v0 tx..."></textarea>
-      <div class="btn-row">
+    <div id="pTx" style="display:none;">
+      <textarea id="txIn" class="tx-area" placeholder="Paste raw unsigned Base64 Solana tx..."></textarea>
+      <div class="input-row" style="margin-top:5px;">
         <button id="pasteTx" class="btn-sec" type="button">Paste</button>
         <button id="demoDrainer" class="btn-danger" type="button">Test Drainer</button>
-        <button id="scanTx" class="btn-primary" type="button">Check Tx</button>
+        <button id="scanTx" class="btn-primary" type="button" style="flex:1;">Check Before Signing</button>
       </div>
     </div>
 
     <div id="out" class="result-wrap">
       <div class="empty-state">
-        <strong>Always-On Solana Safety Sidebar</strong>
-        Open any Solana token page to auto-inspect live on-chain mint bytes, or click a quick mainnet sample above. Switch to <em>Pre-Sign Tx Guard</em> to check any Base64 transaction before signing.
+        <strong>Zero-Scroll Solana Safety Sidebar</strong>
+        Auto-syncs live as you browse token pages, or click a live coin chip above. Switch to <em>Tx Guard</em> to block drainers before signing.
       </div>
     </div>
 
-    <div id="histWrap" class="history-card" style="display:none;">
-      <div class="chips-label" style="margin:0;">Recent Session Scans</div>
-      <div id="histRow" class="history-row"></div>
-    </div>
-
-    <div class="footer">
-      <span>0 npm deps · Local Binary Decode</span>
-      <a href="https://solanasolscope.com/" target="_blank" rel="noopener noreferrer">solanasolscope.com ↗</a>
+    <div class="bottom-dock">
+      <div id="histWrap" class="hist-bar" style="display:none;">
+        <span class="q-lbl">Recent:</span>
+        <div id="histRow" class="hist-bar"></div>
+      </div>
+      <div class="footer">
+        <span>v2.1.0 · Zero-Key · Local Decode</span>
+        <a href="https://solanasolscope.com/" target="_blank" rel="noopener noreferrer">solanasolscope.com ↗</a>
+      </div>
     </div>
   </div>
   <script src="sidepanel.js"></script>
