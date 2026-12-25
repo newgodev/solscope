@@ -18657,6 +18657,10 @@ function renderTokenReport(rep) {
   if (typeof document !== "undefined" && document.body) {
     const wasActive = document.body.classList.contains("results-active");
     document.body.classList.add("results-active");
+  if (typeof tourIndex === "number" && tourIndex === 0 && !document.getElementById("tourRibbon")?.classList.contains("hidden")) {
+    const tCard = document.getElementById("tradeTicketCard");
+    if (tCard) tCard.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  }
     if (!wasActive && typeof window !== "undefined" && window.innerWidth <= 899 && window.scrollY > 0) {
       try { window.scrollTo(0, 0); } catch {}
     }
@@ -20300,7 +20304,7 @@ $("copyTokenJsonBtn").addEventListener("click", async () => {
 function scrollTxVerdictIntoView() {
   const el = $("txVerdictBanner") || $("txResultCard") || $("txResults");
   if (el && typeof el.scrollIntoView === "function") {
-    requestAnimationFrame(() => el.scrollIntoView({ behavior: "smooth", block: "start" }));
+    requestAnimationFrame(() => el.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }));
   }
 }
 function wireTxPreset(btnId, key) {
@@ -20586,7 +20590,7 @@ function renderTourStep() {
   const anchor = $(step.anchor);
   if (anchor) {
     anchor.classList.add("tour-focus");
-    try { anchor.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {}
+    try { anchor.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); } catch {}
   }
 }
 function openTour(index) {

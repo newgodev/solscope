@@ -18,6 +18,9 @@ const histRow = document.getElementById("histRow");
 let reqSeq = 0;
 let activeMode = "mint";
 let currentMint = null;
+let inFlightManual = 0;
+let lastMintRes = null;
+let lastTxRes = null;
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -78,6 +81,19 @@ function setMode(mode) {
   tTx.classList.toggle("active", !isMint);
   pMint.style.display = isMint ? "" : "none";
   pTx.style.display = isMint ? "none" : "";
+  if (isMint && lastMintRes) {
+    renderMintResult(lastMintRes);
+  } else if (!isMint && lastTxRes) {
+    renderTxResult(lastTxRes);
+  } else {
+    clearNode(out);
+    const box = el("div", "empty-state");
+    box.appendChild(el("strong", "", isMint ? "Zero-Scroll Solana Safety Sidebar" : "Pre-Sign Transaction Drainer Firewall"));
+    box.appendChild(document.createTextNode(isMint
+      ? "Auto-syncs live on Solana token pages, or click a mainnet chip above."
+      : "Paste any unsigned Base64 Solana tx or click Test Drainer to inspect DRN-001..014 before signing."));
+    out.appendChild(box);
+  }
 }
 
 tMint.addEventListener("click", () => setMode("mint"));
@@ -118,6 +134,7 @@ function renderMintResult(res) {
     return;
   }
   currentMint = res.mint;
+  lastMintRes = res;
   refreshBtn.style.display = "";
   syncDot.classList.add("live");
 
@@ -206,14 +223,18 @@ function renderMintResult(res) {
     const tlvCard = el("div", "tlv-box");
     tlvCard.appendChild(el("div", "mk", `Token-2022 TLV (${res.extensions.length})`));
     const row = el("div", "tlv-list");
-    for (const ext of res.extensions) {
+    const shown = res.extensions.slice(0, 6);
+    for (const ext of shown) {
       row.appendChild(el("span", `tlv-tag ${DANGER_TLV.has(ext) ? "danger" : ""}`.trim(), ext));
+    }
+    if (res.extensions.length > 6) {
+      row.appendChild(el("span", "tlv-tag", `+${res.extensions.length - 6} more`));
     }
     tlvCard.appendChild(row);
     out.appendChild(tlvCard);
   }
 
-  if (res.fullReportUrl) {
+  if (typeof res.fullReportUrl === "string" && res.fullReportUrl.startsWith("https://solanasolscope.com/")) {
     const a = el("a", "action-link", "Open Full Cabal Graph & Audit Report ↗");
     a.href = res.fullReportUrl;
     a.target = "_blank";
@@ -223,6 +244,7 @@ function renderMintResult(res) {
 }
 
 function renderTxResult(res) {
+  if (res && res.ok) lastTxRes = res;
   clearNode(out);
   if (!res || !res.ok) {
     renderStatusCard("Blocked (Parse Error)", res?.error || "Malformed Base64 tx", true);
@@ -266,17 +288,17 @@ function runMint(inputOverride, forceRefresh = false) {
   if (!clean) return;
   mintIn.value = clean;
   const mySeq = ++reqSeq;
+  inFlightManual += 1;
   renderStatusCard("Scanning Mainnet...", `Decoding mint bytes for ${clean.slice(0, 12)}...`);
   chrome.runtime.sendMessage({ type: "SOLSCOPE_AUDIT_MINT", input: clean, forceRefresh }, (res) => {
+    inFlightManual = Math.max(0, inFlightManual - 1);
     if (mySeq !== reqSeq || activeMode !== "mint") return;
     if (chrome.runtime.lastError || !res) {
       renderStatusCard("Audit Error", chrome.runtime.lastError?.message || "Service worker unavailable", true);
       return;
     }
+    if (Array.isArray(res.history)) renderHistory(res.history);
     renderMintResult(res);
-    chrome.runtime.sendMessage({ type: "SOLSCOPE_GET_LATEST" }, (snap) => {
-      if (!chrome.runtime.lastError && snap?.ok) renderHistory(snap.history);
-    });
   });
 }
 
@@ -301,12 +323,24 @@ refreshBtn.addEventListener("click", () => { if (currentMint) runMint(currentMin
 document.getElementById("pasteMint").addEventListener("click", async () => {
   try {
     const t = await navigator.clipboard.readText();
-    if (t) {
+    if (t && t.trim()) {
       const addr = extractAddressOrMint(t);
       mintIn.value = addr;
       runMint(addr, false);
+      return;
     }
   } catch {}
+  mintIn.focus();
+  mintIn.select();
+  const prev = mintIn.placeholder;
+  mintIn.placeholder = "Press Ctrl+V / Cmd+V to paste & auto-scan...";
+  setTimeout(() => { mintIn.placeholder = prev; }, 2600);
+});
+mintIn.addEventListener("paste", () => {
+  setTimeout(() => {
+    const addr = extractAddressOrMint(mintIn.value);
+    if (BASE58_RE.test(addr)) runMint(addr, false);
+  }, 20);
 });
 
 for (const chip of document.querySelectorAll(".chip[data-mint]")) {
@@ -321,8 +355,16 @@ document.getElementById("scanTx").addEventListener("click", runTx);
 document.getElementById("pasteTx").addEventListener("click", async () => {
   try {
     const t = await navigator.clipboard.readText();
-    if (t) { txIn.value = t.trim(); runTx(); }
+    if (t && t.trim()) { txIn.value = t.trim(); runTx(); return; }
   } catch {}
+  txIn.focus();
+  txIn.select();
+  const prev = txIn.placeholder;
+  txIn.placeholder = "Press Ctrl+V / Cmd+V to paste raw Base64 tx...";
+  setTimeout(() => { txIn.placeholder = prev; }, 2600);
+});
+txIn.addEventListener("paste", () => {
+  setTimeout(() => { if (txIn.value.trim().length > 20) runTx(); }, 20);
 });
 
 document.getElementById("demoDrainer").addEventListener("click", () => {
@@ -338,18 +380,23 @@ document.getElementById("demoDrainer").addEventListener("click", () => {
   });
 });
 
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!sender || sender.id !== chrome.runtime.id || sender.tab || sender.url !== chrome.runtime.getURL("background.js")) return;
   if (!msg || msg.type !== "SOLSCOPE_LIVE_UPDATE") return;
   if (Array.isArray(msg.history)) renderHistory(msg.history);
+  if (msg.origin !== "tab" || inFlightManual > 0) return;
   if (activeMode === "mint" && msg.result && msg.result.ok) {
+    reqSeq += 1;
     mintIn.value = msg.result.mint;
     renderMintResult(msg.result);
   }
 });
 
+const initSeq = reqSeq;
 chrome.runtime.sendMessage({ type: "SOLSCOPE_GET_LATEST" }, (snap) => {
   if (chrome.runtime.lastError || !snap || !snap.ok) return;
   renderHistory(snap.history);
+  if (initSeq !== reqSeq || activeMode !== "mint") return;
   if (snap.latest && snap.latest.ok) {
     mintIn.value = snap.latest.mint;
     renderMintResult(snap.latest);

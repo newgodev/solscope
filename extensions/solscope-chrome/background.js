@@ -15,6 +15,7 @@ const CACHE_TTL_MS = 45_000;
 const RECENT_HISTORY = [];
 const MAX_HISTORY = 8;
 let LATEST_RESULT = null;
+let LATEST_SEQ = 0;
 
 function configureSidePanelBehavior() {
   try {
@@ -44,10 +45,10 @@ function recordHistory(res) {
   if (RECENT_HISTORY.length > MAX_HISTORY) RECENT_HISTORY.length = MAX_HISTORY;
 }
 
-function broadcastLiveUpdate(res) {
+function broadcastLiveUpdate(res, origin) {
   try {
     chrome.runtime.sendMessage(
-      { type: "SOLSCOPE_LIVE_UPDATE", result: res, history: RECENT_HISTORY.slice() },
+      { type: "SOLSCOPE_LIVE_UPDATE", origin, result: res, history: RECENT_HISTORY.slice() },
       () => { void chrome.runtime.lastError; }
     );
   } catch {}
@@ -535,7 +536,7 @@ function updateActionBadge(tabId, res) {
 function isTrustedExtensionPage(sender) {
   const extOrigin = `chrome-extension://${chrome.runtime.id}/`;
   const urlOk = typeof sender.url === "string" && sender.url.startsWith(extOrigin);
-  const originOk = !sender.origin || sender.origin === `chrome-extension://${chrome.runtime.id}`;
+  const originOk = sender.origin === `chrome-extension://${chrome.runtime.id}`;
   return urlOk && originOk;
 }
 
@@ -544,15 +545,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;
 
   if (msg.type === "SOLSCOPE_AUDIT_MINT") {
+    const reqOrder = ++LATEST_SEQ;
+    let verifiedHost = null;
+    if (sender.tab && typeof sender.url === "string") {
+      try { verifiedHost = new URL(sender.url).hostname.slice(0, 64); } catch {}
+    }
     auditMintLive(msg.input, {
       forceRefresh: Boolean(msg.forceRefresh),
-      sourceHost: typeof msg.sourceHost === "string" ? msg.sourceHost : null
+      sourceHost: verifiedHost
     })
       .then((res) => {
-        if (sender.tab?.id !== undefined) updateActionBadge(sender.tab.id, res);
-        recordHistory(res);
-        broadcastLiveUpdate(res);
-        sendResponse(res);
+        const enriched = verifiedHost ? { ...res, sourceHost: verifiedHost } : res;
+        if (sender.tab?.id !== undefined) updateActionBadge(sender.tab.id, enriched);
+        if (reqOrder >= LATEST_SEQ || !LATEST_RESULT) {
+          recordHistory(enriched);
+        } else if (enriched && enriched.ok && enriched.mint) {
+          const exists = RECENT_HISTORY.findIndex((i) => i.mint === enriched.mint);
+          if (exists < 0) RECENT_HISTORY.push({ mint: enriched.mint, symbol: enriched.symbol, verdict: enriched.verdict, score: enriched.score, sourceHost: enriched.sourceHost || null, fetchedAtUtc: enriched.fetchedAtUtc });
+          if (RECENT_HISTORY.length > MAX_HISTORY) RECENT_HISTORY.length = MAX_HISTORY;
+        }
+        if (sender.tab) broadcastLiveUpdate(enriched, "tab");
+        sendResponse({ ...enriched, history: RECENT_HISTORY.slice() });
       })
       .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;

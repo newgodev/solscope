@@ -89,6 +89,7 @@
 
   const style = document.createElement("style");
   style.textContent = `
+    :host { all: initial; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
     .edge-handle {
       position: fixed;
       right: 0;
@@ -103,22 +104,22 @@
       border-radius: 14px 0 0 14px;
       border: 1px solid rgba(20,241,149,0.5);
       border-right: none;
-      background: rgba(5,11,24,0.95);
+      background: rgba(9,11,16,0.96);
       color: #eef4fc;
       cursor: pointer;
       box-shadow: -6px 10px 28px rgba(0,0,0,0.55);
       backdrop-filter: blur(14px);
       transition: transform 180ms cubic-bezier(.22,1,.36,1), padding 160ms ease, border-color 150ms ease;
     }
-    .edge-handle:hover { padding-right: 12px; border-color: #14f195; }
-    .edge-handle.shifted { transform: translate(-384px, -50%); }
+    .edge-handle:hover { padding-right: 12px; border-color: #10b981; }
+    .edge-handle.shifted { transform: translate(calc(-1 * min(384px, 92vw)), -50%); }
     .edge-handle.v-allow { border-color: rgba(20,241,149,0.8); }
     .edge-handle.v-limit { border-color: rgba(245,158,11,0.9); }
     .edge-handle.v-block { border-color: rgba(244,63,94,0.95); background: rgba(30,8,18,0.97); }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: #00d4ff; box-shadow: 0 0 8px #00d4ff; }
-    .v-allow .dot { background: #14f195; box-shadow: 0 0 10px #14f195; }
+    .v-allow .dot { background: #10b981; box-shadow: 0 0 10px #10b981; }
     .v-limit .dot { background: #f59e0b; box-shadow: 0 0 10px #f59e0b; }
-    .v-block .dot { background: #f43f5e; box-shadow: 0 0 10px #f43f5e; }
+    .v-block .dot { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
     .edge-code { font-size: 10px; font-weight: 800; letter-spacing: 0.04em; color: #f8fafc; }
     .edge-score { font-size: 10px; font-weight: 700; color: #94a3b8; font-family: ui-monospace, Consolas, monospace; }
     .sidebar {
@@ -128,13 +129,14 @@
       width: 384px;
       max-width: 92vw;
       height: 100vh;
-      pointer-events: auto;
+      pointer-events: none;
+      visibility: hidden;
       display: flex;
       flex-direction: column;
-      background: rgba(5,11,24,0.98);
+      background: rgba(10,13,20,0.98);
       border-left: 1px solid rgba(148,163,184,0.28);
       color: #eef4fc;
-      box-shadow: -16px 0 48px rgba(0,0,0,0.7);
+      box-shadow: none;
       backdrop-filter: blur(18px);
       transform: translateX(100%);
       transition: transform 220ms cubic-bezier(.22,1,.36,1);
@@ -143,12 +145,12 @@
       box-sizing: border-box;
       gap: 10px;
     }
-    .sidebar.open { transform: translateX(0); }
+    .sidebar.open { transform: translateX(0); pointer-events: auto; visibility: visible; box-shadow: -16px 0 48px rgba(0,0,0,0.7); }
     .hdr { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-bottom:10px; border-bottom:1px solid rgba(148,163,184,0.2); }
     .title { font-size:15px; font-weight:800; color:#f8fafc; }
     .sub { font-size:11px; color:#94a3b8; font-family:ui-monospace,Consolas,monospace; margin-top:2px; }
     .badge { padding:4px 10px; border-radius:999px; font-size:11px; font-weight:800; letter-spacing:0.04em; white-space:nowrap; }
-    .b-allow { background:rgba(20,241,149,0.16); color:#14f195; border:1px solid rgba(20,241,149,0.45); }
+    .b-allow { background:rgba(20,241,149,0.16); color:#10b981; border:1px solid rgba(20,241,149,0.45); }
     .b-limit { background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.45); }
     .b-block { background:rgba(244,63,94,0.18); color:#fb7185; border:1px solid rgba(244,63,94,0.55); }
     .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
@@ -158,10 +160,10 @@
     .tlv-row { display:flex; flex-wrap:wrap; gap:5px; }
     .tlv-chip { font-size:10.5px; font-family:ui-monospace,Consolas,monospace; padding:3px 7px; border-radius:6px; background:rgba(0,212,255,0.1); border:1px solid rgba(0,212,255,0.3); color:#7dd3fc; }
     .reasons { display:flex; flex-direction:column; gap:6px; }
-    .r-item { font-size:11.5px; line-height:1.4; padding:7px 9px; border-radius:8px; background:rgba(244,63,94,0.11); border-left:3px solid #f43f5e; color:#fecdd3; }
+    .r-item { font-size:11.5px; line-height:1.4; padding:7px 9px; border-radius:8px; background:rgba(244,63,94,0.11); border-left:3px solid #ef4444; color:#fecdd3; }
     .r-item.warn { background:rgba(245,158,11,0.11); border-left-color:#f59e0b; color:#fde68a; }
     .actions { display:flex; gap:8px; margin-top:4px; }
-    .btn { flex:1; text-align:center; padding:9px 10px; border-radius:10px; font-size:12px; font-weight:700; text-decoration:none; cursor:pointer; border:1px solid rgba(20,241,149,0.45); background:rgba(20,241,149,0.14); color:#14f195; }
+    .btn { flex:1; text-align:center; padding:9px 10px; border-radius:10px; font-size:12px; font-weight:700; text-decoration:none; cursor:pointer; border:1px solid rgba(20,241,149,0.45); background:rgba(20,241,149,0.14); color:#10b981; }
     .btn:hover { background:rgba(20,241,149,0.24); }
     .btn-ghost { flex:0 0 auto; border-color:rgba(148,163,184,0.3); background:rgba(15,23,42,0.8); color:#cbd5e1; }
     .foot { margin-top:auto; padding-top:8px; border-top:1px solid rgba(148,163,184,0.18); font-size:10.5px; color:#64748b; text-align:center; }
@@ -178,8 +180,10 @@
   handle.append(handleDot, handleCode, handleScore);
   shadow.append(sidebar, handle);
 
+  sidebar.inert = true;
   function setDrawerOpen(open) {
     drawerOpen = Boolean(open);
+    sidebar.inert = !drawerOpen;
     sidebar.classList.toggle("open", drawerOpen);
     handle.classList.toggle("shifted", drawerOpen);
   }
@@ -240,7 +244,7 @@
     const vClass = d.verdict === "BLOCK" ? "b-block" : d.verdict === "LIMIT" ? "b-limit" : "b-allow";
     const hdr = el("div", "hdr");
     const left = el("div");
-    left.appendChild(el("div", "title", `${d.symbol} — SolScope v${d.version}`));
+    left.appendChild(el("div", "title", `${d.symbol} — SolScope v2.1.0`));
     left.appendChild(el("div", "sub", `${d.mint.slice(0, 6)}...${d.mint.slice(-6)} · ${d.isToken2022 ? `Token-2022 (${d.extensionCount} TLV)` : "SPL Token"}`));
     const rightWrap = el("div", "", "");
     rightWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
@@ -294,7 +298,7 @@
 
     const actions = el("div", "actions");
     const openLink = el("a", "btn", "Full TLV X-Ray & Cabal Graph ↗");
-    openLink.href = d.fullReportUrl;
+    openLink.href = (typeof d.fullReportUrl === "string" && d.fullReportUrl.startsWith("https://solanasolscope.com/")) ? d.fullReportUrl : "https://solanasolscope.com/";
     openLink.target = "_blank";
     openLink.rel = "noopener noreferrer";
     const rescanBtn = el("button", "btn btn-ghost", "Rescan");
@@ -329,11 +333,18 @@
     if (!host.isConnected) document.documentElement.appendChild(host);
     if (!force && addr === lastScanned) return;
     clearNode(sidebar);
+    const loadHdr = el("div", "hdr");
+    const closeLoad = el("button", "btn btn-ghost", "✕");
+    closeLoad.type = "button";
+    closeLoad.addEventListener("click", () => setDrawerOpen(false));
+    loadHdr.append(el("div", "title", "SolScope Scanning..."), closeLoad);
+    sidebar.append(loadHdr, el("div", "sub", `Decoding ${addr.slice(0, 8)}...${addr.slice(-6)} on Mainnet...`));
     lastScanned = addr;
     lastFailed = false;
     const reqSeq = ++scanSeq;
     setHandleState("", "SCAN", "...");
-    chrome.runtime.sendMessage({ type: "SOLSCOPE_AUDIT_MINT", input: addr, sourceHost: location.hostname }, (res) => {
+    try {
+    chrome.runtime.sendMessage({ type: "SOLSCOPE_AUDIT_MINT", input: addr }, (res) => {
       if (reqSeq !== scanSeq || addr !== lastScanned) return;
       if (chrome.runtime.lastError || !res) {
         lastScanned = "";
@@ -354,6 +365,7 @@
       }
       renderSidebar(res);
     });
+    } catch { lastFailed = true; setHandleState("v-limit", "ERR", "reload"); }
   }
 
   scanCurrentPage();
