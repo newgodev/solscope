@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "SolScope — Solana Pre-Execution Firewall & Token-2022 X-Ray",
+  "name": "SolScope \u2014 Solana Pre-Execution Firewall & Token-2022 X-Ray",
   "short_name": "SolScope",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "minimum_chrome_version": "116",
   "description": "Persistent Solana Token-2022 TLV X-Ray sidebar, 1-hop PDA & LP risk badge, and pre-sign transaction drainer firewall (DRN-001..014).",
   "icons": {
@@ -17,11 +17,20 @@
     "default_path": "sidepanel.html"
   },
   "action": {
-    "default_title": "Open SolScope Sidebar — Token X-Ray & Tx Firewall",
+    "default_title": "Open SolScope Sidebar (Alt+Shift+S)",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
+      "description": "Toggle SolScope Persistent Sidebar"
     }
   },
   "background": {
@@ -53,14 +62,5 @@
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none';"
-  },
-  "commands": {
-    "_execute_action": {
-      "suggested_key": {
-        "default": "Alt+Shift+S",
-        "mac": "Alt+Shift+S"
-      },
-      "description": "Toggle SolScope Persistent Sidebar"
-    }
   }
 }

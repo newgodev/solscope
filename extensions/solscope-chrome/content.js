@@ -1,4 +1,4 @@
-// SolScope v2.1.0 Sider-Style Docked Right-Edge Handle & Closed Shadow-DOM Sidebar
+// SolScope v2.2.0 Sider-Style Docked Right-Edge Handle & 0ms Tab-Focus Auto-Sync
 // Closed Shadow-DOM isolated, strict textContent-only DOM API, race-safe SPA auto-detection.
 (() => {
   if (window.__SOLSCOPE_OVERLAY_MOUNTED__) return;
@@ -99,29 +99,29 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 6px;
-      padding: 11px 8px 11px 10px;
+      gap: 5px;
+      padding: 10px 8px 10px 10px;
       border-radius: 14px 0 0 14px;
-      border: 1px solid rgba(20,241,149,0.5);
+      border: 1px solid rgba(16,185,129,0.5);
       border-right: none;
       background: rgba(9,11,16,0.96);
-      color: #eef4fc;
+      color: #f3f4f6;
       cursor: pointer;
       box-shadow: -6px 10px 28px rgba(0,0,0,0.55);
       backdrop-filter: blur(14px);
-      transition: transform 180ms cubic-bezier(.22,1,.36,1), padding 160ms ease, border-color 150ms ease;
+      transition: transform 180ms cubic-bezier(.22,1,.36,1), padding 150ms ease, border-color 150ms ease;
     }
     .edge-handle:hover { padding-right: 12px; border-color: #10b981; }
     .edge-handle.shifted { transform: translate(calc(-1 * min(384px, 92vw)), -50%); }
-    .edge-handle.v-allow { border-color: rgba(20,241,149,0.8); }
+    .edge-handle.v-allow { border-color: rgba(16,185,129,0.8); }
     .edge-handle.v-limit { border-color: rgba(245,158,11,0.9); }
-    .edge-handle.v-block { border-color: rgba(244,63,94,0.95); background: rgba(30,8,18,0.97); }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: #00d4ff; box-shadow: 0 0 8px #00d4ff; }
+    .edge-handle.v-block { border-color: rgba(239,68,68,0.95); background: rgba(28,8,14,0.97); }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 8px #38bdf8; }
     .v-allow .dot { background: #10b981; box-shadow: 0 0 10px #10b981; }
     .v-limit .dot { background: #f59e0b; box-shadow: 0 0 10px #f59e0b; }
     .v-block .dot { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
     .edge-code { font-size: 10px; font-weight: 800; letter-spacing: 0.04em; color: #f8fafc; }
-    .edge-score { font-size: 10px; font-weight: 700; color: #94a3b8; font-family: ui-monospace, Consolas, monospace; }
+    .edge-score { font-size: 10px; font-weight: 700; color: #9ca3af; font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
     .sidebar {
       position: fixed;
       top: 0;
@@ -133,54 +133,56 @@
       visibility: hidden;
       display: flex;
       flex-direction: column;
-      background: rgba(10,13,20,0.98);
-      border-left: 1px solid rgba(148,163,184,0.28);
-      color: #eef4fc;
+      background: rgba(9,11,16,0.98);
+      border-left: 1px solid rgba(255,255,255,0.12);
+      color: #f3f4f6;
       box-shadow: none;
       backdrop-filter: blur(18px);
       transform: translateX(100%);
-      transition: transform 220ms cubic-bezier(.22,1,.36,1);
+      transition: transform 200ms cubic-bezier(.22,1,.36,1);
       overflow-y: auto;
-      padding: 14px;
+      padding: 13px;
       box-sizing: border-box;
-      gap: 10px;
+      gap: 9px;
     }
     .sidebar.open { transform: translateX(0); pointer-events: auto; visibility: visible; box-shadow: -16px 0 48px rgba(0,0,0,0.7); }
-    .hdr { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-bottom:10px; border-bottom:1px solid rgba(148,163,184,0.2); }
-    .title { font-size:15px; font-weight:800; color:#f8fafc; }
-    .sub { font-size:11px; color:#94a3b8; font-family:ui-monospace,Consolas,monospace; margin-top:2px; }
-    .badge { padding:4px 10px; border-radius:999px; font-size:11px; font-weight:800; letter-spacing:0.04em; white-space:nowrap; }
-    .b-allow { background:rgba(20,241,149,0.16); color:#10b981; border:1px solid rgba(20,241,149,0.45); }
+    .hdr { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-bottom:9px; border-bottom:1px solid rgba(255,255,255,0.09); }
+    .title { font-size:15px; font-weight:800; color:#ffffff; letter-spacing:-0.02em; }
+    .sub { font-size:11px; color:#9ca3af; font-family:ui-monospace,Consolas,monospace; margin-top:2px; }
+    .badge { padding:3.5px 9px; border-radius:7px; font-size:11px; font-weight:800; letter-spacing:0.04em; white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .b-allow { background:rgba(16,185,129,0.16); color:#34d399; border:1px solid rgba(16,185,129,0.45); }
     .b-limit { background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.45); }
-    .b-block { background:rgba(244,63,94,0.18); color:#fb7185; border:1px solid rgba(244,63,94,0.55); }
-    .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-    .cell { background:rgba(15,23,42,0.85); border:1px solid rgba(148,163,184,0.18); border-radius:10px; padding:9px 10px; }
-    .ck { font-size:10px; text-transform:uppercase; letter-spacing:0.05em; color:#94a3b8; margin-bottom:3px; }
-    .cv { font-size:12.5px; font-weight:700; color:#f1f5f9; }
+    .b-block { background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.55); }
+    .bl { font-size:11.5px; line-height:1.4; padding:7px 9px; border-radius:8px; background:rgba(255,255,255,0.035); border:1px solid rgba(255,255,255,0.09); color:#e5e7eb; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+    .cell { background:#10131b; border:1px solid rgba(255,255,255,0.085); border-radius:9px; padding:8px 9px; }
+    .ck { font-size:10px; color:#8b95a5; margin-bottom:2px; font-weight:600; }
+    .cv { font-size:12px; font-weight:700; color:#f9fafb; font-variant-numeric:tabular-nums; }
     .tlv-row { display:flex; flex-wrap:wrap; gap:5px; }
-    .tlv-chip { font-size:10.5px; font-family:ui-monospace,Consolas,monospace; padding:3px 7px; border-radius:6px; background:rgba(0,212,255,0.1); border:1px solid rgba(0,212,255,0.3); color:#7dd3fc; }
-    .reasons { display:flex; flex-direction:column; gap:6px; }
-    .r-item { font-size:11.5px; line-height:1.4; padding:7px 9px; border-radius:8px; background:rgba(244,63,94,0.11); border-left:3px solid #ef4444; color:#fecdd3; }
+    .tlv-chip { font-size:10px; font-family:ui-monospace,Consolas,monospace; padding:2.5px 6.5px; border-radius:5px; background:rgba(56,189,248,0.1); border:1px solid rgba(56,189,248,0.28); color:#7dd3fc; }
+    .reasons { display:flex; flex-direction:column; gap:5px; }
+    .r-item { font-size:11px; line-height:1.38; padding:6px 8px; border-radius:7px; background:rgba(239,68,68,0.11); border-left:3px solid #ef4444; color:#fecaca; }
     .r-item.warn { background:rgba(245,158,11,0.11); border-left-color:#f59e0b; color:#fde68a; }
-    .actions { display:flex; gap:8px; margin-top:4px; }
-    .btn { flex:1; text-align:center; padding:9px 10px; border-radius:10px; font-size:12px; font-weight:700; text-decoration:none; cursor:pointer; border:1px solid rgba(20,241,149,0.45); background:rgba(20,241,149,0.14); color:#10b981; }
-    .btn:hover { background:rgba(20,241,149,0.24); }
-    .btn-ghost { flex:0 0 auto; border-color:rgba(148,163,184,0.3); background:rgba(15,23,42,0.8); color:#cbd5e1; }
-    .foot { margin-top:auto; padding-top:8px; border-top:1px solid rgba(148,163,184,0.18); font-size:10.5px; color:#64748b; text-align:center; }
+    .actions { display:flex; gap:7px; margin-top:4px; }
+    .btn { flex:1; text-align:center; padding:8px 10px; border-radius:8px; font-size:11.5px; font-weight:700; text-decoration:none; cursor:pointer; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#34d399; }
+    .btn:hover { background:rgba(16,185,129,0.24); }
+    .btn-ghost { flex:0 0 auto; border-color:rgba(255,255,255,0.16); background:#161b26; color:#e5e7eb; }
+    .foot { margin-top:auto; padding-top:8px; border-top:1px solid rgba(255,255,255,0.09); font-size:10px; color:#8b95a5; text-align:center; }
+    @media (prefers-reduced-motion: reduce) { .edge-handle, .sidebar { transition: none !important; } }
   `;
   shadow.appendChild(style);
 
   const sidebar = el("aside", "sidebar");
+  sidebar.inert = true;
   const handle = el("button", "edge-handle");
   handle.type = "button";
-  handle.title = "Open SolScope Sidebar";
+  handle.title = "Open SolScope Sidebar (Alt+Shift+S)";
   const handleDot = el("span", "dot");
   const handleCode = el("span", "edge-code", "SOL");
   const handleScore = el("span", "edge-score", "...");
   handle.append(handleDot, handleCode, handleScore);
   shadow.append(sidebar, handle);
 
-  sidebar.inert = true;
   function setDrawerOpen(open) {
     drawerOpen = Boolean(open);
     sidebar.inert = !drawerOpen;
@@ -199,12 +201,15 @@
       setDrawerOpen(false);
       return;
     }
-    // Try opening Chrome's native persistent Side Panel first; fall back smoothly to full-height Shadow-DOM sidebar.
-    chrome.runtime.sendMessage({ type: "SOLSCOPE_OPEN_SIDEPANEL" }, (res) => {
-      if (chrome.runtime.lastError || !res || !res.opened) {
-        setDrawerOpen(true);
-      }
-    });
+    try {
+      chrome.runtime.sendMessage({ type: "SOLSCOPE_OPEN_SIDEPANEL" }, (res) => {
+        if (chrome.runtime.lastError || !res || !res.opened) {
+          setDrawerOpen(true);
+        }
+      });
+    } catch {
+      setDrawerOpen(true);
+    }
   });
 
   document.addEventListener("keydown", (e) => {
@@ -220,14 +225,11 @@
     if (!d) return;
     if (!d.ok) {
       const hdr = el("div", "hdr");
-      hdr.append(el("div", "title", "SolScope Sidebar"), (() => {
-        const c = el("button", "btn btn-ghost", "✕");
-        c.type = "button";
-        c.addEventListener("click", () => setDrawerOpen(false));
-        return c;
-      })());
-      sidebar.appendChild(hdr);
-      sidebar.appendChild(el("div", "sub", d.error || "Public RPC rate-limited"));
+      const closeBtn = el("button", "btn btn-ghost", "✕");
+      closeBtn.type = "button";
+      closeBtn.addEventListener("click", () => setDrawerOpen(false));
+      hdr.append(el("div", "title", "SolScope Sidebar"), closeBtn);
+      sidebar.append(hdr, el("div", "sub", d.error || "Public RPC rate-limited"));
       const actions = el("div", "actions");
       const retryBtn = el("button", "btn", "Retry Live Scan");
       retryBtn.type = "button";
@@ -244,9 +246,9 @@
     const vClass = d.verdict === "BLOCK" ? "b-block" : d.verdict === "LIMIT" ? "b-limit" : "b-allow";
     const hdr = el("div", "hdr");
     const left = el("div");
-    left.appendChild(el("div", "title", `${d.symbol} — SolScope v2.1.0`));
+    left.appendChild(el("div", "title", `${d.symbol} — SolScope v2.2.0`));
     left.appendChild(el("div", "sub", `${d.mint.slice(0, 6)}...${d.mint.slice(-6)} · ${d.isToken2022 ? `Token-2022 (${d.extensionCount} TLV)` : "SPL Token"}`));
-    const rightWrap = el("div", "", "");
+    const rightWrap = el("div");
     rightWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
     const closeTop = el("button", "btn btn-ghost", "✕");
     closeTop.type = "button";
@@ -255,6 +257,10 @@
     rightWrap.append(el("span", `badge ${vClass}`, `${d.verdict} · ${d.score}`), closeTop);
     hdr.append(left, rightWrap);
     sidebar.appendChild(hdr);
+
+    if (d.bottomLine) {
+      sidebar.appendChild(el("div", "bl", d.bottomLine));
+    }
 
     const grid = el("div", "grid");
     const taxStr = d.pendingTransferFeeBps > d.transferFeeBps
@@ -279,44 +285,57 @@
 
     if (Array.isArray(d.extensions) && d.extensions.length > 0) {
       const tlvRow = el("div", "tlv-row");
-      for (const ext of d.extensions.slice(0, 10)) {
-        tlvRow.appendChild(el("span", "tlv-chip", ext));
-      }
+      for (const ext of d.extensions.slice(0, 8)) tlvRow.appendChild(el("span", "tlv-chip", ext));
       sidebar.appendChild(tlvRow);
     }
 
     const reasons = el("div", "reasons");
     if (d.hardBlocks?.length) {
-      for (const hb of d.hardBlocks.slice(0, 4)) reasons.appendChild(el("div", "r-item", `HARD BLOCK: ${hb}`));
+      for (const hb of d.hardBlocks.slice(0, 3)) reasons.appendChild(el("div", "r-item", `BLOCK: ${hb}`));
     } else if (d.limitReasons?.length) {
-      for (const lr of d.limitReasons.slice(0, 4)) reasons.appendChild(el("div", "r-item warn", `LIMIT: ${lr}`));
+      for (const lr of d.limitReasons.slice(0, 3)) reasons.appendChild(el("div", "r-item warn", `LIMIT: ${lr}`));
     }
-    for (const f of (d.topFactors || []).slice(0, 4)) {
+    for (const f of (d.topFactors || []).slice(0, 3)) {
       reasons.appendChild(el("div", `r-item ${f.severity === "critical" || f.severity === "high" ? "" : "warn"}`.trim(), `${f.title} (+${f.points})`));
     }
     if (reasons.childNodes.length) sidebar.appendChild(reasons);
 
     const actions = el("div", "actions");
-    const openLink = el("a", "btn", "Full TLV X-Ray & Cabal Graph ↗");
+    const openLink = el("a", "btn", "Full Cabal Graph ↗");
     openLink.href = (typeof d.fullReportUrl === "string" && d.fullReportUrl.startsWith("https://solanasolscope.com/")) ? d.fullReportUrl : "https://solanasolscope.com/";
     openLink.target = "_blank";
     openLink.rel = "noopener noreferrer";
-    const rescanBtn = el("button", "btn btn-ghost", "Rescan");
-    rescanBtn.type = "button";
-    rescanBtn.addEventListener("click", () => {
-      lastScanned = "";
-      scanCurrentPage(true);
+    const copySumBtn = el("button", "btn btn-ghost", "Copy Receipt");
+    copySumBtn.type = "button";
+    copySumBtn.addEventListener("click", async () => {
+      try {
+        const line = `SolScope Audit: ${d.symbol} — ${d.verdict} (${d.score}/100) | Tax: ${taxStr} | Depth: ${fmtUsd(d.topPoolLiquidityUsd)} | ${openLink.href}`;
+        await navigator.clipboard.writeText(line);
+        copySumBtn.textContent = "Copied ✓";
+        setTimeout(() => { copySumBtn.textContent = "Copy Receipt"; }, 1300);
+      } catch {}
     });
-    actions.append(openLink, rescanBtn);
+    actions.append(openLink, copySumBtn);
     sidebar.appendChild(actions);
-    sidebar.appendChild(el("div", "foot", "Tip: Click the SolScope Chrome toolbar icon to pin the persistent Side Panel across all tabs."));
+    sidebar.appendChild(el("div", "foot", "Press Alt+Shift+S anytime to pin the persistent Chrome Side Panel."));
   }
 
-  function setHandleState(cls, code, score) {
+  function setHandleState(cls, code, score, tip) {
     handle.className = `edge-handle ${cls || ""} ${drawerOpen ? "shifted" : ""}`.trim();
     handleCode.textContent = code;
     handleScore.textContent = score;
+    if (tip) handle.title = tip;
   }
+
+  function notifyTabFocused() {
+    if (!lastScanned || document.hidden) return;
+    try {
+      chrome.runtime.sendMessage({ type: "SOLSCOPE_TAB_FOCUSED", input: lastScanned }, () => { void chrome.runtime.lastError; });
+    } catch {}
+  }
+
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) notifyTabFocused(); });
+  window.addEventListener("focus", notifyTabFocused);
 
   function scanCurrentPage(force = false) {
     const addr = extractAddressFromUrl(location.href);
@@ -342,30 +361,33 @@
     lastScanned = addr;
     lastFailed = false;
     const reqSeq = ++scanSeq;
-    setHandleState("", "SCAN", "...");
+    setHandleState("", "SCAN", "...", "SolScope scanning live Solana bytes...");
     try {
-    chrome.runtime.sendMessage({ type: "SOLSCOPE_AUDIT_MINT", input: addr }, (res) => {
-      if (reqSeq !== scanSeq || addr !== lastScanned) return;
-      if (chrome.runtime.lastError || !res) {
-        lastScanned = "";
-        lastFailed = true;
-        setHandleState("v-limit", "ERR", "retry");
-        renderSidebar({ ok: false, error: chrome.runtime.lastError?.message || "Extension service worker unreachable" });
-        return;
-      }
-      lastResult = res;
-      if (!res.ok) {
-        lastFailed = true;
-        setHandleState("v-limit", "ERR", "retry");
-      } else {
-        lastFailed = false;
-        const cls = res.verdict === "BLOCK" ? "v-block" : res.verdict === "LIMIT" ? "v-limit" : "v-allow";
-        const shortCode = res.verdict === "BLOCK" ? "BLK" : res.verdict === "LIMIT" ? "LIM" : "OK";
-        setHandleState(cls, shortCode, String(res.score));
-      }
-      renderSidebar(res);
-    });
-    } catch { lastFailed = true; setHandleState("v-limit", "ERR", "reload"); }
+      chrome.runtime.sendMessage({ type: "SOLSCOPE_AUDIT_MINT", input: addr }, (res) => {
+        if (reqSeq !== scanSeq || addr !== lastScanned) return;
+        if (chrome.runtime.lastError || !res) {
+          lastScanned = "";
+          lastFailed = true;
+          setHandleState("v-limit", "ERR", "retry", "SolScope error — click to retry");
+          renderSidebar({ ok: false, error: chrome.runtime.lastError?.message || "Extension service worker unreachable" });
+          return;
+        }
+        lastResult = res;
+        if (!res.ok) {
+          lastFailed = true;
+          setHandleState("v-limit", "ERR", "retry", "SolScope scan unavailable — click to retry");
+        } else {
+          lastFailed = false;
+          const cls = res.verdict === "BLOCK" ? "v-block" : res.verdict === "LIMIT" ? "v-limit" : "v-allow";
+          const shortCode = res.verdict === "BLOCK" ? "BLK" : res.verdict === "LIMIT" ? "LIM" : "OK";
+          setHandleState(cls, shortCode, String(res.score), `SolScope: ${res.symbol} ${res.verdict} ${res.score}/100 — Click for Sidebar`);
+        }
+        renderSidebar(res);
+      });
+    } catch {
+      lastFailed = true;
+      setHandleState("v-limit", "ERR", "reload", "Extension reloaded — refresh page");
+    }
   }
 
   scanCurrentPage();

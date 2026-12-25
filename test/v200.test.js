@@ -3034,3 +3034,22 @@ test("v2.0.0 [156/156] Chrome Extension v2.1.0 Sider-Style Persistent Side Panel
   const ct = fs.readFileSync(path.join(extDir, "content.js"), "utf8");
   assert.ok(ct.includes("edge-handle") && ct.includes("SOLSCOPE_OPEN_SIDEPANEL"));
 });
+
+test("v2.0.0 [157/157] Chrome Extension v2.2.0 Flagship Side Panel: 0ms Tab-Focus Sync, BottomLine, TLV Explainers, Safe+Drainer Demos & Receipt Share", () => {
+  const extDir = path.resolve("extensions/solscope-chrome");
+  const manifest = JSON.parse(fs.readFileSync(path.join(extDir, "manifest.json"), "utf8"));
+  assert.equal(manifest.version, "2.2.0");
+  assert.deepEqual(manifest.permissions, ["sidePanel"]);
+  assert.equal(manifest.commands?._execute_action?.suggested_key?.default, "Alt+Shift+S");
+
+  const bg = fs.readFileSync(path.join(extDir, "background.js"), "utf8");
+  assert.ok(bg.includes("SOLSCOPE_TAB_FOCUSED") && bg.includes("SOLSCOPE_DEMO_SAFE") && bg.includes("buildTradeTicket"));
+  assert.ok(bg.includes('sender.url.startsWith("https://")'), "sourceHost must only be extracted from https:// web tabs");
+
+  const sp = fs.readFileSync(path.join(extDir, "sidepanel.js"), "utf8");
+  assert.ok(sp.includes("TLV_HELP") && sp.includes("makeScoreRing") && sp.includes("buildShareSummary") && sp.includes("BASE58_IN_TEXT_RE"));
+  assert.ok(sp.includes('sender.url !== chrome.runtime.getURL("background.js")'), "SOLSCOPE_LIVE_UPDATE must validate background.js sender");
+
+  const ct = fs.readFileSync(path.join(extDir, "content.js"), "utf8");
+  assert.ok(ct.includes("visibilitychange") && ct.includes("SOLSCOPE_TAB_FOCUSED") && ct.includes("sidebar.inert"));
+});

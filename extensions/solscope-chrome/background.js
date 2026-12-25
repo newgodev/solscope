@@ -1,5 +1,5 @@
-// SolScope v2.1.0 Chrome Extension MV3 Service Worker (Sider-Style Side Panel + Live Auto-Sync)
-// Runs the EXACT frozen docs/live-core.js deterministic engine with 0 npm deps and 0 API keys.
+// SolScope v2.2.0 Chrome Extension MV3 Service Worker
+// Flagship Sider-Style Persistent Side Panel + 0ms Tab-Focus Sync + Zero-Drift Trade Ticket Bottom Line
 import "./lib/live-core.js";
 
 const Core = globalThis.SolScopeCore;
@@ -343,8 +343,7 @@ async function auditMintLive(rawInput, opts = {}) {
   const { mint, accountInfo, rawBytes } = await resolvePairToMint(rawInput);
   const cached = CACHE.get(mint);
   if (!opts.forceRefresh && cached && Date.now() - cached.at < CACHE_TTL_MS) {
-    const out = opts.sourceHost ? { ...cached.result, sourceHost: opts.sourceHost } : cached.result;
-    return out;
+    return opts.sourceHost ? { ...cached.result, sourceHost: opts.sourceHost } : { ...cached.result, sourceHost: null };
   }
 
   const val = accountInfo?.value;
@@ -415,6 +414,17 @@ async function auditMintLive(rawInput, opts = {}) {
     risk, mintInfo, transferHookProgram, lpSafety, pools, holders, slippage, jupiterMeta
   });
 
+  // Compute exact zero-drift plain-English bottomLine straight from Core.buildTradeTicket!
+  let bottomLine = "";
+  try {
+    if (typeof Core.buildTradeTicket === "function") {
+      const ticket = Core.buildTradeTicket({
+        mint: mintInfo, risk, verdict, pools, holders, slippage, lpSafety, jupiterMeta, transferHookProgram
+      });
+      if (ticket && typeof ticket.bottomLine === "string") bottomLine = ticket.bottomLine;
+    }
+  } catch {}
+
   const rawSym = topNorm?.baseSymbol || jupiterMeta?.symbol || rcRes?.tokenMeta?.symbol || `${mint.slice(0, 4)}...${mint.slice(-4)}`;
   const rawName = topNorm?.baseName || jupiterMeta?.name || rcRes?.tokenMeta?.name || "Solana Token";
   const safeSym = Core.sanitizeUntrustedText ? Core.sanitizeUntrustedText(rawSym, 24) : String(rawSym).slice(0, 24);
@@ -437,6 +447,7 @@ async function auditMintLive(rawInput, opts = {}) {
     score: risk.score,
     tier: risk.tier,
     verdict: verdict.verdict,
+    bottomLine,
     hardBlocks: verdict.hardBlocks,
     limitReasons: verdict.limitReasons,
     topPoolLiquidityUsd: pools.topPoolLiquidityUsd,
@@ -456,42 +467,43 @@ async function auditMintLive(rawInput, opts = {}) {
   return result;
 }
 
+function concatBytes(chunks) {
+  const total = chunks.reduce((s, c) => s + c.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out;
+}
+
 function buildDemoDrainerBase64() {
   const victim = Core.decodeBase58("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
   const attacker = Core.decodeBase58("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin");
   const tokenProg = Core.decodeBase58(Core.TOKEN_PROGRAM_ID);
-  // Instruction 1: SPL Token SetAuthority (opcode 6, authorityType=2 AccountOwner, COption=Some(1), newAuth=attacker)
   const setAuthData = new Uint8Array(35);
-  setAuthData[0] = 6;
-  setAuthData[1] = 2;
-  setAuthData[2] = 1;
-  setAuthData.set(attacker, 3);
-  // Instruction 2: SPL Token CloseAccount (opcode 9) draining rent/dust to attacker
+  setAuthData[0] = 6; setAuthData[1] = 2; setAuthData[2] = 1; setAuthData.set(attacker, 3);
   const closeData = new Uint8Array([9]);
+  return Core.bytesToB64(concatBytes([
+    new Uint8Array([1]), new Uint8Array(64), new Uint8Array([1, 0, 1]), new Uint8Array([3]),
+    victim, attacker, tokenProg, new Uint8Array(32), new Uint8Array([2]),
+    new Uint8Array([2, 2, 0, 0, setAuthData.length]), setAuthData,
+    new Uint8Array([2, 3, 0, 1, 0, closeData.length]), closeData
+  ]));
+}
 
-  const chunks = [
-    new Uint8Array([1]),
-    new Uint8Array(64),
-    new Uint8Array([1, 0, 1]),
-    new Uint8Array([3]),
-    victim,
-    attacker,
-    tokenProg,
-    new Uint8Array(32),
-    new Uint8Array([2]),
-    new Uint8Array([2, 2, 0, 0, setAuthData.length]),
-    setAuthData,
-    new Uint8Array([2, 3, 0, 1, 0, closeData.length]),
-    closeData
-  ];
-  const total = chunks.reduce((s, c) => s + c.length, 0);
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.length;
-  }
-  return Core.bytesToB64(out);
+function buildDemoSafeBase64() {
+  const payer = Core.decodeBase58("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
+  const dest = Core.decodeBase58("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin");
+  const sysProg = Core.decodeBase58(Core.SYSTEM_PROGRAM_ID);
+  // SystemProgram::Transfer (opcode 2 LE u32, lamports = 10_000_000 = 0.01 SOL LE u64)
+  const ixData = new Uint8Array(12);
+  ixData[0] = 2;
+  let lam = 10000000n;
+  for (let i = 0; i < 8; i++) { ixData[4 + i] = Number((lam >> BigInt(i * 8)) & 0xffn); }
+  return Core.bytesToB64(concatBytes([
+    new Uint8Array([1]), new Uint8Array(64), new Uint8Array([1, 0, 1]), new Uint8Array([3]),
+    payer, dest, sysProg, new Uint8Array(32), new Uint8Array([1]),
+    new Uint8Array([2, 2, 0, 1, ixData.length]), ixData
+  ]));
 }
 
 function inspectTxLocal(rawBase64) {
@@ -527,7 +539,7 @@ function updateActionBadge(tabId, res) {
       return;
     }
     const text = res.verdict === "BLOCK" ? "BLK" : res.verdict === "LIMIT" ? "LIM" : "OK";
-    const color = res.verdict === "BLOCK" ? "#f43f5e" : res.verdict === "LIMIT" ? "#f59e0b" : "#14f195";
+    const color = res.verdict === "BLOCK" ? "#ef4444" : res.verdict === "LIMIT" ? "#f59e0b" : "#10b981";
     chrome.action.setBadgeText({ tabId, text });
     chrome.action.setBadgeBackgroundColor({ tabId, color });
   } catch {}
@@ -540,22 +552,26 @@ function isTrustedExtensionPage(sender) {
   return urlOk && originOk;
 }
 
+function extractVerifiedWebHost(sender) {
+  if (sender.tab && typeof sender.url === "string" && sender.url.startsWith("https://")) {
+    try { return new URL(sender.url).hostname.slice(0, 64); } catch {}
+  }
+  return null;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!sender || sender.id !== chrome.runtime.id) return false;
   if (!msg || typeof msg !== "object") return false;
 
   if (msg.type === "SOLSCOPE_AUDIT_MINT") {
     const reqOrder = ++LATEST_SEQ;
-    let verifiedHost = null;
-    if (sender.tab && typeof sender.url === "string") {
-      try { verifiedHost = new URL(sender.url).hostname.slice(0, 64); } catch {}
-    }
+    const verifiedHost = extractVerifiedWebHost(sender);
     auditMintLive(msg.input, {
       forceRefresh: Boolean(msg.forceRefresh),
       sourceHost: verifiedHost
     })
       .then((res) => {
-        const enriched = verifiedHost ? { ...res, sourceHost: verifiedHost } : res;
+        const enriched = { ...res, sourceHost: verifiedHost };
         if (sender.tab?.id !== undefined) updateActionBadge(sender.tab.id, enriched);
         if (reqOrder >= LATEST_SEQ || !LATEST_RESULT) {
           recordHistory(enriched);
@@ -564,10 +580,36 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (exists < 0) RECENT_HISTORY.push({ mint: enriched.mint, symbol: enriched.symbol, verdict: enriched.verdict, score: enriched.score, sourceHost: enriched.sourceHost || null, fetchedAtUtc: enriched.fetchedAtUtc });
           if (RECENT_HISTORY.length > MAX_HISTORY) RECENT_HISTORY.length = MAX_HISTORY;
         }
-        if (sender.tab) broadcastLiveUpdate(enriched, "tab");
+        if (verifiedHost) broadcastLiveUpdate(enriched, "tab");
         sendResponse({ ...enriched, history: RECENT_HISTORY.slice() });
       })
       .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+    return true;
+  }
+
+  if (msg.type === "SOLSCOPE_TAB_FOCUSED") {
+    const verifiedHost = extractVerifiedWebHost(sender);
+    if (!verifiedHost || typeof msg.input !== "string" || !BASE58_RE.test(msg.input.trim())) {
+      sendResponse({ ok: false });
+      return false;
+    }
+    const clean = msg.input.trim();
+    const cached = CACHE.get(clean);
+    if (cached && Date.now() - cached.at < CACHE_TTL_MS * 4) {
+      const enriched = { ...cached.result, sourceHost: verifiedHost };
+      recordHistory(enriched);
+      broadcastLiveUpdate(enriched, "tab");
+      sendResponse({ ok: true, cached: true });
+      return false;
+    }
+    auditMintLive(clean, { sourceHost: verifiedHost })
+      .then((res) => {
+        const enriched = { ...res, sourceHost: verifiedHost };
+        recordHistory(enriched);
+        broadcastLiveUpdate(enriched, "tab");
+        sendResponse({ ok: true, cached: false });
+      })
+      .catch(() => sendResponse({ ok: false }));
     return true;
   }
 
@@ -592,13 +634,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
 
-  if (msg.type === "SOLSCOPE_DEMO_DRAINER") {
+  if (msg.type === "SOLSCOPE_DEMO_DRAINER" || msg.type === "SOLSCOPE_DEMO_SAFE") {
     if (!isTrustedExtensionPage(sender)) {
       sendResponse({ ok: false, error: "Restricted to SolScope extension pages" });
       return false;
     }
     try {
-      const rawBase64 = buildDemoDrainerBase64();
+      const rawBase64 = msg.type === "SOLSCOPE_DEMO_SAFE" ? buildDemoSafeBase64() : buildDemoDrainerBase64();
       sendResponse({ ok: true, rawBase64, audit: inspectTxLocal(rawBase64) });
     } catch (err) {
       sendResponse({ ok: false, error: String(err?.message || err) });

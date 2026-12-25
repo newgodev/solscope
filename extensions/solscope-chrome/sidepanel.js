@@ -1,7 +1,24 @@
-// SolScope v2.1.0 Zero-Scroll Sider-Style Chrome Side Panel Controller
-// Strict textContent-only DOM API, race-guarded reqSeq, live active-page auto-sync.
+// SolScope v2.2.0 Flagship Sider-Style Chrome Side Panel Controller
+// Strict textContent-only DOM API, SVG gauge ring, shimmer skeleton, interactive TLV explainers, TG/X receipt share, 0ms tab-focus sync.
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const DANGER_TLV = new Set(["PermanentDelegate", "TransferHook", "TransferFeeConfig", "Pausable", "DefaultAccountState", "NonTransferable", "MintCloseAuthority"]);
+const BASE58_IN_TEXT_RE = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
+const DANGER_TLV = new Set(["PermanentDelegate", "TransferHook", "TransferFeeConfig", "Pausable", "DefaultAccountState", "NonTransferable", "MintCloseAuthority", "PermissionedBurn"]);
+
+const TLV_HELP = {
+  PermanentDelegate: "PermanentDelegate: An authority can transfer or burn tokens out of ANY holder wallet without consent.",
+  TransferFeeConfig: "TransferFeeConfig: Protocol-level tax deducted on transfers; check active bps vs pending future-epoch hikes.",
+  TransferHook: "TransferHook: Runs an external on-chain program on every transfer (can enforce rules or block sells).",
+  MintCloseAuthority: "MintCloseAuthority: Authority can close the mint account once supply reaches zero.",
+  Pausable: "Pausable: Issuer holds a global switch to pause all token transfers.",
+  DefaultAccountState: "DefaultAccountState: New token accounts can initialize frozen by default (honeypot risk).",
+  NonTransferable: "NonTransferable: Soulbound token — cannot be transferred or sold after receipt.",
+  ScaledUiAmount: "ScaledUiAmount: On-chain display multiplier can alter how balances render in wallets.",
+  PermissionedBurn: "PermissionedBurn: Designated authority can burn holder tokens directly.",
+  ConfidentialTransferMint: "ConfidentialTransferMint: Supports encrypted zero-knowledge transfer amounts.",
+  ConfidentialTransferFeeConfig: "ConfidentialTransferFeeConfig: Configures encrypted fee withholding for confidential transfers.",
+  MetadataPointer: "MetadataPointer: Points to where on-chain token metadata is stored.",
+  TokenMetadata: "TokenMetadata: Embedded on-chain name, symbol, and URI inside the mint account."
+};
 
 const tMint = document.getElementById("tMint");
 const tTx = document.getElementById("tTx");
@@ -26,6 +43,12 @@ function el(tag, cls, text) {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
   if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function svgEl(tag, attrs) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, String(v));
   return node;
 }
 
@@ -70,7 +93,60 @@ function extractAddressOrMint(raw) {
       if (tail && BASE58_RE.test(tail)) return tail;
     }
   } catch {}
+  // Smart Telegram / Discord / X shill-message extractor: pull first valid Solana Base58 token from messy text
+  const matches = s.match(BASE58_IN_TEXT_RE);
+  if (matches && matches.length > 0) {
+    const best = matches.find((m) => m.length >= 43 && m.length <= 44) || matches[0];
+    return best;
+  }
   return s;
+}
+
+function buildShareSummary(res) {
+  const tax = res.pendingTransferFeeBps > res.transferFeeBps
+    ? `${(res.transferFeeBps / 100).toFixed(2)}% -> ${(res.pendingTransferFeeBps / 100).toFixed(2)}% PENDING`
+    : `${(res.transferFeeBps / 100).toFixed(2)}%`;
+  const exitStr = `${fmtBps(res.effective1kBps)} ($1k) / ${fmtBps(res.effective10kBps)} ($10k)`;
+  const head = `SolScope Audit: ${res.symbol} — ${res.verdict} (${res.score}/100)`;
+  const line2 = `Tax: ${tax} | Exit: ${exitStr} | Depth: ${fmtUsd(res.topPoolLiquidityUsd)} | LP: ${shortLp(res.lpStatus)}`;
+  const line3 = res.bottomLine ? `${res.bottomLine}\n` : "";
+  const url = (typeof res.fullReportUrl === "string" && res.fullReportUrl.startsWith("https://solanasolscope.com/"))
+    ? res.fullReportUrl
+    : `https://solanasolscope.com/?mint=${encodeURIComponent(res.mint)}`;
+  return `${head}\n${line2}\n${line3}Full X-Ray: ${url}`;
+}
+
+function makeScoreRing(score, color) {
+  const box = el("div", "gauge-box");
+  const r = 15;
+  const circ = 2 * Math.PI * r;
+  const pct = Math.max(0.04, Math.min(1, Number(score || 0) / 100));
+  const svg = svgEl("svg", { class: "gauge-svg", viewBox: "0 0 38 38", "aria-hidden": "true" });
+  svg.appendChild(svgEl("circle", { cx: 19, cy: 19, r, fill: "none", stroke: "rgba(255,255,255,0.1)", "stroke-width": 3.2 }));
+  svg.appendChild(svgEl("circle", {
+    cx: 19, cy: 19, r, fill: "none", stroke: color, "stroke-width": 3.2,
+    "stroke-linecap": "round",
+    "stroke-dasharray": circ.toFixed(2),
+    "stroke-dashoffset": (circ * (1 - pct)).toFixed(2)
+  }));
+  box.append(svg, el("span", "gauge-num", String(score)));
+  return box;
+}
+
+function renderLoadingSkeleton(label) {
+  clearNode(out);
+  const hero = el("div", "hero");
+  hero.appendChild(el("div", "tok-sym", "Decoding Mainnet Bytes..."));
+  hero.appendChild(el("div", "tok-sub", label));
+  const sk1 = el("div", "skel"); sk1.style.cssText = "height:10px;margin-top:8px;width:82%;";
+  hero.appendChild(sk1);
+  out.appendChild(hero);
+  const g = el("div", "grid3");
+  for (let i = 0; i < 6; i++) {
+    const s = el("div", "skel"); s.style.height = "42px";
+    g.appendChild(s);
+  }
+  out.appendChild(g);
 }
 
 function setMode(mode) {
@@ -79,6 +155,8 @@ function setMode(mode) {
   const isMint = activeMode === "mint";
   tMint.classList.toggle("active", isMint);
   tTx.classList.toggle("active", !isMint);
+  tMint.setAttribute("aria-selected", String(isMint));
+  tTx.setAttribute("aria-selected", String(!isMint));
   pMint.style.display = isMint ? "" : "none";
   pTx.style.display = isMint ? "none" : "";
   if (isMint && lastMintRes) {
@@ -88,10 +166,10 @@ function setMode(mode) {
   } else {
     clearNode(out);
     const box = el("div", "empty-state");
-    box.appendChild(el("strong", "", isMint ? "Zero-Scroll Solana Safety Sidebar" : "Pre-Sign Transaction Drainer Firewall"));
+    box.appendChild(el("strong", "", isMint ? "Always-On Solana Pre-Execution Sidebar" : "Pre-Sign Transaction Drainer Firewall"));
     box.appendChild(document.createTextNode(isMint
-      ? "Auto-syncs live on Solana token pages, or click a mainnet chip above."
-      : "Paste any unsigned Base64 Solana tx or click Test Drainer to inspect DRN-001..014 before signing."));
+      ? "Switch between Solana token tabs for instant 0ms auto-sync, paste any Telegram call message, or click a live chip above."
+      : "Paste any unsigned Base64 Solana tx, or click Drainer / Safe Tx to test DRN-001..014 live."));
     out.appendChild(box);
   }
 }
@@ -114,11 +192,12 @@ function renderHistory(history) {
   }
   histWrap.style.display = "flex";
   clearNode(histRow);
-  for (const h of history.slice(0, 5)) {
+  for (const h of history.slice(0, 6)) {
     const cls = h.verdict === "BLOCK" ? "h-block" : h.verdict === "LIMIT" ? "h-limit" : "h-allow";
-    const btn = el("button", `hist-pill ${cls}`, `${h.symbol} ${h.score}`);
+    const btn = el("button", `hist-pill ${cls}`);
     btn.type = "button";
-    btn.title = h.mint;
+    btn.title = `${h.symbol} (${h.verdict} ${h.score}/100) — ${h.mint}`;
+    btn.append(el("span", "hist-dot"), document.createTextNode(`${h.symbol} ${h.score}`));
     btn.addEventListener("click", () => {
       setMode("mint");
       mintIn.value = h.mint;
@@ -130,7 +209,7 @@ function renderHistory(history) {
 
 function renderMintResult(res) {
   if (!res || !res.ok) {
-    renderStatusCard("Audit Failed", res?.error || "Public RPC unreachable — retry.", true);
+    renderStatusCard("Audit Unavailable", res?.error || "Public RPC rate-limited — click Scan to retry.", true);
     return;
   }
   currentMint = res.mint;
@@ -141,7 +220,7 @@ function renderMintResult(res) {
   clearNode(out);
   const vCls = res.verdict === "BLOCK" ? "v-block" : res.verdict === "LIMIT" ? "v-limit" : "v-allow";
   const vpCls = res.verdict === "BLOCK" ? "vp-block" : res.verdict === "LIMIT" ? "vp-limit" : "vp-allow";
-  const barColor = res.verdict === "BLOCK" ? "#f43f5e" : res.verdict === "LIMIT" ? "#f59e0b" : "#14f195";
+  const ringColor = res.verdict === "BLOCK" ? "#ef4444" : res.verdict === "LIMIT" ? "#f59e0b" : "#10b981";
 
   const hero = el("div", `hero ${vCls}`);
   const top = el("div", "hero-top");
@@ -149,7 +228,7 @@ function renderMintResult(res) {
   const tokRow = el("div", "tok-row");
   tokRow.append(
     el("span", "tok-sym", res.symbol),
-    el("span", "tok-sub", `${res.isToken2022 ? `T22 · ${res.extensionCount} TLV` : "SPL"}`)
+    el("span", "tok-sub", res.isToken2022 ? `T22 · ${res.extensionCount} TLV` : "SPL")
   );
   left.appendChild(tokRow);
   const metaRow = el("div", "meta-row");
@@ -162,17 +241,17 @@ function renderMintResult(res) {
       setTimeout(() => { mintChip.textContent = `${res.mint.slice(0, 6)}...${res.mint.slice(-4)} ⧉`; }, 1200);
     } catch {}
   });
-  metaRow.append(mintChip, el("span", "sync-tag", res.sourceHost ? `from ${res.sourceHost}` : res.name));
+  metaRow.append(mintChip, el("span", "sync-tag", res.sourceHost ? `synced · ${res.sourceHost}` : res.name));
   left.appendChild(metaRow);
-  top.append(left, el("span", `verdict-pill ${vpCls}`, `${res.verdict} · ${res.score}`));
+
+  const gaugeWrap = el("div", "gauge-wrap");
+  gaugeWrap.append(el("span", `verdict-pill ${vpCls}`, res.verdict), makeScoreRing(res.score, ringColor));
+  top.append(left, gaugeWrap);
   hero.appendChild(top);
 
-  const track = el("div", "score-bar-track");
-  const fill = el("div", "score-bar-fill");
-  fill.style.width = `${Math.max(4, Math.min(100, Number(res.score || 0)))}%`;
-  fill.style.background = barColor;
-  track.appendChild(fill);
-  hero.appendChild(track);
+  if (res.bottomLine) {
+    hero.appendChild(el("div", "bottom-line", res.bottomLine));
+  }
   out.appendChild(hero);
 
   const grid = el("div", "grid3");
@@ -190,15 +269,16 @@ function renderMintResult(res) {
   const taxTone = res.pendingTransferFeeBps > res.transferFeeBps || res.transferFeeBps >= 500 ? "bad" : res.transferFeeBps > 0 ? "warn" : "good";
 
   const metrics = [
-    ["Auth / Drain", authVal, authTone],
-    ["Tax", taxVal, taxTone],
-    ["1k / 10k Exit", `${fmtBps(res.effective1kBps)} / ${fmtBps(res.effective10kBps)}`, ""],
-    ["Depth / 24h", `${fmtUsd(res.topPoolLiquidityUsd)} / ${fmtUsd(res.totalVolume24hUsd)}`, ""],
-    ["LP Safety", shortLp(res.lpStatus), res.lpStatus === "unlocked" ? "bad" : res.lpStatus === "locked" || res.lpStatus === "burned" ? "good" : ""],
-    ["Top-10 Own", res.top10Pct !== null && res.top10Pct !== undefined ? `${res.top10Pct}%` : "N/A", Number(res.top10Pct) >= 50 ? "warn" : ""]
+    ["Auth / Drain", authVal, authTone, "Active mint, freeze, or Token-2022 permanent delegate control"],
+    ["Tax", taxVal, taxTone, "Active Token-2022 transfer fee and pending future-epoch hikes"],
+    ["1k / 10k Exit", `${fmtBps(res.effective1kBps)} / ${fmtBps(res.effective10kBps)}`, Number(res.effective1kBps) >= 500 ? "bad" : "", "Live Jupiter round-trip buy+sell exit slippage"],
+    ["Depth / 24h", `${fmtUsd(res.topPoolLiquidityUsd)} / ${fmtUsd(res.totalVolume24hUsd)}`, "", "Top DEX pool liquidity and 24-hour trading volume"],
+    ["LP Safety", shortLp(res.lpStatus), res.lpStatus === "unlocked" ? "bad" : res.lpStatus === "locked" || res.lpStatus === "burned" || res.lpStatus === "clmm-nft-liquidity" ? "good" : "", "Liquidity pool lock, burn, or CLMM NFT status"],
+    ["Top-10 Own", res.top10Pct !== null && res.top10Pct !== undefined ? `${res.top10Pct}%` : "N/A", Number(res.top10Pct) >= 50 ? "warn" : "", "1-hop owner-deduplicated top-10 holder concentration"]
   ];
-  for (const [k, v, tone] of metrics) {
+  for (const [k, v, tone, tip] of metrics) {
     const m = el("div", "metric");
+    m.title = tip;
     m.append(el("div", "mk", k), el("div", `mv ${tone}`.trim(), v));
     grid.appendChild(m);
   }
@@ -221,26 +301,53 @@ function renderMintResult(res) {
 
   if (Array.isArray(res.extensions) && res.extensions.length > 0) {
     const tlvCard = el("div", "tlv-box");
-    tlvCard.appendChild(el("div", "mk", `Token-2022 TLV (${res.extensions.length})`));
+    tlvCard.appendChild(el("div", "mk", `Token-2022 TLV (${res.extensions.length}) — click any tag to explain`));
     const row = el("div", "tlv-list");
+    const tipBox = el("div", "tlv-tip");
     const shown = res.extensions.slice(0, 6);
     for (const ext of shown) {
-      row.appendChild(el("span", `tlv-tag ${DANGER_TLV.has(ext) ? "danger" : ""}`.trim(), ext));
+      const tagBtn = el("button", `tlv-tag ${DANGER_TLV.has(ext) ? "danger" : ""}`.trim(), ext);
+      tagBtn.type = "button";
+      tagBtn.title = TLV_HELP[ext] || `${ext}: Token-2022 on-chain extension decoded from raw mint bytes.`;
+      tagBtn.addEventListener("click", () => {
+        tipBox.textContent = tagBtn.title;
+        tipBox.classList.add("show");
+      });
+      row.appendChild(tagBtn);
     }
     if (res.extensions.length > 6) {
-      row.appendChild(el("span", "tlv-tag", `+${res.extensions.length - 6} more`));
+      const moreBtn = el("button", "tlv-tag", `+${res.extensions.length - 6} more`);
+      moreBtn.type = "button";
+      moreBtn.addEventListener("click", () => {
+        tipBox.textContent = `All decoded TLVs: ${res.extensions.join(", ")}`;
+        tipBox.classList.add("show");
+      });
+      row.appendChild(moreBtn);
     }
-    tlvCard.appendChild(row);
+    tlvCard.append(row, tipBox);
     out.appendChild(tlvCard);
   }
 
+  const ctaRow = el("div", "cta-row");
   if (typeof res.fullReportUrl === "string" && res.fullReportUrl.startsWith("https://solanasolscope.com/")) {
-    const a = el("a", "action-link", "Open Full Cabal Graph & Audit Report ↗");
+    const a = el("a", "action-link", "Full Cabal Graph & Report ↗");
     a.href = res.fullReportUrl;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
-    out.appendChild(a);
+    ctaRow.appendChild(a);
   }
+  const shareBtn = el("button", "share-btn", "Copy Receipt");
+  shareBtn.type = "button";
+  shareBtn.title = "Copy ready-to-paste Telegram / Discord / X risk summary";
+  shareBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(buildShareSummary(res));
+      shareBtn.textContent = "Copied ✓";
+      setTimeout(() => { shareBtn.textContent = "Copy Receipt"; }, 1400);
+    } catch {}
+  });
+  ctaRow.appendChild(shareBtn);
+  out.appendChild(ctaRow);
 }
 
 function renderTxResult(res) {
@@ -254,13 +361,16 @@ function renderTxResult(res) {
   const isWarn = !isBlocked && (res.policyDecision === "WARN" || res.verdict === "WARN");
   const vCls = isBlocked ? "v-block" : isWarn ? "v-limit" : "v-allow";
   const vpCls = isBlocked ? "vp-block" : isWarn ? "vp-limit" : "vp-allow";
+  const ringColor = isBlocked ? "#ef4444" : isWarn ? "#f59e0b" : "#10b981";
 
   const hero = el("div", `hero ${vCls}`);
   const top = el("div", "hero-top");
   const left = el("div", "hero-left");
   left.appendChild(el("div", "tok-sym", isBlocked ? "DO NOT SIGN" : isWarn ? "REVIEW CAREFULLY" : "SAFE TO SIGN"));
-  left.appendChild(el("div", "tok-sub", `${res.verdict} · Policy ${res.policyDecision}`));
-  top.append(left, el("span", `verdict-pill ${vpCls}`, `${res.score}/100 · allow=${res.allowSign}`));
+  left.appendChild(el("div", "tok-sub", `${res.verdict} · Policy ${res.policyDecision} · allowSign=${res.allowSign}`));
+  const gaugeWrap = el("div", "gauge-wrap");
+  gaugeWrap.append(el("span", `verdict-pill ${vpCls}`, isBlocked ? "DENY" : isWarn ? "WARN" : "ALLOW"), makeScoreRing(res.score, ringColor));
+  top.append(left, gaugeWrap);
   hero.appendChild(top);
   out.appendChild(hero);
 
@@ -270,17 +380,30 @@ function renderTxResult(res) {
       flags.appendChild(el("div", "flag-item", `[${f.id}] ${f.title}${f.detail ? ` — ${f.detail}` : ""}`));
     }
   } else {
-    flags.appendChild(el("div", "flag-item good", "No drainer instructions (DRN-001..014) detected."));
+    flags.appendChild(el("div", "flag-item good", "No drainer instructions (DRN-001..014) detected in raw wire bytes."));
   }
   if (Array.isArray(res.policyViolations) && res.policyViolations.length > 0) {
     for (const v of res.policyViolations.slice(0, 2)) {
       flags.appendChild(el("div", "flag-item", `Policy ${v.code}: ${v.message}`));
     }
   }
-  if (res.firewallDigest) {
-    flags.appendChild(el("div", "flag-item warn", `SHA-256: ${String(res.firewallDigest).slice(0, 24)}...`));
-  }
   out.appendChild(flags);
+
+  if (res.firewallDigest) {
+    const ctaRow = el("div", "cta-row");
+    const digBtn = el("button", "share-btn", `Copy SHA-256 Digest (${String(res.firewallDigest).slice(0, 14)}...)`);
+    digBtn.type = "button";
+    digBtn.style.flex = "1";
+    digBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(res.firewallDigest);
+        digBtn.textContent = "SHA-256 Digest Copied ✓";
+        setTimeout(() => { digBtn.textContent = `Copy SHA-256 Digest (${String(res.firewallDigest).slice(0, 14)}...)`; }, 1400);
+      } catch {}
+    });
+    ctaRow.appendChild(digBtn);
+    out.appendChild(ctaRow);
+  }
 }
 
 function runMint(inputOverride, forceRefresh = false) {
@@ -289,7 +412,7 @@ function runMint(inputOverride, forceRefresh = false) {
   mintIn.value = clean;
   const mySeq = ++reqSeq;
   inFlightManual += 1;
-  renderStatusCard("Scanning Mainnet...", `Decoding mint bytes for ${clean.slice(0, 12)}...`);
+  renderLoadingSkeleton(`Fetching raw Solana account bytes for ${clean.slice(0, 10)}...`);
   chrome.runtime.sendMessage({ type: "SOLSCOPE_AUDIT_MINT", input: clean, forceRefresh }, (res) => {
     inFlightManual = Math.max(0, inFlightManual - 1);
     if (mySeq !== reqSeq || activeMode !== "mint") return;
@@ -313,6 +436,19 @@ function runTx() {
       return;
     }
     renderTxResult(res);
+  });
+}
+
+function runTxDemo(msgType) {
+  const mySeq = ++reqSeq;
+  chrome.runtime.sendMessage({ type: msgType }, (res) => {
+    if (mySeq !== reqSeq || activeMode !== "tx") return;
+    if (chrome.runtime.lastError || !res || !res.ok) {
+      renderStatusCard("Demo Error", chrome.runtime.lastError?.message || res?.error || "Failed", true);
+      return;
+    }
+    txIn.value = res.rawBase64;
+    renderTxResult(res.audit);
   });
 }
 
@@ -352,6 +488,8 @@ for (const chip of document.querySelectorAll(".chip[data-mint]")) {
 }
 
 document.getElementById("scanTx").addEventListener("click", runTx);
+document.getElementById("demoDrainer").addEventListener("click", () => runTxDemo("SOLSCOPE_DEMO_DRAINER"));
+document.getElementById("demoSafe").addEventListener("click", () => runTxDemo("SOLSCOPE_DEMO_SAFE"));
 document.getElementById("pasteTx").addEventListener("click", async () => {
   try {
     const t = await navigator.clipboard.readText();
@@ -365,19 +503,6 @@ document.getElementById("pasteTx").addEventListener("click", async () => {
 });
 txIn.addEventListener("paste", () => {
   setTimeout(() => { if (txIn.value.trim().length > 20) runTx(); }, 20);
-});
-
-document.getElementById("demoDrainer").addEventListener("click", () => {
-  const mySeq = ++reqSeq;
-  chrome.runtime.sendMessage({ type: "SOLSCOPE_DEMO_DRAINER" }, (res) => {
-    if (mySeq !== reqSeq || activeMode !== "tx") return;
-    if (chrome.runtime.lastError || !res || !res.ok) {
-      renderStatusCard("Demo Error", chrome.runtime.lastError?.message || res?.error || "Failed", true);
-      return;
-    }
-    txIn.value = res.rawBase64;
-    renderTxResult(res.audit);
-  });
 });
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
