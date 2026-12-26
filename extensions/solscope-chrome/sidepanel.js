@@ -1,4 +1,4 @@
-// SolScope v2.2.0 Flagship Sider-Style Chrome Side Panel Controller
+// SolScope v2.3.1 Flagship Sider-Style Chrome Side Panel Controller
 // Strict textContent-only DOM API, SVG gauge ring, shimmer skeleton, interactive TLV explainers, TG/X receipt share, 0ms tab-focus sync.
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BASE58_IN_TEXT_RE = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
@@ -71,16 +71,42 @@ function fmtBps(v) {
 
 function shortLp(status) {
   const s = String(status || "unknown");
+  if (s === "clmm-nft-verified") return "CLMM Ver.";
+  if (s === "clmm-nft-unverified") return "CLMM Unver.";
   if (s === "clmm-nft-liquidity") return "CLMM NFT";
   if (s === "protocol-vault") return "Protocol";
   return s.slice(0, 12);
 }
 
+const B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function isValidSolanaAddr32(addr) {
+  if (typeof addr !== "string" || !BASE58_RE.test(addr)) return false;
+  const bytes = [0];
+  for (let i = 0; i < addr.length; i++) {
+    const idx = B58_ALPHABET.indexOf(addr[i]);
+    if (idx < 0) return false;
+    let carry = idx;
+    for (let j = 0; j < bytes.length; j++) {
+      carry += bytes[j] * 58;
+      bytes[j] = carry & 0xff;
+      carry >>= 8;
+    }
+    while (carry > 0) {
+      bytes.push(carry & 0xff);
+      carry >>= 8;
+    }
+  }
+  let zeros = 0;
+  for (let i = 0; i < addr.length && addr[i] === "1"; i++) zeros++;
+  return (bytes.length === 1 && bytes[0] === 0 ? 0 : bytes.length) + zeros === 32;
+}
+
 function extractAddressOrMint(raw) {
   const s = String(raw || "").trim();
-  if (BASE58_RE.test(s)) return s;
-  try {
-    const u = new URL(s);
+  if (isValidSolanaAddr32(s)) return s;
+  if (!/\s/.test(s)) {
+    try {
+      const u = new URL(s);
     for (const key of ["outputMint", "buy", "mint"]) {
       const q = u.searchParams.get(key);
       if (q && BASE58_RE.test(q)) return q;
@@ -90,16 +116,57 @@ function extractAddressOrMint(raw) {
       const seg = parts[i];
       if (BASE58_RE.test(seg)) return seg;
       const tail = seg.includes("_") ? seg.split("_").pop() : seg.includes("-") ? seg.split("-").pop() : "";
-      if (tail && BASE58_RE.test(tail)) return tail;
+      if (tail && isValidSolanaAddr32(tail)) return tail;
     }
-  } catch {}
-  // Smart Telegram / Discord / X shill-message extractor: pull first valid Solana Base58 token from messy text
-  const matches = s.match(BASE58_IN_TEXT_RE);
-  if (matches && matches.length > 0) {
-    const best = matches.find((m) => m.length >= 43 && m.length <= 44) || matches[0];
-    return best;
+    } catch {}
   }
+  // v2.3.1 F-02: Single candidate only; multi-candidate text is handled via extractMintCandidates (never silently pick decoy!)
+  const matches = extractMintCandidates(s);
+  if (matches.length === 1) return matches[0];
   return s;
+}
+
+const KNOWN_QUOTE_MINTS_UI = Object.freeze({
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": "USDC (Quote)",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": "USDT (Quote)",
+  "So11111111111111111111111111111111111111112": "WSOL (Quote)",
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH": "USDG (Quote)",
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo": "PYUSD (Quote)",
+  "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA": "USDS (Quote)",
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn": "JitoSOL (LST)",
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So": "mSOL (LST)",
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1": "bSOL (LST)",
+  "27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4": "JLP (Quote)"
+});
+
+function extractMintCandidates(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return [];
+  if (isValidSolanaAddr32(s)) return [s];
+  let decodedStr = s;
+  try { if (/%[0-9a-fA-F]{2}/.test(s)) decodedStr = `${s} ${decodeURIComponent(s)}`; } catch {}
+  // Strict alphanumeric boundary-checked 32B Base58 tokens (excludes 88-char tx sigs & embedded base64!)
+  const re = /(?:^|[^0-9A-Za-z])([1-9A-HJ-NP-Za-km-z]{32,44})(?=$|[^0-9A-Za-z])/g;
+  const seen = new Set();
+  const out = [];
+  let m;
+  while ((m = re.exec(decodedStr)) !== null) {
+    const tok = m[1];
+    if (isValidSolanaAddr32(tok) && !seen.has(tok)) {
+      seen.add(tok);
+      out.push(tok);
+    }
+  }
+  return out;
+}
+
+function sanitizeReceiptField(v, maxLen = 40) {
+  return String(v || "")
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, " ")
+    .replace(/[<>{}\[\]|`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
 }
 
 function buildShareSummary(res) {
@@ -107,13 +174,15 @@ function buildShareSummary(res) {
     ? `${(res.transferFeeBps / 100).toFixed(2)}% -> ${(res.pendingTransferFeeBps / 100).toFixed(2)}% PENDING`
     : `${(res.transferFeeBps / 100).toFixed(2)}%`;
   const exitStr = `${fmtBps(res.effective1kBps)} ($1k) / ${fmtBps(res.effective10kBps)} ($10k)`;
-  const head = `SolScope Audit: ${res.symbol} — ${res.verdict} (${res.score}/100)`;
+  const safeSym = sanitizeReceiptField(res.symbol || "TOKEN", 20).replace(/^\$+/, "");
+  const safeLine = sanitizeReceiptField(res.bottomLine || "", 180);
+  const head = `SolScope Audit: $${safeSym} — ${res.verdict} (${res.score}/100)`;
   const line2 = `Tax: ${tax} | Exit: ${exitStr} | Depth: ${fmtUsd(res.topPoolLiquidityUsd)} | LP: ${shortLp(res.lpStatus)}`;
-  const line3 = res.bottomLine ? `${res.bottomLine}\n` : "";
+  const line3 = safeLine ? `${safeLine}\n` : "";
   const url = (typeof res.fullReportUrl === "string" && res.fullReportUrl.startsWith("https://solanasolscope.com/"))
     ? res.fullReportUrl
     : `https://solanasolscope.com/?mint=${encodeURIComponent(res.mint)}`;
-  return `${head}\n${line2}\n${line3}Full X-Ray: ${url}`;
+  return `${head}\n${line2}\n${line3}Checked with @Solana_SolScope · Full X-Ray: ${url}`;
 }
 
 function makeScoreRing(score, color) {
@@ -255,12 +324,17 @@ function renderMintResult(res) {
   out.appendChild(hero);
 
   const grid = el("div", "grid3");
-  const authVal = res.permanentDelegate
-    ? "PERM DEL"
-    : (res.mintAuthority || res.freezeAuthority)
-      ? `${res.mintAuthority ? "Mint" : ""}${res.mintAuthority && res.freezeAuthority ? "+" : ""}${res.freezeAuthority ? "Frz" : ""}`
-      : "Revoked";
-  const authTone = res.permanentDelegate ? "bad" : (res.mintAuthority || res.freezeAuthority) ? "warn" : "good";
+  const td = res.ticketDrain && typeof res.ticketDrain === "object" ? res.ticketDrain : null;
+  const authVal = td && td.value
+    ? (/regulated|custody/i.test(td.value) ? "Custody" : /permanent/i.test(td.value) ? "PERM DEL" : /hook/i.test(td.value) ? "HOOK" : /paus/i.test(td.value) ? "Pausable" : /none|clean|revoked/i.test(td.value) ? "Revoked" : td.value.slice(0, 12))
+    : res.permanentDelegate
+      ? "PERM DEL"
+      : (res.mintAuthority || res.freezeAuthority)
+        ? `${res.mintAuthority ? "Mint" : ""}${res.mintAuthority && res.freezeAuthority ? "+" : ""}${res.freezeAuthority ? "Frz" : ""}`
+        : "Revoked";
+  const authTone = td && td.status
+    ? (td.status === "danger" ? "bad" : td.status === "warn" ? "warn" : td.status === "ok" ? "good" : "")
+    : (res.permanentDelegate ? "bad" : (res.mintAuthority || res.freezeAuthority) ? "warn" : "good");
   const taxVal = res.pendingTransferFeeBps > res.transferFeeBps
     ? `${(res.transferFeeBps / 100).toFixed(1)}→${(res.pendingTransferFeeBps / 100).toFixed(1)}%`
     : res.transferFeeBps > 0
@@ -273,7 +347,7 @@ function renderMintResult(res) {
     ["Tax", taxVal, taxTone, "Active Token-2022 transfer fee and pending future-epoch hikes"],
     ["1k / 10k Exit", `${fmtBps(res.effective1kBps)} / ${fmtBps(res.effective10kBps)}`, Number(res.effective1kBps) >= 500 ? "bad" : "", "Live Jupiter round-trip buy+sell exit slippage"],
     ["Depth / 24h", `${fmtUsd(res.topPoolLiquidityUsd)} / ${fmtUsd(res.totalVolume24hUsd)}`, "", "Top DEX pool liquidity and 24-hour trading volume"],
-    ["LP Safety", shortLp(res.lpStatus), res.lpStatus === "unlocked" ? "bad" : res.lpStatus === "locked" || res.lpStatus === "burned" || res.lpStatus === "clmm-nft-liquidity" ? "good" : "", "Liquidity pool lock, burn, or CLMM NFT status"],
+    ["LP Safety", shortLp(res.lpStatus), res.lpStatus === "unlocked" ? "bad" : res.lpStatus === "locked" || res.lpStatus === "burned" || res.lpStatus === "clmm-nft-verified" || res.lpStatus === "protocol-vault" ? "good" : res.lpStatus === "clmm-nft-unverified" || res.lpStatus === "clmm-nft-liquidity" || res.lpStatus === "partial" ? "warn" : "", "Liquidity pool lock, burn, or CLMM NFT status"],
     ["Top-10 Own", res.top10Pct !== null && res.top10Pct !== undefined ? `${res.top10Pct}%` : "N/A", Number(res.top10Pct) >= 50 ? "warn" : "", "1-hop owner-deduplicated top-10 holder concentration"]
   ];
   for (const [k, v, tone, tip] of metrics) {
@@ -346,7 +420,13 @@ function renderMintResult(res) {
       setTimeout(() => { shareBtn.textContent = "Copy Receipt"; }, 1400);
     } catch {}
   });
-  ctaRow.appendChild(shareBtn);
+  const postXBtn = el("button", "share-btn", "X ↗");
+  postXBtn.type = "button";
+  postXBtn.title = "Post audit receipt on X (@Solana_SolScope)";
+  postXBtn.addEventListener("click", () => {
+    window.open(`https://x.com/intent/tweet?text=${encodeURIComponent(buildShareSummary(res))}`, "_blank", "noopener,noreferrer");
+  });
+  ctaRow.append(shareBtn, postXBtn);
   out.appendChild(ctaRow);
 }
 
@@ -366,8 +446,9 @@ function renderTxResult(res) {
   const hero = el("div", `hero ${vCls}`);
   const top = el("div", "hero-top");
   const left = el("div", "hero-left");
-  left.appendChild(el("div", "tok-sym", isBlocked ? "DO NOT SIGN" : isWarn ? "REVIEW CAREFULLY" : "SAFE TO SIGN"));
-  left.appendChild(el("div", "tok-sub", `${res.verdict} · Policy ${res.policyDecision} · allowSign=${res.allowSign}`));
+  left.appendChild(el("div", "tok-sym", isBlocked ? "DO NOT SIGN" : isWarn ? "REVIEW CAREFULLY" : "NO DRAINER HIT (STATIC)"));
+  const solOutStr = Number.isFinite(Number(res.txSolOut)) ? ` · ${Number(res.txSolOut)} SOL out` : "";
+  left.appendChild(el("div", "tok-sub", `${res.verdict} · Policy ${res.policyDecision}${solOutStr} · allowSign=${res.allowSign}${!isBlocked && !isWarn ? " · Static" : ""}`));
   const gaugeWrap = el("div", "gauge-wrap");
   gaugeWrap.append(el("span", `verdict-pill ${vpCls}`, isBlocked ? "DENY" : isWarn ? "WARN" : "ALLOW"), makeScoreRing(res.score, ringColor));
   top.append(left, gaugeWrap);
@@ -406,8 +487,41 @@ function renderTxResult(res) {
   }
 }
 
+function shortAddr(s) { return s && s.length > 12 ? `${s.slice(0, 6)}…${s.slice(-4)}` : String(s || ""); }
+function renderCandidatePicker(candidates) {
+  clearNode(out);
+  const box = el("div", "hero v-limit");
+  box.appendChild(el("div", "tok-sym", `Multiple Addresses Detected (${candidates.length})`));
+  box.appendChild(el("div", "bottom-line", "Decoy protection: SolScope will NOT silently scan the first address in a mixed message. Pick the exact token mint below:"));
+  const list = el("div", "cand-list");
+  // Show non-quote (likely target) candidates first so scam mints aren't buried behind USDC/WSOL
+  const ordered = [...candidates].sort((a, b) => (KNOWN_QUOTE_MINTS_UI[a] ? 1 : 0) - (KNOWN_QUOTE_MINTS_UI[b] ? 1 : 0));
+  for (const addr of ordered) {
+    const tag = KNOWN_QUOTE_MINTS_UI[addr] || "Candidate Mint";
+    const btn = el("button", "cand-btn", `${tag}: ${shortAddr(addr)} — Scan →`);
+    btn.type = "button";
+    btn.title = addr;
+    btn.addEventListener("click", () => runMint(addr, false));
+    list.appendChild(btn);
+  }
+  box.appendChild(list);
+  out.appendChild(box);
+}
+
 function runMint(inputOverride, forceRefresh = false) {
-  const clean = extractAddressOrMint(inputOverride !== undefined ? inputOverride : mintIn.value);
+  const rawInput = String(inputOverride !== undefined ? inputOverride : mintIn.value).trim();
+  if (!rawInput) return;
+  // v2.3.1 F-02: Never silently pick candidate[0] on mixed text OR URLs with >=2 distinct non-quote addresses!
+  if (!isValidSolanaAddr32(rawInput)) {
+    const cands = extractMintCandidates(rawInput);
+    const nonQuote = cands.filter((c) => !KNOWN_QUOTE_MINTS_UI[c]);
+    const isSingleUrl = /^https?:\/\//i.test(rawInput) && !/\s/.test(rawInput);
+    if ((!isSingleUrl && cands.length > 1) || (isSingleUrl && nonQuote.length > 1)) {
+      renderCandidatePicker(cands);
+      return;
+    }
+  }
+  const clean = extractAddressOrMint(rawInput);
   if (!clean) return;
   mintIn.value = clean;
   const mySeq = ++reqSeq;
@@ -460,9 +574,8 @@ document.getElementById("pasteMint").addEventListener("click", async () => {
   try {
     const t = await navigator.clipboard.readText();
     if (t && t.trim()) {
-      const addr = extractAddressOrMint(t);
-      mintIn.value = addr;
-      runMint(addr, false);
+      mintIn.value = t.trim();
+      runMint(t.trim(), false);
       return;
     }
   } catch {}
@@ -474,8 +587,8 @@ document.getElementById("pasteMint").addEventListener("click", async () => {
 });
 mintIn.addEventListener("paste", () => {
   setTimeout(() => {
-    const addr = extractAddressOrMint(mintIn.value);
-    if (BASE58_RE.test(addr)) runMint(addr, false);
+    const rawVal = mintIn.value.trim();
+    if (rawVal.length >= 32) runMint(rawVal, false);
   }, 20);
 });
 

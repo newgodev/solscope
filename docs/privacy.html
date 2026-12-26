@@ -4,24 +4,25 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
-  <meta name="theme-color" content="#070b14" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag https://pro-api.solscan.io; object-src 'none'; base-uri 'none'; form-action 'self';" />
+  <meta name="theme-color" content="#090b10" />
   <title>SolScope — Privacy Policy</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%276%27 fill=%27%23090b10%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%278.5%27 stroke=%27%2310b981%27 stroke-width=%271.7%27 stroke-opacity=%270.48%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%274.5%27 stroke=%27%2334d399%27 stroke-width=%271.5%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%271.8%27 fill=%27%2310b981%27/%3E%3Cpath d=%27M12 3V6M12 18V21M3 12H6M18 12H21%27 stroke=%27%2310b981%27 stroke-width=%271.5%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 36px 20px 64px;
-      background: #070b14;
-      color: #e2e8f0;
+      background: #090b10;
+      color: #f3f4f6;
       font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       line-height: 1.65;
     }
     .wrap {
       max-width: 780px;
       margin: 0 auto;
-      background: #0d1424;
+      background: #10131b;
       border: 1px solid rgba(148, 163, 184, 0.2);
       border-radius: 16px;
       padding: 32px 28px;
@@ -98,10 +99,13 @@
     <h2>4. Optional Bring-Your-Own-Key (BYOK) Mode</h2>
     <p>If you voluntarily paste your own Solscan Pro v2 API token into the optional BYOK drawer on the web app, the token is held strictly in volatile JavaScript memory (RAM) for the current tab session, is never written to <code>localStorage</code>, <code>sessionStorage</code>, cookies, or any third-party server, and is cleared immediately when you click <em>Clear Key</em> or close the tab.</p>
 
-    <h2>5. Chrome Extension Permissions Justification</h2>
+    <h2>5. Chrome Extension Permissions &amp; Chrome Web Store Limited Use</h2>
     <ul>
-      <li><strong>Host Permissions (Supported Solana DEX/Explorer Origins + Public Read-Only APIs):</strong> Used solely to detect a public Solana mint address on DexScreener, Birdeye, Pump.fun, Solscan, GMGN, and Jupiter, and to fetch public read-only token risk telemetry directly from the public endpoints listed in Section 3.</li>
-      <li><strong>Shadow-DOM Isolation:</strong> The extension badge renders inside a closed Shadow DOM with zero <code>innerHTML</code> injection and zero access to page credentials.</li>
+      <li><strong>Minimal API Permission (<code>sidePanel</code> only):</strong> SolScope requests only the Chrome <code>sidePanel</code> permission so the persistent risk sidebar stays docked beside your tabs (<code>Alt+Shift+S</code>). It does NOT request <code>tabs</code>, <code>history</code>, <code>cookies</code>, <code>webRequest</code>, or <code>storage</code>.</li>
+      <li><strong>Read-Only API Host Permissions (5 endpoints):</strong> Strictly limited to the 5 public read-only Solana RPC and DEX telemetry endpoints in Section 3.</li>
+      <li><strong>Content-Script Matches (6 public Solana DEX/explorer sites):</strong> Reads only the public Solana mint/pair address from the page URL on supported Solana pages and mounts an isolated closed Shadow-DOM edge handle with zero <code>innerHTML</code> injection and zero access to page credentials.</li>
+      <li><strong>Clipboard (User-Gesture Only):</strong> Clipboard text is read ONLY when you explicitly click a <em>Paste</em> button (never in the background), and stays local to extract a Solana address or decode an unsigned Base64 transaction.</li>
+      <li><strong>Chrome Web Store Limited Use Compliance:</strong> SolScope's use of information received from Chrome APIs strictly adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements. Zero user data is sold, transferred to third parties, or used for advertising or creditworthiness.</li>
     </ul>
 
     <h2>6. Open-Source Verification &amp; Contact</h2>
@@ -109,7 +113,7 @@
 
     <div class="foot">
       <span><a href="./">&larr; Back to SolScope Live Scanner</a></span>
-      <span>MIT Open Source · SolScope v2.0.0</span>
+      <span>MIT Open Source · SolScope v2.3.1</span>
     </div>
   </main>
 </body>

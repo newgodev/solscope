@@ -457,22 +457,50 @@ export function collectNotConfirmed({ tokenReport, mintLayer, clusterLayer, exec
 }
 
 const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const BUNDLE_TOP_KEYS = new Set([
+  "schema", "toolVersion", "generatedAt", "hashAlgorithm", "canonicalization",
+  "subject", "mintLayer", "clusterLayer", "executionLayer", "partnerLayer",
+  "notConfirmed", "notConfirmedSeal", "chain", "bundleSha256",
+  "verification", "untrustedFields", "trustBoundary"
+]);
+const SEAL_KEYS = new Set(["prevLayerHash", "layerHash"]);
+const CHAIN_ITEM_KEYS = new Set(["index", "name", "layerHash"]);
+
 function hasForbiddenProtoKey(obj, seen = new WeakSet(), depth = 0) {
   if (!obj || typeof obj !== "object") return false;
   if (depth > 64) throw new Error("Audit bundle nesting exceeds maximum depth");
   if (seen.has(obj)) return false;
   seen.add(obj);
-  for (const k of Object.keys(obj)) {
+  if (Object.getOwnPropertySymbols(obj).length > 0) throw new Error("Unexpected own Symbol property in audit bundle");
+  if (Array.isArray(obj)) {
+    const names = Object.getOwnPropertyNames(obj);
+    if (names.length !== obj.length + 1) throw new Error("Array contains non-index own property in audit bundle");
+    for (let i = 0; i < obj.length; i++) {
+      const d = Object.getOwnPropertyDescriptor(obj, String(i));
+      if (!d || !d.enumerable || d.get !== undefined || d.set !== undefined) throw new Error("Sparse or accessor array element in audit bundle");
+      if (hasForbiddenProtoKey(d.value, seen, depth + 1)) return true;
+    }
+    return false;
+  }
+  if (!isPlainBundleObj(obj)) throw new Error("Non-plain object or custom prototype in audit bundle");
+  for (const k of Object.getOwnPropertyNames(obj)) {
     if (FORBIDDEN_PROTO_KEYS.has(k)) return true;
-    if (hasForbiddenProtoKey(obj[k], seen, depth + 1)) return true;
+    const d = Object.getOwnPropertyDescriptor(obj, k);
+    if (!d || !d.enumerable || d.get !== undefined || d.set !== undefined) {
+      throw new Error(`Non-enumerable or accessor property "${k}" in audit bundle`);
+    }
+    if (hasForbiddenProtoKey(d.value, seen, depth + 1)) return true;
   }
   return false;
 }
 function layerBody(layer) {
   const body = Object.create(null);
-  for (const [k, v] of Object.entries(layer)) {
+  if (Object.getOwnPropertySymbols(layer).length > 0) throw new Error("Unexpected Symbol key in bundle layer");
+  for (const k of Object.getOwnPropertyNames(layer)) {
     if (FORBIDDEN_PROTO_KEYS.has(k)) throw new Error(`Forbidden prototype key "${k}" in bundle layer`);
-    if (k !== "prevLayerHash" && k !== "layerHash") body[k] = v;
+    const d = Object.getOwnPropertyDescriptor(layer, k);
+    if (!d || !d.enumerable || d.get !== undefined || d.set !== undefined) throw new Error(`Non-enumerable or accessor property "${k}" in bundle layer`);
+    if (k !== "prevLayerHash" && k !== "layerHash") body[k] = d.value;
   }
   return body;
 }
@@ -685,6 +713,26 @@ export function verifyAuditBundle(bundle) {
     errors.push("Invalid bundle hashAlgorithm or canonicalization metadata");
     if (brokenAt === null) brokenAt = "metadata";
   }
+  if (typeof bundle.toolVersion !== "string" || !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(bundle.toolVersion)) {
+    errors.push("Invalid or missing bundle toolVersion");
+    if (brokenAt === null) brokenAt = "metadata";
+  }
+  if (typeof bundle.generatedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(bundle.generatedAt) || Number.isNaN(Date.parse(bundle.generatedAt))) {
+    errors.push("Invalid or missing bundle generatedAt ISO timestamp");
+    if (brokenAt === null) brokenAt = "metadata";
+  }
+  const topKeys = Object.getOwnPropertyNames(bundle);
+  if (topKeys.some((k) => !BUNDLE_TOP_KEYS.has(k))) {
+    errors.push("Unexpected unhashed top-level key(s) in audit bundle");
+    if (brokenAt === null) brokenAt = "schema";
+  }
+  if (isPlainBundleObj(bundle.notConfirmedSeal)) {
+    const sealKeys = Object.getOwnPropertyNames(bundle.notConfirmedSeal);
+    if (sealKeys.length !== SEAL_KEYS.size || sealKeys.some((k) => !SEAL_KEYS.has(k))) {
+      errors.push("Unexpected unhashed key(s) in notConfirmedSeal");
+      if (brokenAt === null) brokenAt = "notConfirmed";
+    }
+  }
   try {
     if (hasForbiddenProtoKey(bundle)) {
       errors.push("Forbidden prototype-polluting key detected in audit bundle");
@@ -694,7 +742,12 @@ export function verifyAuditBundle(bundle) {
     errors.push(`Prototype/structure scan failed: ${safeDisp(err?.message || "invalid object graph")}`);
     if (brokenAt === null) brokenAt = "prototype";
   }
-  const chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every((c, i) => isPlainBundleObj(c) && c.index === i && c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i]);
+  const chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every((c, i) => {
+    if (!isPlainBundleObj(c)) return false;
+    const ck = Object.getOwnPropertyNames(c);
+    if (ck.length !== CHAIN_ITEM_KEYS.size || ck.some((k) => !CHAIN_ITEM_KEYS.has(k))) return false;
+    return c.index === i && c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i];
+  });
   if (!chainOk && brokenAt === null) {
     brokenAt = "chain";
     errors.push("chain[] index does not match recomputed layer hashes");
@@ -758,7 +811,11 @@ export function validateAuditBundleSemantics(bundle) {
   const VALID_FW_SEVS = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]);
   const VALID_GATE_DECISIONS = new Set(["ALLOW", "WARN", "DENY"]);
 
-  const _subjMint = typeof bundle.subject?.mint === "string" ? bundle.subject.mint : "";
+  const _subjMintRaw = typeof bundle.subject?.mint === "string" ? bundle.subject.mint : "";
+  if (_subjMintRaw !== _subjMintRaw.trim()) {
+    errs.push("subject.mint must not contain leading or trailing whitespace");
+  }
+  const _subjMint = _subjMintRaw.trim();
   const _hasMintClaims = Boolean(
     isPlainBundleObj(ml) &&
     (ml.included === true || ml.risk !== undefined || ml.mint != null || ml.tradeTicket !== undefined || ml.rawAccountHashSource !== undefined || ml.rawAccountSha256 != null || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(_subjMint))
@@ -917,8 +974,8 @@ export function validateAuditBundleSemantics(bundle) {
             errs.push(`mintLayer.tradeTicket.hardBlocks [${tt.hardBlocks.map(safeDisp).join(", ")}] contradicts mintLayer.risk.verdict "${safeDisp(r.verdict)}"`);
           }
         }
-        if (r.verdict === "ALLOW" && (tt.drain?.status === "danger" || tt.cabal?.status === "danger")) {
-          errs.push("mintLayer.risk.verdict ALLOW contradicts danger drain/cabal status in tradeTicket");
+        if (r.verdict === "ALLOW" && (tt.drain?.status === "danger" || tt.cabal?.status === "danger" || tt.tax?.status === "danger" || tt.exitCost?.status === "danger")) {
+          errs.push("mintLayer.risk.verdict ALLOW contradicts danger drain/cabal/tax/exitCost status in tradeTicket");
         }
       }
     }
@@ -953,8 +1010,8 @@ export function validateAuditBundleSemantics(bundle) {
       (typeof cl.hhiDelta === "number" && Number.isFinite(cl.hhiDelta) && cl.hhiDelta > 0) ||
       (Array.isArray(cl.clusters) && cl.clusters.length > 0) ||
       cl.creatorLink?.detected === true;
-    if (cl.verdict === "UNAVAILABLE" && hasCollapseEvidence) {
-      errs.push("clusterLayer claims UNAVAILABLE despite creatorLink/cluster collapse evidence");
+    if ((cl.verdict === "UNAVAILABLE" || cl.verdict === "INCONCLUSIVE") && hasCollapseEvidence) {
+      errs.push(`clusterLayer claims ${cl.verdict} despite creatorLink/cluster collapse evidence`);
     }
     if (cl.verdict === "INDEPENDENT_PASS") {
       const total = cl.analyzedWalletCount;
@@ -1048,7 +1105,9 @@ export function validateAuditBundleSemantics(bundle) {
         const rawUnexpLoss = fw.simulation?.balanceDelta?.unexplainedSolLossLamports;
         const hasUnexpLoss = (typeof rawUnexpLoss === "number" && Number.isFinite(rawUnexpLoss) && rawUnexpLoss > 0) || (typeof rawUnexpLoss === "string" && /^\d+$/.test(rawUnexpLoss) && BigInt(rawUnexpLoss) > 0n);
         const hasSimContradiction = Boolean(fw.simulation?.executed === false && fw.simulation?.balanceDelta?.evaluated === true);
-        if ((fw.verdict === "SAFE" || fw.allowSign === true) && (fwFindings.length > 0 || (typeof fw.riskScore === "number" && fw.riskScore >= 15) || hasSimErr || hasSimMismatch || hasUnexpLoss || hasSimContradiction)) {
+        const fwOutSol = fw.decodedOutflow && typeof fw.decodedOutflow.solOutLamports === "string" && /^\d+$/.test(fw.decodedOutflow.solOutLamports) ? BigInt(fw.decodedOutflow.solOutLamports) : 0n;
+        const fwHasExtOut = Boolean((fwOutSol > 0n && Array.isArray(fw.decodedOutflow?.recipients) && fw.decodedOutflow.recipients.length > 0) || (Array.isArray(fw.decodedOutflow?.unknownPrograms) && fw.decodedOutflow.unknownPrograms.length > 0));
+        if ((fw.verdict === "SAFE" || fw.allowSign === true) && (fwFindings.length > 0 || fwHasExtOut || (typeof fw.riskScore === "number" && fw.riskScore >= 15) || hasSimErr || hasSimMismatch || hasUnexpLoss || hasSimContradiction)) {
           errs.push(`executionLayer.txFirewall claims verdict="${safeDisp(fw.verdict)}" / allowSign=${safeDisp(fw.allowSign)} despite riskScore=${safeDisp(fw.riskScore)}, findings=${fwFindings.length}, simErr=${hasSimErr}, balanceMismatch=${hasSimMismatch}`);
         }
         if (fw.verdict === "WARN" && (hasFwCrit || (hasFwHigh && (typeof fw.riskScore !== "number" || !Number.isFinite(fw.riskScore) || fw.riskScore >= 50 || ptsSum >= 50)) || hasSimMismatch || hasUnexpLoss)) {

@@ -64,15 +64,26 @@ export const KNOWN_CANONICAL_VERIFIED = new Set([
   "27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4"  // JLP
 ]);
 
+export const PINNED_LST_MINT_PROFILES = Object.freeze({
+  J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn: Object.freeze({ symbol: "JitoSOL", mintAuthorities: Object.freeze(["6iQKfEyhr3bZMotVkW6beNZz5CPAkiwvgV2CTje9pVSS"]) }),
+  mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So: Object.freeze({ symbol: "mSOL", mintAuthorities: Object.freeze(["3JLPCS1qM2zRw3Dp6V4hZnYHd4toMNPkNesXdX9tg6KM"]) }),
+  bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1: Object.freeze({ symbol: "bSOL", mintAuthorities: Object.freeze(["6WecYymEARvjG5ZyqkrVQ6YkhPfujNzWpSPwNKXHCbV2"]) })
+});
+
 export const MAJOR_QUOTE_MINTS = new Set([
   WSOL_MINT,
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
   "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
   "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", // USDG
   "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+  "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA",  // USDS
+  "9zNQRsGLjNKwCUU5Gq5LR8beUCPzQMVMqKAi3SSZh54u", // FDUSD
   "27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4", // JLP
   "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
-  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn"  // JitoSOL
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1",  // bSOL
+  "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v",  // jupSOL
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm"  // INF
 ]);
 
 export const KNOWN_T22_EXTENSION_NAMES = Object.freeze({
@@ -236,6 +247,7 @@ export const VERIFIED_STABLECOIN_ISSUER_PROFILES = Object.freeze({
     mintAuthorities: new Set(["DRXA1H9SjZPyPCEeuAWpfwk8GqVW6dZsKFAtdfpFwApX"]),
     freezeAuthorities: new Set(["2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk"]),
     adminAuthorities: new Set(["2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk"]),
+    allowedConfFeeElgamalPubkeys: new Set(["2u9rVXG8n3sN1ChKwrkQZaWoPapzC49iBXd2Y9Kpg5cJ"]),
     allowedExtensionTypes: new Set([1, 3, 4, 12, 14, 16, 18, 19])
   }),
   "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH": Object.freeze({
@@ -244,6 +256,7 @@ export const VERIFIED_STABLECOIN_ISSUER_PROFILES = Object.freeze({
     mintAuthorities: new Set(["8kC6WyMQvcKynL3oXxJdH1aH6sEpuL4KQHX2tY8nDkwy"]),
     freezeAuthorities: new Set(["2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk"]),
     adminAuthorities: new Set(["2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk"]),
+    allowedConfFeeElgamalPubkeys: new Set(["3cY3JBNBCoUjhbM3HgruAvRwUv3mhYsG58pv6zGZ9utp"]),
     allowedExtensionTypes: new Set([1, 3, 4, 12, 14, 16, 18, 19])
   }),
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": Object.freeze({
@@ -629,11 +642,28 @@ export function classifyRegulatedIssuer(mintInfo, { jupiterMeta = null } = {}) {
       !checkAuthoritiesAllowed([ext.confidentialTransfer?.feeAuthority, ...confFeeExts.map((e) => e?.data?.authority)], stableProf.adminAuthorities)
     )
   );
+  const allowedElgamal = stableProf?.allowedConfFeeElgamalPubkeys || new Set();
+  const confFeeElgamalKeys = [
+    ext.confidentialTransfer?.withdrawWithheldAuthorityElgamalPubkey,
+    ...confFeeExts.map((e) => e?.data?.withdrawWithheldAuthorityElgamalPubkey)
+  ].filter((k) => typeof k === "string" && k.length > 0);
+  const hasForeignConfFeeElgamal = confFeeElgamalKeys.some((k) => !allowedElgamal.has(k));
+  const hasNonZeroConfWithheld = Boolean(
+    ext.confidentialTransfer?.hasNonZeroWithheldAmount === true ||
+    confFeeExts.some((e) => e?.data?.hasNonZeroWithheldAmount === true)
+  );
+  const hasHarvestOnNonZeroOrUnpinned = Boolean(
+    (ext.confidentialTransfer?.harvestToMintEnabled === true || confFeeExts.some((e) => e?.data?.harvestToMintEnabled === true)) &&
+    (hostileFee || Number(ext.transferFeeBps || 0) > 0 || allowedElgamal.size === 0)
+  );
   const hasHostileConfFee = Boolean(
     hasConfFee && (
       !stableProf?.isToken2022 ||
       !checkAuthoritiesAllowed([ext.confidentialTransfer?.feeAuthority ?? ext.confidentialTransfer?.authority, ...confFeeExts.map((e) => e?.data?.authority)], stableProf.adminAuthorities) ||
-      !(nonEmptyStr(ext.confidentialTransfer?.feeAuthority, ext.confidentialTransfer?.authority, ...confFeeExts.map((e) => e?.data?.authority)))
+      !(nonEmptyStr(ext.confidentialTransfer?.feeAuthority, ext.confidentialTransfer?.authority, ...confFeeExts.map((e) => e?.data?.authority))) ||
+      hasForeignConfFeeElgamal ||
+      hasNonZeroConfWithheld ||
+      hasHarvestOnNonZeroOrUnpinned
     )
   );
   const hasHostileStableViolation = Boolean(
@@ -740,7 +770,15 @@ export function summarizeDexPools(pairs, mint, nowMs = Date.now()) {
   }
   const effNow = Number.isFinite(effectiveNowMs) ? effectiveNowMs : Date.now();
   const solPairs = (Array.isArray(pairs) ? pairs : [])
-    .filter((p) => p && (!p.chainId || p.chainId === "solana"));
+    .filter((p) => {
+      if (!p || (p.chainId && p.chainId !== "solana")) return false;
+      if (effectiveMint) {
+        const bAddr = p?.baseToken?.address || p?.baseAddress || p?.baseMint || null;
+        const qAddr = p?.quoteToken?.address || p?.quoteAddress || p?.quoteMint || null;
+        if ((bAddr || qAddr) && bAddr !== effectiveMint && qAddr !== effectiveMint) return false;
+      }
+      return true;
+    });
 
   const posFin = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
   const normalized = solPairs.map((p) => {
@@ -754,9 +792,8 @@ export function summarizeDexPools(pairs, mint, nowMs = Date.now()) {
     const quoteSym = p?.quoteToken?.symbol || p?.quoteSymbol || null;
     const otherMint = effectiveMint && baseAddr === effectiveMint ? quoteAddr : (effectiveMint && quoteAddr === effectiveMint ? baseAddr : quoteAddr);
     const otherSym = effectiveMint && baseAddr === effectiveMint ? quoteSym : (effectiveMint && quoteAddr === effectiveMint ? baseSym : quoteSym);
-    const isMajorQuote = otherMint
-      ? MAJOR_QUOTE_MINTS.has(otherMint)
-      : /^(W?SOL|USDC|USDT|USDG|PYUSD|JLP|mSOL|JitoSOL)$/i.test(String(otherSym || ""));
+    // v2.3.1 EX10: Never trust unaddressed symbol-only quote strings — require verified MAJOR_QUOTE_MINTS pubkey!
+    const isMajorQuote = Boolean(otherMint && MAJOR_QUOTE_MINTS.has(otherMint));
     let createdMs = null;
     const rawTs = Number(p?.pairCreatedAt);
     if (Number.isFinite(rawTs) && rawTs > 0) {

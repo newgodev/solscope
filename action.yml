@@ -25,7 +25,7 @@ inputs:
     required: false
     default: ""
   sarif-file:
-    description: "Optional output path for SARIF 2.1.0 report (single mint only)."
+    description: "Optional output path for SARIF 2.1.0 report (supports both single-mint and multi-mint batch runs)."
     required: false
     default: ""
   node-version:

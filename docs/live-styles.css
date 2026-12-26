@@ -413,7 +413,7 @@ body.results-active #tokenSearchCard .card-head { display: none; }
 /* SolScope v2.0.0 EV-29 + Apple-Grade iOS / Mobile Zero-Clipping & 1-Tap Paste UX */
 button, a, .btn, .chip, .main-tab, input, select, textarea { touch-action: manipulation; }
 .btn:active, .chip:active, .main-tab:active { transform: scale(0.97); transition: transform 90ms ease-out; }
-.card { backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+/* v2.3.1: opaque obsidian cards skip unnecessary backdrop-filter GPU pass */
 .input-wrap { position: relative; flex: 1 1 280px; min-width: 0; display: flex; align-items: center; }
 #tokenSearchCard .input-wrap .input, .input-wrap .input, body.results-active #tokenSearchCard .input-wrap .input { width: 100%; min-width: 0; padding-right: 40px; }
 .radar-action-btn { padding: 4px 10px; font-size: 11.5px; margin-right: 6px; }
@@ -536,11 +536,11 @@ header.topbar {
 .brand-cluster { min-width: 0; }
 .brand-row { gap: 8px; }
 .brand-mark {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--green);
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
 }
 .brand-title {
@@ -867,9 +867,15 @@ header.topbar {
   #tokenSearchCard { padding: 14px; }
   .spotlight-title { font-size: 16px; }
   .input { font-size: 16px; min-width: 0; width: 100%; }
-  #tokenSearchCard .chip-bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; padding-bottom: 4px; }
+  /* v2.3.0 F-12: Wrapping mobile preset grid so red-trap WHOOPZEE/BERN presets are immediately visible without swiping */
+  #tokenSearchCard .chip-bar { flex-wrap: wrap; overflow-x: visible; gap: 5px; padding-bottom: 2px; }
   #tokenSearchCard .chip-bar .chip-label { display: none; }
-  #tokenSearchCard .chip-bar .chip { flex: 0 0 auto; white-space: nowrap; scroll-snap-align: start; min-height: 36px; }
+  #tokenSearchCard .chip-bar .chip { flex: 0 1 auto; white-space: nowrap; min-height: 40px; padding: 7px 10px; font-size: 12px; }
+  .tour-ribbon { padding: 8px 10px !important; gap: 6px !important; }
+  .tour-title { font-size: 12px !important; line-height: 1.25 !important; }
+  .tour-body { font-size: 11px !important; line-height: 1.3 !important; display: -webkit-box !important; -webkit-line-clamp: 2 !important; -webkit-box-orient: vertical !important; overflow: hidden !important; }
+  .tour-actions { gap: 6px !important; }
+  .tour-actions .btn-sm { padding: 6px 10px !important; font-size: 11.5px !important; min-height: 40px !important; }
   #tokenSearchCard .chip-bar-demo { flex-wrap: wrap; overflow-x: visible; }
   #tokenSearchCard .chip-bar-demo .chip { white-space: normal; }
   .hero-kpis { grid-template-columns: 1fr; }
@@ -925,6 +931,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:fo
 .card-danger { border-color: rgba(239, 68, 68, 0.42); }
 .card-analyst { border-color: rgba(56, 189, 248, 0.3); }
 .ticket-card { border-color: rgba(16, 185, 129, 0.34); background: linear-gradient(180deg, #111824 0%, #10131b 100%); }
+.ticket-card.v-allow { border-color: rgba(16, 185, 129, 0.52); background: linear-gradient(160deg, rgba(16, 185, 129, 0.08), #10131b 52%); }
+.ticket-card.v-limit { border-color: rgba(245, 158, 11, 0.56); background: linear-gradient(160deg, rgba(245, 158, 11, 0.09), #10131b 52%); }
+.ticket-card.v-block { border-color: rgba(239, 68, 68, 0.65); background: linear-gradient(160deg, rgba(239, 68, 68, 0.11), #140c10 56%); }
 .card-xray { border-color: rgba(56, 189, 248, 0.28); }
 .card-partner { border-color: rgba(139, 92, 246, 0.32); }
 .card-l2-radar { border-color: rgba(16, 185, 129, 0.32); }
@@ -950,10 +959,16 @@ body.results-active .proof-shelf .kpi-s { display: block !important; }
 body.results-active .nav-links > :not(#startTourBtn) { display: inline-flex !important; }
 
 @media (max-width: 640px) {
-  body.results-active .wrap {
-    padding: 12px 12px max(56px, calc(32px + env(safe-area-inset-bottom))) !important;
+  .wrap, body.results-active .wrap {
+    padding: 12px max(12px, env(safe-area-inset-right)) max(64px, calc(36px + env(safe-area-inset-bottom))) max(12px, env(safe-area-inset-left)) !important;
   }
-  .nav-links { flex-wrap: wrap !important; overflow-x: visible !important; }
+  .nav-links {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .nav-links::-webkit-scrollbar { display: none; }
   .main-tabs {
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -968,18 +983,14 @@ body.results-active .nav-links > :not(#startTourBtn) { display: inline-flex !imp
     line-height: 1.25;
   }
   #tokenSearchCard .input { font-size: 16px; }
-  #tokenSearchCard .chip-bar:not(.chip-bar-demo) {
-    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent 100%);
-    mask-image: linear-gradient(to right, #000 88%, transparent 100%);
-    padding-right: 24px;
-  }
-  #tradeTicketCard, #agentPolicyBar, #csvResultCard, #partnerReplayCard, #solscanLiveL2Card {
-    scroll-margin-top: 196px !important;
+  #tradeTicketCard, #txResultCard, #agentPolicyBar, #csvResultCard, #partnerReplayCard, #solscanLiveL2Card {
+    scroll-margin-top: 108px !important;
   }
   .proof-shelf .kpi-s { display: block !important; }
 }
 @media (pointer: coarse) {
   .proof-shelf-kbd { display: none; }
+  input, select, textarea { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .btn:active, .chip:active, .main-tab:active { transform: none !important; }

@@ -12,7 +12,7 @@
   var RECEIPT_HEIGHT = 630;
   var SITE_URL = "https://solanasolscope.com/";
   var SITE_LABEL = "solanasolscope.com";
-  var TONES = Object.assign(Object.create(null), { ok: "#14f195", warn: "#f59e0b", danger: "#f43f5e", unknown: "#94a3b8" });
+  var TONES = Object.assign(Object.create(null), { ok: "#10b981", warn: "#f59e0b", danger: "#ef4444", unknown: "#9ca3af" });
   var VERDICT_TONE = Object.assign(Object.create(null), { ALLOW: "ok", SAFE: "ok", LIMIT: "warn", WARN: "warn", POLICY_WARN: "warn", BLOCK: "danger", DRAINER_BLOCK: "danger", POLICY_DENY: "danger", REJECTED: "danger" });
   var MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   var SANS = "Inter, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif";
@@ -181,8 +181,8 @@
     var W = RECEIPT_WIDTH, H = RECEIPT_HEIGHT;
     var p = [];
     p.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="SolScope audit receipt">');
-    p.push('<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#070b16"/><stop offset="1" stop-color="#03050b"/></linearGradient>' +
-      '<linearGradient id="brand" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#14f195"/><stop offset="1" stop-color="#00d1ff"/></linearGradient></defs>');
+    p.push('<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0d111a"/><stop offset="1" stop-color="#090b10"/></linearGradient>' +
+      '<linearGradient id="brand" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs>');
     p.push('<rect width="' + W + '" height="' + H + '" fill="url(#bg)"/>');
     for (var gx = 60; gx < W; gx += 60) p.push('<line x1="' + gx + '" y1="0" x2="' + gx + '" y2="' + H + '" stroke="#0e1628" stroke-width="1"/>');
     p.push('<rect x="0" y="0" width="' + W + '" height="12" fill="' + toneCol + '" data-strip="' + t.tone + '"/>');
@@ -258,8 +258,9 @@
       (t.bundleSha256
         ? (t.bundleVerified ? "bundleSha256 " + t.bundleSha256 + "  [VERIFIED AUDIT BUNDLE]" : "bundleRef " + t.bundleSha256 + "  (unverified ref · receipt " + rSha.slice(0, 12) + "…)")
         : "receiptSha256 " + rSha + "  (ticket digest · Tab 4 exports full bundle)") + "</text>");
-    p.push('<text x="56" y="571" font-family="' + MONO + '" font-size="15" font-weight="800" fill="#14f195">' + esc(SITE_LABEL + (buildShareUrl(ticketData).split(SITE_URL)[1] || "")) + "</text>");
-    p.push('<text x="56" y="593" font-family="' + SANS + '" font-size="12.5" fill="#64748b">Advisory research telemetry · not on-chain enforcement · not financial advice</text>');
+    var shareTail = buildShareUrl(ticketData).split(SITE_URL)[1] || "";
+    p.push('<text x="56" y="571" font-family="' + MONO + '" font-size="15" font-weight="800" fill="#34d399">' + esc(SITE_LABEL + (shareTail ? "/" + shareTail : "")) + "  ·  @Solana_SolScope  ·  Free Chrome Sidebar</text>");
+    p.push('<text x="56" y="593" font-family="' + SANS + '" font-size="12.5" fill="#9ca3af">Advisory research telemetry · not on-chain enforcement · not financial advice</text>');
     p.push("</svg>");
     return p.join("");
   }
@@ -282,7 +283,7 @@
     if (t.isFixture) lines.push("(offline fixture — not live mainnet data)");
     if (t.bundleSha256) lines.push("bundleSha256: " + t.bundleSha256.slice(0, 16) + "…");
     else lines.push("receiptSha256: " + computeReceiptSha256(t).slice(0, 16) + "…");
-    lines.push("Advisory research, not financial advice.");
+    lines.push("Checked with @Solana_SolScope (advisory, NFA).");
     lines.push(buildShareUrl(ticketData));
     return lines.join("\n");
   }
@@ -326,6 +327,15 @@
           ctx.drawImage(img, 0, 0, RECEIPT_WIDTH, RECEIPT_HEIGHT);
           canvas.toBlob(function (blob) {
             if (!blob) { reject(new Error("PNG encoding failed")); return; }
+            try {
+              if (typeof File === "function" && typeof navigator !== "undefined" && typeof navigator.canShare === "function" && typeof navigator.share === "function") {
+                var file = new File([blob], filename, { type: "image/png" });
+                if (navigator.canShare({ files: [file] })) {
+                  navigator.share({ files: [file], title: "SolScope Audit Receipt" }).then(function () { resolve(filename); }, function () { resolve(triggerDownload(blob, filename)); });
+                  return;
+                }
+              }
+            } catch (e) { /* fall back to Blob download */ }
             resolve(triggerDownload(blob, filename));
           }, "image/png");
         } catch (err) { reject(err); }

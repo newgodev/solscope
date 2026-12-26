@@ -12,6 +12,8 @@ function pct2(bps) {
 const HARD_BLOCK_LABELS = Object.freeze({
   "cabal-alert": "coordinated wallet cabal / shared-funder cluster",
   "liquidity-none": "zero indexed Solana DEX liquidity",
+  "liquidity-nonmajor-quote-only": "non-major-quote DEX liquidity only ($0 SOL/USD exit depth)",
+  "concentration-sybil-split": "Sybil multi-wallet supply split across >=15 wallets",
   "slippage-cliff": "extreme $10K exit slippage (>=15%)",
   "lp-deployer-withdrawable": "single unlocked LP holder controls >=50% of pool liquidity",
   "lp-concentrated-withdrawable": "top unlocked LP holders control withdrawable liquidity",
@@ -72,6 +74,9 @@ const LIMIT_REASON_LABELS = Object.freeze({
   "t22-transfer-fee": "Token-2022 transfer fee active or scheduled",
   "lp-unlocked": "unlocked fungible LP tokens",
   "lp-partial-unlocked": "partially unlocked LP tokens",
+  "lp-clmm-unverified": "CLMM/DLMM position-NFT custody & lock status unverified",
+  "concentration-sybil-split": "Sybil multi-wallet supply split beyond top-10",
+  "holder-coverage-top10-only": "only top-10 accounts inspected (supply outside top-10 unassessed for Sybil splits)",
   "concentration-high-young": "elevated top-10 concentration (>=45%)",
   "concentration-high-established": "concentrated top-10 supply on established market",
   "cabal-coordinated-young": "coordinated multi-wallet activity observed",

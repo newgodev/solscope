@@ -346,9 +346,11 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
   }
   const topOwnerShare = ownerTotals.size > 0 ? pctOf(topOwnerBig) : null;
 
+  // v2.3.1 EX08/JG03: Preserve ranks #11..#50 in topHolders so F-04 Sybil split detection runs on full Top-20/Top-50!
+  const preservedTail = Array.isArray(holders.topHolders) ? holders.topHolders.slice(top10.length) : [];
   return {
     ...holders,
-    topHolders: top10,
+    topHolders: [...top10, ...preservedTail],
     verifiedProtocolVaultCount: verifiedCount,
     verifiedProtocolVaultPct: verifiedShare.pctNumber,
     verifiedProtocolVaultPctFormatted: verifiedShare.pctFormatted,
@@ -383,12 +385,63 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta,
 
   const totalSupplyBig = toBigIntAmount(mintInfo.supplyRaw);
 
-  if (rpcLargest.ok && rpcLargest.accounts.length > 0) {
-    const top10Raw = rpcLargest.accounts.slice(0, 10);
+  // Prefer Solscan Pro Top-50 when Solscan returned deeper coverage (>20 holders) than RPC's 20-account ceiling (JG03)!
+  if (Array.isArray(solscanHolders) && solscanHolders.length > 20) {
+    const top50Raw = solscanHolders.slice(0, 50);
     let sumTop10 = 0n;
-    const topHolders = top10Raw.map((acct, i) => {
+    let sumTop20 = 0n;
+    let sumTop25 = 0n;
+    let sumTop50 = 0n;
+    const topHolders = top50Raw.map((h, i) => {
+      const amtBig = toBigIntAmount(String(h.amount ?? "0"));
+      if (i < 10) sumTop10 += amtBig;
+      if (i < 20) sumTop20 += amtBig;
+      if (i < 25) sumTop25 += amtBig;
+      sumTop50 += amtBig;
+      const share =
+        amtBig <= totalSupplyBig && amtBig > 0n
+          ? computeExactSharePct(amtBig, totalSupplyBig)
+          : { pctNumber: Number(h.percentage || 0), pctFormatted: `${Number(h.percentage || 0).toFixed(2)}%` };
+      return {
+        rank: i + 1,
+        address: h.address || h.token_account || h.owner,
+        owner: h.owner || null,
+        amountRaw: amtBig.toString(),
+        amountDisplay: addCommas(formatTokenAmount(amtBig, mintInfo.decimals, Math.min(mintInfo.decimals, 2))),
+        pct: share.pctNumber,
+        pctFormatted: share.pctFormatted,
+        knownLabel: null,
+        insider: false
+      };
+    });
+    const totalShare =
+      sumTop10 <= totalSupplyBig && sumTop10 > 0n
+        ? computeExactSharePct(sumTop10, totalSupplyBig)
+        : { pctNumber: Math.min(100, topHolders.slice(0, 10).reduce((acc, h) => acc + h.pct, 0)), pctFormatted: `${Math.min(100, topHolders.slice(0, 10).reduce((acc, h) => acc + h.pct, 0)).toFixed(2)}%` };
+    return {
+      source: "solscan-indexed",
+      sourceLabel: "Solscan Pro API v2 Top-50 Holders + Exact On-Chain Supply BigInt",
+      rpcNote: null,
+      totalHolders: jupiterMeta?.holderCount ?? rugCheck.totalHolders ?? null,
+      top10Pct: totalShare.pctNumber,
+      top10PctFormatted: totalShare.pctFormatted,
+      top20Pct: sumTop20 <= totalSupplyBig && sumTop20 > 0n ? computeExactSharePct(sumTop20, totalSupplyBig).pctNumber : Math.min(100, topHolders.slice(0, 20).reduce((a, h) => a + h.pct, 0)),
+      top25Pct: topHolders.length >= 25 ? (sumTop25 <= totalSupplyBig && sumTop25 > 0n ? computeExactSharePct(sumTop25, totalSupplyBig).pctNumber : Math.min(100, topHolders.slice(0, 25).reduce((a, h) => a + h.pct, 0))) : null,
+      top50Pct: topHolders.length >= 30 ? (sumTop50 <= totalSupplyBig && sumTop50 > 0n ? computeExactSharePct(sumTop50, totalSupplyBig).pctNumber : Math.min(100, topHolders.reduce((a, h) => a + h.pct, 0))) : null,
+      inspectedHolderCount: topHolders.length,
+      top1Pct: topHolders[0]?.pct ?? 0,
+      topHolders
+    };
+  }
+
+  if (rpcLargest.ok && rpcLargest.accounts.length > 0) {
+    const top20Raw = rpcLargest.accounts.slice(0, 20);
+    let sumTop10 = 0n;
+    let sumTop20 = 0n;
+    const topHolders = top20Raw.map((acct, i) => {
       const amtBig = toBigIntAmount(acct.amount);
-      sumTop10 += amtBig;
+      if (i < 10) sumTop10 += amtBig;
+      sumTop20 += amtBig;
       const share = computeExactSharePct(amtBig, totalSupplyBig);
       return {
         rank: i + 1,
@@ -403,6 +456,7 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta,
       };
     });
     const totalShare = computeExactSharePct(sumTop10, totalSupplyBig);
+    const top20Share = computeExactSharePct(sumTop20, totalSupplyBig);
     return {
       source: "rpc-live",
       sourceLabel: `Solana RPC Live (${new URL(rpcLargest.endpoint).host})`,
@@ -410,6 +464,9 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta,
       totalHolders: jupiterMeta?.holderCount ?? rugCheck.totalHolders ?? null,
       top10Pct: totalShare.pctNumber,
       top10PctFormatted: totalShare.pctFormatted,
+      top20Pct: top20Share.pctNumber,
+      inspectedHolderCount: topHolders.length,
+      inspectedSupplyPct: top20Share.pctNumber,
       top1Pct: topHolders[0]?.pct ?? 0,
       topHolders
     };
@@ -417,11 +474,15 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta,
 
   // Optional Solscan /token/holders tier when SOLSCAN_API_KEY is active and public RPC throttles
   if (Array.isArray(solscanHolders) && solscanHolders.length > 0) {
-    const top10Raw = solscanHolders.slice(0, 10);
+    const top50Raw = solscanHolders.slice(0, 50);
     let sumTop10 = 0n;
-    const topHolders = top10Raw.map((h, i) => {
+    let sumTop20 = 0n;
+    let sumTop50 = 0n;
+    const topHolders = top50Raw.map((h, i) => {
       const amtBig = toBigIntAmount(String(h.amount ?? "0"));
-      sumTop10 += amtBig;
+      if (i < 10) sumTop10 += amtBig;
+      if (i < 20) sumTop20 += amtBig;
+      sumTop50 += amtBig;
       const share =
         amtBig <= totalSupplyBig && amtBig > 0n
           ? computeExactSharePct(amtBig, totalSupplyBig)
@@ -452,17 +513,25 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta,
       totalHolders: jupiterMeta?.holderCount ?? rugCheck.totalHolders ?? null,
       top10Pct: totalShare.pctNumber,
       top10PctFormatted: totalShare.pctFormatted,
+      top20Pct: sumTop20 <= totalSupplyBig && sumTop20 > 0n ? computeExactSharePct(sumTop20, totalSupplyBig).pctNumber : Math.min(100, topHolders.slice(0, 20).reduce((a, h) => a + h.pct, 0)),
+      top25Pct: topHolders.length >= 25 ? Math.min(100, Math.round(topHolders.slice(0, 25).reduce((a, h) => a + h.pct, 0) * 100) / 100) : null,
+      top50Pct: topHolders.length >= 30 ? (sumTop50 <= totalSupplyBig && sumTop50 > 0n ? computeExactSharePct(sumTop50, totalSupplyBig).pctNumber : Math.min(100, topHolders.reduce((a, h) => a + h.pct, 0))) : null,
+      inspectedHolderCount: topHolders.length,
       top1Pct: topHolders[0]?.pct ?? 0,
       topHolders
     };
   }
 
   if (rugCheck.ok && rugCheck.holders.length > 0) {
-    const top10Raw = rugCheck.holders.slice(0, 10);
+    const top50Raw = rugCheck.holders.slice(0, 50);
     let sumTop10 = 0n;
-    const topHolders = top10Raw.map((h, i) => {
+    let sumTop20 = 0n;
+    let sumTop50 = 0n;
+    const topHolders = top50Raw.map((h, i) => {
       const amtBig = toBigIntAmount(h.amountRaw);
-      sumTop10 += amtBig;
+      if (i < 10) sumTop10 += amtBig;
+      if (i < 20) sumTop20 += amtBig;
+      sumTop50 += amtBig;
       const share =
         amtBig <= totalSupplyBig
           ? computeExactSharePct(amtBig, totalSupplyBig)
@@ -493,6 +562,10 @@ function buildHolderConcentration({ mintInfo, rpcLargest, rugCheck, jupiterMeta,
       totalHolders: jupiterMeta?.holderCount ?? rugCheck.totalHolders ?? null,
       top10Pct: totalShare.pctNumber,
       top10PctFormatted: totalShare.pctFormatted,
+      top20Pct: sumTop20 <= totalSupplyBig && sumTop20 > 0n ? computeExactSharePct(sumTop20, totalSupplyBig).pctNumber : Math.min(100, topHolders.slice(0, 20).reduce((a, h) => a + h.pct, 0)),
+      top25Pct: topHolders.length >= 25 ? Math.min(100, Math.round(topHolders.slice(0, 25).reduce((a, h) => a + h.pct, 0) * 100) / 100) : null,
+      top50Pct: topHolders.length >= 30 ? (sumTop50 <= totalSupplyBig && sumTop50 > 0n ? computeExactSharePct(sumTop50, totalSupplyBig).pctNumber : Math.min(100, topHolders.reduce((a, h) => a + h.pct, 0))) : null,
+      inspectedHolderCount: topHolders.length,
       top1Pct: topHolders[0]?.pct ?? 0,
       jupiterAuditTop10Pct: jupiterMeta?.topHoldersPctAudit ?? null,
       topHolders
@@ -1157,7 +1230,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
             const isMultiPool = Number(lpSafety?.multiPoolCount || 0) > 1;
             const prevUnlocked = Number(lpSafety?.unlockedPct ?? 0);
             const nextUnlocked = typeof probed.unlockedPct === "number" && Number.isFinite(probed.unlockedPct) ? probed.unlockedPct : null;
-            if (!isMultiPool || (probed.status !== "clmm-nft-liquidity" && nextUnlocked !== null && nextUnlocked >= prevUnlocked)) {
+            if (!isMultiPool || (probed.status !== "clmm-nft-liquidity" && probed.status !== "clmm-nft-unverified" && nextUnlocked !== null && nextUnlocked >= prevUnlocked)) {
               lpSafety = probed;
             }
           }

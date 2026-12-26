@@ -4,14 +4,26 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag https://pro-api.solscan.io; object-src 'none'; base-uri 'none'; form-action 'self';" />
   <meta name="theme-color" content="#090b10" />
+  <meta name="description" content="Paste any Solana token or raw transaction before you sign. Zero-API-key Token-2022 TLV X-Ray, $1k/$10k exit cost, cabal cluster graph, and pre-sign drainer firewall (DRN-001..014)." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://solanasolscope.com/" />
+  <meta property="og:title" content="SolScope v2.3.1 — Solana Pre-Execution Firewall &amp; Token-2022 X-Ray" />
+  <meta property="og:description" content="Zero-API-key Solana pre-trade safety check: decode raw Token-2022 traps, real exit cost, cabal clusters &amp; unsigned drainer transactions directly in your browser or Chrome Side Panel." />
+  <meta property="og:image" content="https://solanasolscope.com/assets/preview_mainnet_graph.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Solana_SolScope" />
+  <meta name="twitter:title" content="SolScope v2.3.1 — Solana Pre-Execution Firewall &amp; Token-2022 X-Ray" />
+  <meta name="twitter:description" content="Paste any Solana mint or unsigned tx. Catch Token-2022 tax traps, cabal clusters &amp; DRN-001..014 wallet drainers before you sign." />
+  <meta name="twitter:image" content="https://solanasolscope.com/assets/preview_mainnet_graph.png" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SolScope" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
-  <title>SolScope v2.0.0 — Live Solana Pre-Execution Firewall, Solscan L2 Radar, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2307101e%27/%3E%3Cpath d=%27M8 12h16M8 16h12M8 20h16%27 stroke=%27%2314f195%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
+  <title>SolScope v2.3.1 — Live Solana Pre-Execution Firewall, Solscan L2 Radar, Token-2022 TLV X-Ray &amp; Audit Bundles</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%276%27 fill=%27%23090b10%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%278.5%27 stroke=%27%2310b981%27 stroke-width=%271.7%27 stroke-opacity=%270.48%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%274.5%27 stroke=%27%2334d399%27 stroke-width=%271.5%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%271.8%27 fill=%27%2310b981%27/%3E%3Cpath d=%27M12 3V6M12 18V21M3 12H6M18 12H21%27 stroke=%27%2310b981%27 stroke-width=%271.5%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./live-styles.css" />
 </head>
 <body>
@@ -19,14 +31,15 @@
     <header class="topbar">
       <div class="brand-cluster">
         <div class="brand-row">
-          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.2" stroke="#10b981" stroke-width="1.7" stroke-opacity="0.48"/><circle cx="12" cy="12" r="4.8" stroke="#34d399" stroke-width="1.6"/><circle cx="12" cy="12" r="1.9" fill="#10b981"/><path d="M12 2.5V6M12 18V21.5M2.5 12H6M18 12H21.5" stroke="#10b981" stroke-width="1.5" stroke-linecap="round"/></svg></span>
           <span class="brand-title">SolScope</span>
-          <span class="ver-pill">v2.0.0</span>
+          <span class="ver-pill">v2.3.1</span>
         </div>
         <div class="brand-sub">Solana pre-execution firewall — Token-2022 binary traps, exit cost, cabal clusters &amp; pre-sign drainer checks.</div>
       </div>
       <nav class="nav-links" aria-label="Primary actions">
         <button class="btn btn-tour" id="startTourBtn" type="button" title="4 live proofs in 30 seconds (Esc closes)">▶ 30s Tour</button>
+        <a class="btn btn-ghost" href="https://github.com/newgodev/solscope/releases/latest" target="_blank" rel="noopener" title="Install persistent Chrome/Brave Side Panel (Alt+Shift+S)">Chrome Sidebar</a>
         <a class="btn btn-ghost" href="./demo.mp4" target="_blank" rel="noopener">100s Film</a>
         <a class="btn btn-ghost" href="./deck.pdf" target="_blank" rel="noopener">Pitch Deck</a>
         <a class="btn btn-ghost" href="https://github.com/newgodev/solscope/blob/main/docs/MAINNET_CASEBOOK.md" target="_blank" rel="noopener">Casebook</a>
@@ -77,10 +90,10 @@
         <div class="chip-bar" aria-label="Quick mainnet token presets">
           <span class="chip-label">Live mainnet</span>
           <button class="chip" data-live-mint="2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" type="button" title="Token-2022 · 0bps + PermanentDelegate">USDG <span class="chip-tag">T22</span></button>
-          <button class="chip" data-live-mint="Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh" type="button" title="Token-2022 · Regulated RWA">NVDAx <span class="chip-tag">RWA</span></button>
-          <button class="chip" data-live-mint="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" type="button" title="Token-2022 · 8 Extensions">PYUSD <span class="chip-tag">8 TLV</span></button>
           <button class="chip" data-live-mint="68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa" type="button" title="300bps Fee + Creator Cabal">WHOOPZEE <span class="chip-tag chip-tag-red">3% Tax</span></button>
           <button class="chip" data-live-mint="CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo" type="button" title="Token-2022 · 269bps Active Fee">BERN <span class="chip-tag chip-tag-red">2.69%</span></button>
+          <button class="chip" data-live-mint="Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh" type="button" title="Token-2022 · Regulated RWA">NVDAx <span class="chip-tag">RWA</span></button>
+          <button class="chip" data-live-mint="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" type="button" title="Token-2022 · 8 Extensions">PYUSD <span class="chip-tag">8 TLV</span></button>
           <button class="chip" data-live-mint="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R" type="button" title="RAY (SPL · Top-Holder Dedup)">RAY <span class="chip-tag">SPL</span></button>
           <button class="chip" data-live-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" type="button" title="BONK (SPL · Deep Liquidity)">BONK <span class="chip-tag">SPL</span></button>
           <button class="chip chip-l2" data-live-mint="CatEvkKVmK2fsiVJZ3EzEBuCW8bmNoHKxsXvbBggdebp" type="button" title="L2 · 87.56% Vesting PDA Guard">GTR <span class="chip-tag">L2</span></button>
@@ -119,8 +132,9 @@
           </div>
         </div>
         <div class="empty-actions">
-          <button class="btn btn-primary btn-sm" data-live-mint="2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" type="button">Run USDG Live</button>
-          <button class="btn btn-sm" data-live-mint="68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa" type="button">Run WHOOPZEE (3% Tax)</button>
+          <button class="btn btn-primary btn-sm" id="emptyTourBtn" type="button">▶ Start 30s Judge Tour</button>
+          <button class="btn btn-sm" data-live-mint="68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa" type="button">Run WHOOPZEE (3% Tax · BLOCK)</button>
+          <button class="btn btn-sm" data-live-mint="2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" type="button">Run USDG (T22 Stablecoin)</button>
           <button class="btn btn-sm" data-live-mint="Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh" type="button">Run NVDAx (RWA)</button>
           <button class="btn btn-sm" id="emptyCabalDemoBtn" type="button">Open Offline SOLC Mock</button>
         </div>
@@ -144,6 +158,8 @@
               <button class="btn btn-sm btn-primary" id="ticketPngBtn" type="button">Download PNG Receipt</button>
               <button class="btn btn-sm" id="ticketSvgBtn" type="button">Download SVG</button>
               <button class="btn btn-sm" id="ticketShareBtn" type="button">Copy X/TG Post</button>
+              <button class="btn btn-sm" id="ticketPostXBtn" type="button">Post on X ↗</button>
+              <a class="btn btn-sm btn-ghost" href="https://github.com/newgodev/solscope/releases/latest" target="_blank" rel="noopener">Chrome Sidebar ↗</a>
               <span class="mono receipt-status" id="ticketReceiptStatus"></span>
             </div>
           </div>
@@ -234,7 +250,7 @@
             <div class="analyst-list" id="resAnalystGaps"></div>
           </div>
         </div>
-        <div class="analyst-foot">Research telemetry only (SolScope v2.0.0 + Solscan Pro v2 Level 2 / Birdeye Data hybrid) - not financial advice.</div>
+        <div class="analyst-foot">Research telemetry only (SolScope v2.3.1 + Solscan Pro v2 Level 2 / Birdeye Data hybrid) - not financial advice.</div>
       </div>
 
 <div class="card" id="riskBreakdownCard">
@@ -281,13 +297,13 @@
           <span class="chip-label">1-Click Real Wire-Byte Scenarios (Synthetic Fixtures):</span>
           <button class="chip chip-warn" id="txPresetDrainerBtn" type="button">1. SetAuthority + Assign (BLOCK)</button>
           <button class="chip chip-warn" id="txPresetV0Btn" type="button">2. v0 ALT + Unlimited Approve (BLOCK)</button>
-          <button class="chip chip-warn" id="txPresetCloseBtn" type="button">3. CloseAccount Fee-Payer Sweep (WARN)</button>
+          <button class="chip chip-warn" id="txPresetCloseBtn" type="button">3. CloseAccount Fee-Payer Sweep (POLICY_DENY)</button>
           <button class="chip chip-warn" id="txPresetCreateBtn" type="button">4. CreateAccount 5 SOL Drain (BLOCK)</button>
           <button class="chip chip-warn" id="txPresetStakeBtn" type="button">5. Stake::Authorize Hijack (BLOCK)</button>
           <button class="chip chip-warn" id="txPresetUnknownBtn" type="button">6. Unknown Program + 2 SOL (WARN)</button>
           <button class="chip chip-warn" id="txPresetBadBtn" type="button">7. Malformed "AAAA" (REJECT)</button>
-          <button class="chip chip-pass" id="txPresetSafeBtn" type="button">8. 0.01 SOL + Memo (NO HIT)</button>
-          <button class="chip chip-warn" id="txPresetSplBtn" type="button">9. SPL TransferChecked 500 (WARN)</button>
+          <button class="chip chip-pass" id="txPresetSafeBtn" type="button">8. Zero-Outflow Signed Memo (SAFE / ALLOW)</button>
+          <button class="chip chip-warn" id="txPresetSplBtn" type="button">9. SPL TransferChecked 500 (POLICY_DENY)</button>
           <button class="chip chip-warn" id="txPresetDailyBtn" type="button">10. Daily Cap Exceeded (POLICY_DENY)</button>
           <button class="chip chip-warn" id="txPresetKillBtn" type="button">11. Kill Switch Active (POLICY_DENY)</button>
           <button class="chip chip-warn" id="txPresetHiddenBtn" type="button">12. Hidden CPI Balance Delta (DRN-008)</button>
@@ -308,7 +324,7 @@
             <div class="sb-field"><label for="apMaxPrio">Max Priority Fee (lamports)</label><input id="apMaxPrio" type="text" inputmode="numeric" value="500000" /></div>
             <div class="sb-field"><label for="apMaxUsd">Max USD / Tx ($)</label><input id="apMaxUsd" type="text" inputmode="decimal" value="1000" /></div>
             <div class="sb-field"><label for="apDailyUsdCap">Daily USD Cap ($)</label><input id="apDailyUsdCap" type="text" inputmode="decimal" value="5000" /></div>
-            <div class="sb-field policy-wide"><label for="apAllowlist">Recipient Allowlist (comma-separated Base58 · empty = any)</label><input id="apAllowlist" type="text" value="" placeholder="e.g. 9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" /></div>
+            <div class="sb-field policy-wide"><label for="apAllowlist">Recipient Allowlist (comma-separated Base58 · empty = DENY external transfers · fail-closed F-01)</label><input id="apAllowlist" type="text" value="" placeholder="e.g. 9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" /></div>
             <div class="sb-field policy-wide"><label for="apMintAllowlist">Token Mint Allowlist (comma-separated Base58 · empty = any)</label><input id="apMintAllowlist" type="text" value="" placeholder="e.g. EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" /></div>
           </div>
           <div style="display:flex;gap:14px;flex-wrap:wrap;margin:6px 0 8px;">
@@ -357,7 +373,7 @@
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <button id="sbBuildBtn" class="btn btn-primary btn-sm" type="button">Rebuild Real Wire Bytes &amp; Inspect</button>
-            <button id="sbQuickSafeBtn" class="btn btn-sm" type="button">Preset: 0.01 SOL (No Hit)</button>
+            <button id="sbQuickSafeBtn" class="btn btn-sm" type="button">Preset: Allowlisted 0.01 SOL (SAFE / ALLOW)</button>
             <button id="sbQuickWarnBtn" class="btn btn-sm" type="button">Mutate → 1.5 SOL (WARN)</button>
             <button id="sbQuickTokenBtn" class="btn btn-sm" type="button">Mutate → SPL TransferChecked (WARN)</button>
             <button id="sbQuickBlockBtn" class="btn btn-sm" type="button">Mutate → Unlimited Approve (BLOCK)</button>
@@ -543,16 +559,16 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">SolScope v2.0.0 vs Ecosystem Tools</h3>
+        <h3 class="card-title" style="margin-bottom:10px;">SolScope v2.3.1 vs Ecosystem Tools</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Capability</th><th>SolScope v2.0.0</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
+            <thead><tr><th>Capability</th><th>SolScope v2.3.1</th><th>RugCheck</th><th>Birdeye</th><th>CSV Cluster CLIs</th><th>Program Scanners</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
         <pre># Run everything locally with zero npm install (Node.js >= 20):
 git clone https://github.com/newgodev/solscope &amp;&amp; cd solscope
-npm test                                    # Automated deterministic test suite (600 tests, ~10s)
+npm test                                    # Automated deterministic test suite (655 tests, ~10s)
 npm start                                   # Dashboard + this UI at http://127.0.0.1:8797/live/
 node bin/solscope.js USDG                   # Live Token-2022 Configured vs Active TLV audit
 node bin/solscope.js clusters SOLC --mock   # Offline cabal fixture: 7 wallets -&gt; 3 groups (HHI +1,171)
@@ -570,7 +586,7 @@ node bin/solscope.js mcp                    # 10-tool compact AI Agent MCP serve
         <div class="card-head">
           <div>
             <h3 class="card-title">10-Tool AI Agent MCP Server (Claude Desktop / Cursor / Claude Code)</h3>
-            <div class="card-sub">Zero npm dependencies - add SolScope to any MCP host in 3 seconds. Tools: <span class="mono">solscope_check_token</span> (alias <span class="mono">solscope_inspect_token</span>), <span class="mono">solscope_lazorkit_guard</span>, <span class="mono">solscope_check_program</span>, <span class="mono">solscope_batch_guard</span>, <span class="mono">solscope_scan_tokens</span>, <span class="mono">solscope_wallet_clusters</span>, <span class="mono">solscope_inspect_tx</span>, <span class="mono">solscope_research_brief</span>, <span class="mono">solscope_audit_bundle</span>, <span class="mono">solscope_radar</span>. API keys stay in the server-side <span class="mono">env</span> block — never in this page.</div>
+            <div class="card-sub">Zero npm dependencies - add SolScope to any MCP host in 3 seconds. Tools: <span class="mono">solscope_check_token</span> (alias <span class="mono">solscope_inspect_token</span>), <span class="mono">solscope_lazorkit_guard</span>, <span class="mono">solscope_check_program</span>, <span class="mono">solscope_batch_guard</span>, <span class="mono">solscope_scan_tokens</span>, <span class="mono">solscope_wallet_clusters</span>, <span class="mono">solscope_inspect_tx</span>, <span class="mono">solscope_research_brief</span>, <span class="mono">solscope_audit_bundle</span>, <span class="mono">solscope_radar</span>. CLI/MCP keys stay in your local server-side <span class="mono">env</span> block (optional browser Solscan BYOK in Tab 1 is volatile RAM-only, never persisted).</div>
           </div>
           <button class="btn btn-sm btn-primary" id="copyMcpConfigBtn" type="button">Copy mcp.json</button>
         </div>
@@ -578,7 +594,7 @@ node bin/solscope.js mcp                    # 10-tool compact AI Agent MCP serve
   "mcpServers": {
     "solscope": {
       "command": "node",
-      "args": ["bin/solscope.js", "mcp"],
+      "args": ["<ABSOLUTE_PATH_TO_REPO>/bin/solscope.js", "mcp"],
       "env": {
         "SOLSCAN_API_KEY": "",
         "BIRDEYE_API_KEY": ""
@@ -601,7 +617,7 @@ node bin/solscope.js mcp                    # 10-tool compact AI Agent MCP serve
         <div class="kpi-card"><div class="kpi-k">Zero Runtime Deps</div><div class="kpi-v">0 npm deps</div><div class="kpi-s">Runs live in browser + Node CLI (no API keys required)</div></div>
         <div class="kpi-card"><div class="kpi-k">5-State Transparency</div><div class="kpi-v">16 Rules</div><div class="kpi-s">Missing data = Unavailable (never faked as safe)</div></div>
         <div class="kpi-card"><div class="kpi-k">AI Agent MCP + Policy</div><div class="kpi-v">10 Tools · Advisory</div><div class="kpi-s">Token-2022, Clusters, Tx Firewall, Policy Gate &amp; Audit Bundle</div></div>
-        <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">600 / 600 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · Live Mainnet Smoke verified</div></div>
+        <div class="kpi-card"><div class="kpi-k">Automated QA Suite</div><div class="kpi-v">655 / 655 PASS</div><div class="kpi-s">Zero unsafe DOM sinks · 3-Way Core Sync verified</div></div>
       </div>
       <div class="partner-strip">
         <strong>Best Integration (Solscan Pro L2 Live):</strong> Browser RPC runs zero-key here · <strong>Solscan Pro v2 Level 2</strong> (<span class="mono">150M CU</span>: 2-hop CEX filter, Creator-Link, Trending Radar, 30D OHLCV) + <strong>Birdeye Data</strong> + <strong>10-Tool MCP</strong> run live on CLI/API &amp; ship SHA-256 verified mainnet proofs above (plus optional memory-only BYOK).
@@ -609,7 +625,7 @@ node bin/solscope.js mcp                    # 10-tool compact AI Agent MCP serve
     </section>
 
     <footer class="foot">
-      SolScope v2.0.0 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice · <a href="./privacy.html">Privacy Policy</a>
+      SolScope v2.3.1 · Built for Superteam Vietnam Build Station: Winter Challenge (Dec 2026 – Jan 2027) · MIT Open Source · Zero npm deps · Zero unsafe DOM sinks · Advisory research telemetry, not on-chain enforcement or financial advice · <a href="./privacy.html">Privacy Policy</a>
     </footer>
   </div>
 

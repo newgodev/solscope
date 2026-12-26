@@ -805,7 +805,7 @@ export function createSolScopeServer(overrides = {}) {
     return /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(h);
   };
   const LIVE_SEC_HEADERS = {
-    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag https://pro-api.solscan.io; frame-ancestors 'none'; base-uri 'self'",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; form-action 'self'; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag https://pro-api.solscan.io; frame-ancestors 'none'; base-uri 'none'",
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer"
@@ -826,9 +826,10 @@ export function createSolScopeServer(overrides = {}) {
 
       // Cross-origin / cross-site CSRF & paid-quota-burn guard on all /api/* routes (except public SVG badges)
       if (pathname.startsWith("/api/") && !pathname.startsWith("/api/badge/")) {
-        const origin = req.headers?.origin;
+        const hasOriginHeader = Object.prototype.hasOwnProperty.call(req.headers || {}, "origin");
+        const origin = hasOriginHeader ? String(req.headers.origin ?? "").trim() : null;
         const fetchSite = String(req.headers?.["sec-fetch-site"] || "").toLowerCase();
-        const isLoopbackOrigin = !origin || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i.test(String(origin).trim());
+        const isLoopbackOrigin = !hasOriginHeader || (origin.length > 0 && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i.test(origin));
         if (!isLoopbackOrigin || fetchSite === "cross-site") {
           return sendJson(res, 403, { error: "Cross-origin requests to local /api/* routes are forbidden" });
         }

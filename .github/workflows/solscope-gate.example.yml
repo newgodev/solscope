@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Inspect PYUSD with Regulated Stablecoin Gate
-        # Consumer repos: uses: newgodev/solscope@v0.3.0
+        # Consumer repos: uses: newgodev/solscope@v2.3.1
         uses: ./
         with:
           mints: "PYUSD"

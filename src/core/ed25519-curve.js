@@ -78,31 +78,17 @@ function toPubkeyBytes32(value, label) {
   throw new TypeError(`Invalid ${label}: expected 32-byte Solana pubkey`);
 }
 
-export function isOnEd25519Curve(pubkeyBytesOrBase58) {
-  const strKey = typeof pubkeyBytesOrBase58 === "string" ? pubkeyBytesOrBase58 : null;
-  if (strKey) {
-    const hit = CURVE_CACHE.get(strKey);
-    if (hit !== undefined) return hit;
-  }
-  let bytes;
-  try {
-    bytes = toPubkeyBytes32(pubkeyBytesOrBase58, "pubkey");
-  } catch {
-    return false;
-  }
-
+function evalEd25519OnCurve(bytes, solanaDalekMode) {
   const sign = (bytes[31] >> 7) & 1;
   let y = 0n;
   for (let i = 31; i >= 0; i--) {
     const byte = i === 31 ? bytes[i] & 0x7f : bytes[i];
     y = (y << 8n) | BigInt(byte);
   }
-  if (y >= P) {
-    if (strKey) { if (CURVE_CACHE.size >= MAX_CURVE_CACHE) CURVE_CACHE.clear(); CURVE_CACHE.set(strKey, false); }
-    return false;
-  }
+  if (!solanaDalekMode && y >= P) return false;
+  const yMod = solanaDalekMode ? modP(y) : y;
 
-  const y2 = modP(y * y);
+  const y2 = modP(yMod * yMod);
   const u = y2 >= 1n ? y2 - 1n : y2 - 1n + P;
   const v = modP(D * y2 + 1n);
   const v3 = modP(modP(v * v) * v);
@@ -118,13 +104,33 @@ export function isOnEd25519Curve(pubkeyBytesOrBase58) {
   } else {
     onCurve = false;
   }
+  if (onCurve && !solanaDalekMode && x === 0n && sign === 1) onCurve = false;
+  return onCurve;
+}
 
-  if (onCurve && x === 0n && sign === 1) onCurve = false;
+export function isOnEd25519Curve(pubkeyBytesOrBase58, { mode = "rfc8032" } = {}) {
+  const solanaDalekMode = mode === "solana-dalek";
+  const strKey = typeof pubkeyBytesOrBase58 === "string" ? (solanaDalekMode ? `d:${pubkeyBytesOrBase58}` : pubkeyBytesOrBase58) : null;
+  if (strKey) {
+    const hit = CURVE_CACHE.get(strKey);
+    if (hit !== undefined) return hit;
+  }
+  let bytes;
+  try {
+    bytes = toPubkeyBytes32(pubkeyBytesOrBase58, "pubkey");
+  } catch {
+    return false;
+  }
+  const onCurve = evalEd25519OnCurve(bytes, solanaDalekMode);
   if (strKey) {
     if (CURVE_CACHE.size >= MAX_CURVE_CACHE) CURVE_CACHE.clear();
     CURVE_CACHE.set(strKey, onCurve);
   }
   return onCurve;
+}
+
+export function isOnEd25519CurveSolana(pubkeyBytesOrBase58) {
+  return isOnEd25519Curve(pubkeyBytesOrBase58, { mode: "solana-dalek" });
 }
 
 function validateSeeds(seeds, maxCount) {
@@ -153,7 +159,7 @@ export function createProgramAddressSync(seeds, programId) {
   const programIdBytes = toPubkeyBytes32(programId, "programId");
 
   const digest = sha256Bytes(concatBytes([...validSeeds, programIdBytes, PDA_MARKER]));
-  if (isOnEd25519Curve(digest)) {
+  if (isOnEd25519CurveSolana(digest)) {
     throw new OnCurveAddressError("Invalid seeds, address must fall off the curve");
   }
   return encodeBase58(digest);

@@ -1,4 +1,4 @@
-// SolScope v2.2.0 Sider-Style Docked Right-Edge Handle & 0ms Tab-Focus Auto-Sync
+// SolScope v2.3.1 Sider-Style Docked Right-Edge Handle & 0ms Tab-Focus Auto-Sync
 // Closed Shadow-DOM isolated, strict textContent-only DOM API, race-safe SPA auto-detection.
 (() => {
   if (window.__SOLSCOPE_OVERLAY_MOUNTED__) return;
@@ -15,6 +15,16 @@
   let lastResult = null;
   let scanSeq = 0;
   let drawerOpen = false;
+  let handleDismissed = false;
+
+  function sanitizeReceiptField(v, maxLen = 40) {
+    return String(v || "")
+      .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, " ")
+      .replace(/[<>{}\[\]|`]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, maxLen);
+  }
 
   function hostIs(host, domain) {
     return host === domain || host.endsWith(`.${domain}`);
@@ -122,6 +132,9 @@
     .v-block .dot { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
     .edge-code { font-size: 10px; font-weight: 800; letter-spacing: 0.04em; color: #f8fafc; }
     .edge-score { font-size: 10px; font-weight: 700; color: #9ca3af; font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .edge-hide { position: absolute; top: -7px; left: -7px; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.22); background: #0f172a; color: #cbd5e1; font-size: 10px; line-height: 14px; text-align: center; opacity: 0; pointer-events: none; transition: opacity 140ms ease; padding: 0; cursor: pointer; }
+    .edge-handle:hover .edge-hide { opacity: 1; pointer-events: auto; }
+    .edge-hide:hover { background: #ef4444; color: #ffffff; border-color: #ef4444; }
     .sidebar {
       position: fixed;
       top: 0;
@@ -177,10 +190,20 @@
   const handle = el("button", "edge-handle");
   handle.type = "button";
   handle.title = "Open SolScope Sidebar (Alt+Shift+S)";
+  const handleHide = el("span", "edge-hide", "×");
+  handleHide.title = "Hide edge handle on this tab (Alt+Shift+S still opens sidebar)";
+  handleHide.setAttribute("role", "button");
+  handleHide.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    ev.preventDefault();
+    handleDismissed = true;
+    setDrawerOpen(false);
+    if (host.isConnected) host.remove();
+  });
   const handleDot = el("span", "dot");
   const handleCode = el("span", "edge-code", "SOL");
   const handleScore = el("span", "edge-score", "...");
-  handle.append(handleDot, handleCode, handleScore);
+  handle.append(handleHide, handleDot, handleCode, handleScore);
   shadow.append(sidebar, handle);
 
   function setDrawerOpen(open) {
@@ -246,7 +269,7 @@
     const vClass = d.verdict === "BLOCK" ? "b-block" : d.verdict === "LIMIT" ? "b-limit" : "b-allow";
     const hdr = el("div", "hdr");
     const left = el("div");
-    left.appendChild(el("div", "title", `${d.symbol} — SolScope v2.2.0`));
+    left.appendChild(el("div", "title", `${d.symbol} — SolScope v${d.version || "2.3.1"}`));
     left.appendChild(el("div", "sub", `${d.mint.slice(0, 6)}...${d.mint.slice(-6)} · ${d.isToken2022 ? `Token-2022 (${d.extensionCount} TLV)` : "SPL Token"}`));
     const rightWrap = el("div");
     rightWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
@@ -309,7 +332,8 @@
     copySumBtn.type = "button";
     copySumBtn.addEventListener("click", async () => {
       try {
-        const line = `SolScope Audit: ${d.symbol} — ${d.verdict} (${d.score}/100) | Tax: ${taxStr} | Depth: ${fmtUsd(d.topPoolLiquidityUsd)} | ${openLink.href}`;
+        const safeSym = sanitizeReceiptField(d.symbol || "TOKEN", 20).replace(/^\$+/, "");
+        const line = `SolScope Audit: $${safeSym} — ${d.verdict} (${d.score}/100) | Tax: ${taxStr} | Depth: ${fmtUsd(d.topPoolLiquidityUsd)} | @Solana_SolScope ${openLink.href}`;
         await navigator.clipboard.writeText(line);
         copySumBtn.textContent = "Copied ✓";
         setTimeout(() => { copySumBtn.textContent = "Copy Receipt"; }, 1300);
@@ -349,7 +373,7 @@
       scanSeq += 1;
       return;
     }
-    if (!host.isConnected) document.documentElement.appendChild(host);
+    if (!handleDismissed && !host.isConnected) document.documentElement.appendChild(host);
     if (!force && addr === lastScanned) return;
     clearNode(sidebar);
     const loadHdr = el("div", "hdr");
@@ -392,11 +416,19 @@
 
   scanCurrentPage();
   let lastHref = location.href;
+  const onRouteChange = () => {
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      scanCurrentPage();
+    }
+  };
+  window.addEventListener("popstate", onRouteChange);
+  try { window.navigation?.addEventListener?.("navigatesuccess", onRouteChange); } catch {}
   setInterval(() => {
     if (location.href !== lastHref) {
       lastHref = location.href;
       scanCurrentPage();
-    } else if (lastScanned && !host.isConnected) {
+    } else if (lastScanned && !handleDismissed && !host.isConnected) {
       document.documentElement.appendChild(host);
     }
   }, 1200);

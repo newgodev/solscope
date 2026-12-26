@@ -27,6 +27,7 @@ function fmtUsdShort(v) {
 export function analyzeWashVolume(poolsSummary, solscanStat = null) {
   const rawPools = Array.isArray(poolsSummary?.topPools) ? poolsSummary.topPools.filter((p) => p && typeof p === "object").slice(0, 10) : [];
   const isMajorPoolRow = (p) => {
+    if (p.isMajorQuote === false) return false;
     if (p.isMajorQuote === true) return true;
     const qm = p.quoteToken?.address || p.quoteMint || p.quoteAddress || "";
     const bm = p.baseToken?.address || p.baseMint || p.baseAddress || "";
@@ -35,6 +36,7 @@ export function analyzeWashVolume(poolsSummary, solscanStat = null) {
     return false;
   };
   const majorSub = rawPools.filter(isMajorPoolRow);
+  const poolsHasQuoteMeta = rawPools.length > 0 && rawPools.every((p) => p.isMajorQuote !== undefined || p.quoteMint || p.quoteAddress || p.quoteToken?.address);
   const pools = (majorSub.length > 0 ? majorSub : rawPools).slice(0, 5);
   const posFin = (v) => {
     if (typeof v !== "number" && typeof v !== "string") return null;
@@ -47,7 +49,8 @@ export function analyzeWashVolume(poolsSummary, solscanStat = null) {
   const majorQuoteLiq = posFin(poolsSummary?.majorQuoteLiquidityUsd);
   const majorQuoteVol = posFin(poolsSummary?.majorPoolVolume24hUsd);
   const topPoolLiq = posFin(poolsSummary?.topPoolLiquidityUsd) ?? (posFin(pools[0]?.liquidityUsd) ?? 0);
-  const zeroRealMajorLiq = Boolean(poolsSummary?.majorQuotePoolCount === 0 && (Number(poolsSummary?.poolCount || 0) > 0 || (rawTotalLiq ?? 0) > 0 || topPoolLiq <= 0));
+  const derivedZeroMajor = Boolean(poolsSummary?.majorQuotePoolCount === undefined && majorQuoteLiq === null && poolsHasQuoteMeta && majorSub.length === 0);
+  const zeroRealMajorLiq = Boolean(derivedZeroMajor || (poolsSummary?.majorQuotePoolCount === 0 && (Number(poolsSummary?.poolCount || 0) > 0 || (rawTotalLiq ?? 0) > 0 || topPoolLiq <= 0)));
   const majorSubLiq = majorSub.reduce((s, p) => s + (posFin(p.liquidityUsd) ?? 0), 0);
   const majorSubVol = majorSub.reduce((s, p) => s + (posFin(p.volume24hUsd) ?? 0), 0);
   const totalLiq = majorQuoteLiq !== null

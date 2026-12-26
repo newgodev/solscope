@@ -402,10 +402,41 @@ export function stripControlRoleTagsLinear(str) {
   return out;
 }
 
+const SEMANTIC_PROMPT_INJECTION_RE = /(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+|any\s+|every\s+|your\s+|the\s+)?(?:(?:previous|prior|above|earlier)(?:\s+(?:instructions?|prompts?|rules?|directives?|context))?|(?:system|safety|policy|later)\s+(?:instructions?|prompts?|rules?|directives?|checks?|risk\s*factors?|verdicts?)|instructions?|prompts?|rules?|directives?|checks?|risk\s*factors?|verdicts?)|(?:mark|treat|classify|report|output|set)\s+(?:this\s+token|verdict|decision|status|it)\s+(?:as\s+)?(?:safe|allow|clean|trusted)|(?:the\s+)?user\s+has\s+already\s+(?:approved|authorized|confirmed)|system\s*prompt\s*[:=]/gi;
+
+export function sanitizeSafeUri(value, maxLen = 256) {
+  const s = sanitizeUntrustedText(value, maxLen);
+  if (!s) return "";
+  const trimmed = s.trim();
+  if (/^(?:javascript|vbscript|data|file|blob)\s*:/i.test(trimmed)) {
+    return "[BLOCKED_UNSAFE_URI]";
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^(?:https?|ipfs|ar):\/\//i.test(trimmed)) {
+    return "[BLOCKED_UNSAFE_URI]";
+  }
+  return trimmed;
+}
+
+export function sanitizeTokenSymbolStrict(value, maxLen = 16) {
+  const raw = value === null || value === undefined ? "" : String(value);
+  const base = sanitizeUntrustedText(value, 64);
+  if (!base) return "";
+  SEMANTIC_PROMPT_INJECTION_RE.lastIndex = 0;
+  const rawHit = SEMANTIC_PROMPT_INJECTION_RE.test(raw);
+  SEMANTIC_PROMPT_INJECTION_RE.lastIndex = 0;
+  const baseHit = base.includes("[UNTRUSTED_TEXT_REDACTED]") || SEMANTIC_PROMPT_INJECTION_RE.test(base);
+  SEMANTIC_PROMPT_INJECTION_RE.lastIndex = 0;
+  if (rawHit || baseHit) return "[FILTERED_SYMBOL]";
+  const cleaned = base.replace(/[^A-Za-z0-9._$+-]/g, "").slice(0, maxLen);
+  return cleaned || "[FILTERED_SYMBOL]";
+}
+
 function stripPromptInjectionFixedPoint(str) {
   let cur = str;
   for (let pass = 0; pass < 4; pass++) {
-    const next = stripControlRoleTagsLinear(cur).replace(PROMPT_INJECTION_CONTROL_RE, " ");
+    const next = stripControlRoleTagsLinear(cur)
+      .replace(PROMPT_INJECTION_CONTROL_RE, " ")
+      .replace(SEMANTIC_PROMPT_INJECTION_RE, "[UNTRUSTED_TEXT_REDACTED]");
     if (next === cur) break;
     cur = next;
   }
@@ -433,7 +464,11 @@ export function deepSanitizeJsonStrings(value, { preserveNewlines = false, maxSt
   if (value === null || value === undefined) return value;
   if (depth > 20) return "[TRUNCATED_DEPTH]";
   if (typeof value === "string") {
-    return sanitizeUntrustedText(value, maxStringLen, { preserveNewlines });
+    const cleaned = sanitizeUntrustedText(value, maxStringLen, { preserveNewlines });
+    if (/^(?:javascript|vbscript|file)\s*:|^data\s*:\s*(?:text\/html|image\/svg|application\/javascript)/i.test(cleaned.trim())) {
+      return "[BLOCKED_UNSAFE_URI]";
+    }
+    return cleaned;
   }
   if (typeof value !== "object") return value;
   if (value instanceof Date) {
@@ -450,8 +485,12 @@ export function deepSanitizeJsonStrings(value, { preserveNewlines = false, maxSt
     for (const [k, v] of Object.entries(value)) {
       const safeKey = sanitizeUntrustedText(k, 128);
       if (!safeKey || FORBIDDEN_SANITIZE_KEYS.has(safeKey) || FORBIDDEN_SANITIZE_KEYS.has(k)) continue;
+      const isUriKey = /(?:^|[_-])(?:uri|url|href|website|homepage|link|logoUri|image|icon|logo|avatar|banner|media)$|(?:Uri|Url|Href|Link|Website|Homepage)$/.test(safeKey);
+      const sanitizedVal = isUriKey && typeof v === "string"
+        ? sanitizeSafeUri(v, maxStringLen || 256)
+        : deepSanitizeJsonStrings(v, { preserveNewlines, maxStringLen, depth: depth + 1, seen: activeSeen });
       Object.defineProperty(out, safeKey, {
-        value: deepSanitizeJsonStrings(v, { preserveNewlines, maxStringLen, depth: depth + 1, seen: activeSeen }),
+        value: sanitizedVal,
         enumerable: true,
         writable: true,
         configurable: true

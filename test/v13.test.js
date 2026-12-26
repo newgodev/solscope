@@ -1,3 +1,4 @@
+import { VERSION } from "../src/version.js";
 // SolScope v1.3.0 Regression Suite — Cursor Customer + Judge Audit (BUG-1 through BUG-15)
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -88,7 +89,7 @@ test("BUG-5 & /live route: HTTP /api/lazorkit-guard accepts mock=1 SOLC (200) an
     const liveRes = await fetch(`http://127.0.0.1:${port}/live/`);
     assert.equal(liveRes.status, 200);
     const liveHtml = await liveRes.text();
-    assert.match(liveHtml, /v2\.0\.0/);
+    assert.ok(liveHtml.includes(`v${VERSION}`));
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -149,11 +150,15 @@ test("BUG-10 + Exit Cost + CSV fixtures: Fresh <24h pool not labeled Established
 test("Build & Break Tx Sandbox: mutating 0.01 SOL -> 1.5 SOL -> Unlimited Approve flips verdict deterministically", () => {
   const { buildSandboxTxB64, analyzeRawBase64Browser } = loadBrowserV13();
   const target = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-  const rSafe = analyzeRawBase64Browser(buildSandboxTxB64("sol_transfer", "0.01", target));
+  const rSelf = analyzeRawBase64Browser(buildSandboxTxB64("sol_transfer", "0.01", "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"));
+  const rSmallExt = analyzeRawBase64Browser(buildSandboxTxB64("sol_transfer", "0.01", target));
   const rWarn = analyzeRawBase64Browser(buildSandboxTxB64("sol_transfer", "1.5", target));
   const rBlock = analyzeRawBase64Browser(buildSandboxTxB64("spl_approve", "MAX", target));
-  assert.equal(rSafe.verdict, "SAFE");
-  assert.equal(rSafe.allowSign, true);
+  assert.equal(rSelf.verdict, "SAFE");
+  assert.equal(rSelf.allowSign, true);
+  assert.equal(rSmallExt.verdict, "WARN");
+  assert.equal(rSmallExt.allowSign, false);
+  assert.ok(rSmallExt.findings.some((f) => f.id === "DRN-006" && f.code === "UNVERIFIED_SOL_OUTFLOW"));
   assert.equal(rWarn.verdict, "WARN");
   assert.equal(rWarn.allowSign, false);
   assert.equal(rBlock.verdict, "DRAINER_BLOCK");

@@ -78,8 +78,8 @@ export function decodePoolLpMint(bytesOrB64, ownerProgram, expectedMint = null) 
   }
   const kind = Object.hasOwn(FUNGIBLE_POOL_PROGRAMS, ownerProgram) ? FUNGIBLE_POOL_PROGRAMS[ownerProgram] : null;
   if (!kind) return { kind: "unknown", lpMint: null, protocol: null };
-  const u8 = bytesOrB64 instanceof Uint8Array
-    ? bytesOrB64
+  const u8 = (ArrayBuffer.isView(bytesOrB64) && bytesOrB64.BYTES_PER_ELEMENT === 1)
+    ? new Uint8Array(bytesOrB64.buffer, bytesOrB64.byteOffset, bytesOrB64.byteLength)
     : (typeof bytesOrB64 === "string" ? decodeBase64(bytesOrB64) : new Uint8Array(0));
 
   let mintAOff = -1, mintBOff = -1, lpOff = -1, minLen = 0;
@@ -133,15 +133,23 @@ export function evaluateLockAccountTerms(acc, { nowSec = null, minLockSeconds = 
     acc.cancelable === true ||
     acc.cancellable === true ||
     acc.revocable === true ||
+    acc.can_cancel === true ||
+    acc.pausable === true ||
     acc.cancelableBySender === true ||
+    acc.cancelable_by_sender === true ||
     acc.cancelableByRecipient === true ||
+    acc.cancelable_by_recipient === true ||
     acc.withdrawable === true ||
     acc.mutable === true
   ) {
     reasons.push("cancelable-lock");
   }
 
-  for (const authCandidate of [acc.cancelAuthority, acc.withdrawAuthority, acc.lockAuthority]) {
+  for (const authCandidate of [
+    acc.cancelAuthority, acc.cancel_authority,
+    acc.withdrawAuthority, acc.withdraw_authority,
+    acc.lockAuthority, acc.lock_authority
+  ]) {
     if (typeof authCandidate === "string") {
       const trimmed = authCandidate.trim();
       if (trimmed && trimmed !== INCINERATOR_ADDRESS && trimmed !== SYSTEM_ID) {
@@ -152,12 +160,16 @@ export function evaluateLockAccountTerms(acc, { nowSec = null, minLockSeconds = 
   }
 
   const owner = String(acc.owner ?? "");
-  const ownerProg = String(acc.ownerProgram ?? "");
+  const ownerProg = String(acc.ownerProgram ?? acc.owner_program ?? "");
   const lockerMeta = Object.hasOwn(KNOWN_LP_LOCKER_META, owner)
     ? KNOWN_LP_LOCKER_META[owner]
     : (Object.hasOwn(KNOWN_LP_LOCKER_META, ownerProg) ? KNOWN_LP_LOCKER_META[ownerProg] : null);
 
-  const rawUnlock = acc.unlockTs ?? acc.unlockTime ?? acc.unlockDate ?? acc.endTime ?? acc.expiresAt ?? null;
+  if (!lockerMeta) {
+    reasons.push("untrusted-locker-program");
+  }
+
+  const rawUnlock = acc.unlockTs ?? acc.unlock_ts ?? acc.unlockTime ?? acc.unlock_time ?? acc.unlockDate ?? acc.unlock_date ?? acc.endTime ?? acc.end_time ?? acc.expiresAt ?? acc.expires_at ?? null;
   const unlockSec = normalizeTsSec(rawUnlock);
   if (rawUnlock !== null && rawUnlock !== undefined && rawUnlock !== "") {
     if (unlockSec === null || unlockSec <= now) {
@@ -169,11 +181,12 @@ export function evaluateLockAccountTerms(acc, { nowSec = null, minLockSeconds = 
     reasons.push("unverified-lock-state");
   }
 
+  const stateVerified = acc.lockStateVerified === true || acc.lock_state_verified === true;
   if (
     requireVerifiedLockState &&
     lockerMeta &&
     lockerMeta.requiresStateVerification &&
-    acc.lockStateVerified !== true
+    !stateVerified
   ) {
     reasons.push("unverified-lock-state");
   }
@@ -242,8 +255,50 @@ export function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null) {
   const parsedTop5 = parsePctOrNull(lpSafety.top5LpPct);
   const hasExplicitUnlocked = parsedUnlocked !== null && parsedUnlocked > 0;
   const hasExplicitTop = (parsedTop1 !== null && parsedTop1 > 0) || (parsedTop3 !== null && parsedTop3 > 0) || (parsedTop5 !== null && parsedTop5 > 0);
+  const isClmmArchitecture = (
+    lpSafety.status === "clmm-nft-unverified" ||
+    lpSafety.status === "clmm-nft-verified" ||
+    lpSafety.status === "clmm-nft-liquidity" ||
+    lpSafety.status === "concentrated-lp" ||
+    lpSafety.poolArchitecture === "clmm-nft-positions" ||
+    lpSafety.poolArchitecture === "position-nft"
+  );
+  if (isClmmArchitecture && lpSafety.isFungibleLp !== true) {
+    const hasDisqLockers = Array.isArray(lpSafety.disqualifiedLockers) && lpSafety.disqualifiedLockers.length > 0;
+    const parsedBurnedC = parsePctOrNull(lpSafety.burnedPct);
+    const parsedLockedC = parsePctOrNull(lpSafety.lockedPct);
+    const parsedSecuredC = parsePctOrNull(lpSafety.securedPct);
+    const contradictsZeroSecured = (parsedBurnedC === 0 && parsedLockedC === 0 && parsedSecuredC === 0 && lpSafety.positionCustodyVerified !== true);
+    const custodyVerified = !hasDisqLockers && !contradictsZeroSecured && (lpSafety.positionCustodyVerified === true || lpSafety.status === "clmm-nft-verified");
+    if (custodyVerified && !hasExplicitUnlocked && !hasExplicitTop) {
+      return {
+        ...lpSafety,
+        status: "clmm-nft-verified",
+        positionCustodyVerified: true,
+        unlockedPct: 0,
+        top1LpPct: null,
+        top3LpPct: null,
+        top5LpPct: null,
+        riskDelta: 0
+      };
+    }
+    const clmmTop1 = parsedTop1 !== null ? parsedTop1 : null;
+    const singleDominant = clmmTop1 !== null && clmmTop1 >= 50;
+    return {
+      ...lpSafety,
+      status: "clmm-nft-unverified",
+      positionCustodyVerified: false,
+      unlockedPct: hasExplicitUnlocked ? parsedUnlocked : (singleDominant ? clmmTop1 : null),
+      top1LpPct: clmmTop1,
+      top3LpPct: parsedTop3,
+      top5LpPct: parsedTop5,
+      isAggregateOnly: clmmTop1 === null,
+      top1LpKnown: clmmTop1 !== null,
+      riskDelta: singleDominant ? 16 : Math.max(8, typeof lpSafety.riskDelta === "number" && Number.isFinite(lpSafety.riskDelta) ? lpSafety.riskDelta : 8)
+    };
+  }
   if (
-    (lpSafety.status === "unknown" || lpSafety.status === "clmm-nft-liquidity" || lpSafety.status === "concentrated-lp") &&
+    lpSafety.status === "unknown" &&
     lpSafety.isFungibleLp !== true &&
     !hasExplicitUnlocked &&
     !hasExplicitTop
@@ -271,13 +326,11 @@ export function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null) {
   if (hasBurned && hasLocked) {
     securedPct = Math.min(securedPct, burnedPct + lockedPct);
   } else if (hasBurned && !hasLocked && hasExplicitSecured) {
-    if (lpSafety.status !== "locked" && !(Array.isArray(lpSafety.lockersUsed) && lpSafety.lockersUsed.length > 0)) {
+    if (!(Array.isArray(lpSafety.lockersUsed) && lpSafety.lockersUsed.length > 0)) {
       securedPct = Math.min(securedPct, burnedPct);
     }
   } else if (!hasBurned && hasLocked && hasExplicitSecured) {
-    if (lpSafety.status !== "burned") {
-      securedPct = Math.min(securedPct, lockedPct);
-    }
+    securedPct = Math.min(securedPct, lockedPct);
   }
 
   const explicitUnlocked = parsedUnlocked ?? 0;
@@ -336,28 +389,50 @@ export const evaluateLpSafety = ({
   minLockSeconds = 0,
   requireVerifiedLockState = true,
   source = "lp-accounts",
-  lpMint = null
+  lpMint = null,
+  verifiedPositionCustody = false,
+  positionCustodyProof = null,
+  top1PositionPct = null
 } = {}) => {
   if (poolArchitecture === "clmm-nft-positions" || poolArchitecture === "position-nft") {
+    const t1 = parsePctOrNull(top1PositionPct);
+    let proofOk = true;
+    if (positionCustodyProof !== null && positionCustodyProof !== undefined) {
+      if (!positionCustodyProof || typeof positionCustodyProof !== "object" || !positionCustodyProof.lockerProgram || !Object.hasOwn(KNOWN_LP_LOCKER_META, positionCustodyProof.lockerProgram)) {
+        proofOk = false;
+      } else {
+        const pt = evaluateLockAccountTerms({
+          ...positionCustodyProof,
+          ownerProgram: positionCustodyProof.lockerProgram,
+          lockStateVerified: positionCustodyProof.lockStateVerified === true
+        }, { nowSec: normalizeTsSec(nowUnixSec ?? nowSec) ?? undefined, minLockSeconds, requireVerifiedLockState });
+        proofOk = pt.qualified;
+      }
+    }
+    const custVerified = verifiedPositionCustody === true && proofOk && !(t1 !== null && t1 >= 50);
+    const singleDominant = !custVerified && t1 !== null && t1 >= 50;
     return {
-      status: "clmm-nft-liquidity",
+      status: custVerified ? "clmm-nft-verified" : "clmm-nft-unverified",
       poolArchitecture: "clmm-nft-positions",
+      positionCustodyVerified: custVerified,
       isFungibleLp: false,
       burnedPct: 0,
-      lockedPct: 0,
-      securedPct: 0,
-      unlockedPct: 0,
-      top1LpPct: null,
+      lockedPct: custVerified ? 100 : 0,
+      securedPct: custVerified ? 100 : 0,
+      unlockedPct: custVerified ? 0 : (singleDominant ? t1 : null),
+      top1LpPct: t1,
       top3LpPct: null,
       top5LpPct: null,
-      top1LpKnown: false,
-      isAggregateOnly: true,
+      top1LpKnown: t1 !== null,
+      isAggregateOnly: t1 === null,
       lockersUsed: [],
       disqualifiedLockers: [],
-      riskDelta: 0,
+      riskDelta: custVerified ? 0 : (singleDominant ? 16 : 8),
       source,
       lpMint: null,
-      summary: "Concentrated liquidity / position-NFT pool (no fungible SPL LP mint)"
+      summary: custVerified
+        ? "Concentrated liquidity / position-NFT pool (position custody lock/burn verified)"
+        : "Concentrated liquidity / position-NFT pool — position NFT ownership & lock status NOT verified (deployer may withdraw)"
     };
   }
 
@@ -489,10 +564,10 @@ export const evaluateLpSafety = ({
     };
   }
 
-  // W7: Bound supply-burn by observed live holdings so under-reported lpSupplyRaw cannot fabricate 100% burn!
+  // v2.3.1 EX09: When live circulating LP > 0, never count historical peak (maxSupply - currentSupply) withdrawals as burned!
   const effectiveCurrent = currentSupply > observedSupply ? currentSupply : observedSupply;
-  const denomSupply = maxSupply > effectiveCurrent ? maxSupply : effectiveCurrent;
-  let burned = (maxSupply > effectiveCurrent ? (maxSupply - effectiveCurrent) : 0n) + incineratorBurned;
+  const denomSupply = effectiveCurrent > 0n ? effectiveCurrent : maxSupply;
+  let burned = effectiveCurrent > 0n ? incineratorBurned : maxSupply;
   if (burned > denomSupply) burned = denomSupply;
   const securedRaw = burned + locked > denomSupply ? denomSupply : (burned + locked);
   const burnedPct = floorPct(burned, denomSupply);
@@ -676,7 +751,7 @@ export function evaluateLpSafetyFromMarkets({
       });
       if (anyRayBurn) {
         let wBurn = 0;
-        let wTot = 0;
+        let wTot = clmmLiq > 0 ? clmmLiq : 0;
         let probeDex = topDex;
         let probeRay = rayMatch;
         let probeUnburnedPicked = false;
@@ -692,7 +767,8 @@ export function evaluateLpSafetyFromMarkets({
           wBurn += b * w;
           wTot += w;
         }
-        const weightedBurn = wTot > 0 ? wBurn / wTot : 0;
+        const clmmSharePctDex = wTot > 0 && clmmLiq > 0 ? (clmmLiq / wTot) * 100 : 0;
+        const weightedBurn = wTot > 0 ? Math.min(100 - clmmSharePctDex, wBurn / wTot) : 0;
         const resolvedProbeLpMint = probeRay?.lpMint || (probeDex === topDex ? rayMatch?.lpMint : null) || null;
         const agg = evaluateAggregateLpSafety({
           lpLockedPct: weightedBurn,
@@ -701,7 +777,14 @@ export function evaluateLpSafetyFromMarkets({
           source: "raydium-v3",
           lpMint: resolvedProbeLpMint
         });
-        agg.multiPoolCount = fungibleDex.length;
+        if (clmmSharePctDex > 20) {
+          agg.unlockedPct = Number(Math.max(agg.unlockedPct, clmmSharePctDex).toFixed(2));
+          agg.securedPct = Number(Math.min(agg.securedPct, Math.max(0, 100 - agg.unlockedPct)).toFixed(2));
+          if (agg.status === "burned" || agg.status === "locked") agg.status = agg.securedPct >= 30 ? "partial" : "unlocked";
+          agg.riskDelta = Math.max(agg.riskDelta || 0, 8);
+          agg.unverifiedClmmSharePct = Number(clmmSharePctDex.toFixed(2));
+        }
+        agg.multiPoolCount = fungibleDex.length + (clmmLiq > 0 ? dList.filter(isDexClmm).length : 0);
         return {
           lpSafety: agg,
           needsRpcVerification: Boolean((resolvedProbeLpMint || probeDex?.pairAddress) && agg.securedPct < 80),
@@ -889,14 +972,6 @@ export function evaluateLpSafetyFromMarkets({
   const activeLiq = activeSet.reduce((s, e) => s + e.liq, 0);
   const clmmLiq = activeSet.filter((e) => e.isClmm).reduce((s, e) => s + e.liq, 0);
 
-  if (activeLiq > 0 && (clmmLiq / activeLiq) >= 0.7) {
-    return {
-      lpSafety: evaluateLpSafety({ poolArchitecture: "clmm-nft-positions", source: "rugcheck-markets" }),
-      needsRpcVerification: false,
-      candidatePoolAddress: null,
-      candidateLpMint: null
-    };
-  }
   if (activeSet.every((e) => e.isClmm)) {
     return {
       lpSafety: evaluateLpSafety({ poolArchitecture: "clmm-nft-positions", source: "rugcheck-markets" }),
@@ -907,6 +982,7 @@ export function evaluateLpSafetyFromMarkets({
   }
 
   const fungible = activeSet.filter((e) => !e.isClmm);
+  const clmmDominant = Boolean(activeLiq > 0 && (clmmLiq / activeLiq) >= 0.7);
   const best = fungible[0];
   const lp = best.lp;
   const effLiq = poolLiquidityUsd ?? best.liq ?? null;
@@ -952,21 +1028,11 @@ export function evaluateLpSafetyFromMarkets({
   }
 
   const resolveMatchedLocker = (addr, own) => {
+    // v2.3.1 EX09 V7: Match external lockers strictly by exact tokenAccount/address (never by beneficiary EOA owner!)
     if (addr && lockerByAccount.has(addr)) {
       const list = lockerByAccount.get(addr);
       const disq = list.find((e) => !e.qualified);
       return disq ? disq.lk : list[0].lk;
-    }
-    if (own && !isLockerProgramId(own) && lockerByOwner.has(own)) {
-      const list = lockerByOwner.get(own);
-      // Only match by non-program owner if unambiguous single locker AND tokenAccount unset or matching addr
-      if (list.length === 1) {
-        const single = list[0].lk;
-        if (!single.tokenAccount || !addr || single.tokenAccount === addr) return single;
-      } else {
-        const disq = list.find((e) => !e.qualified);
-        if (disq) return disq.lk;
-      }
     }
     return null;
   };
@@ -1059,20 +1125,22 @@ export function evaluateLpSafetyFromMarkets({
             amountRaw: holderRawStrs[idx],
             cancelable: h.cancelable ?? matchedLocker?.cancelable,
             cancellable: h.cancellable ?? matchedLocker?.cancellable,
-            cancelableBySender: h.cancelableBySender ?? matchedLocker?.cancelableBySender,
-            cancelableByRecipient: h.cancelableByRecipient ?? matchedLocker?.cancelableByRecipient,
+            can_cancel: h.can_cancel ?? matchedLocker?.can_cancel,
+            pausable: h.pausable ?? matchedLocker?.pausable,
+            cancelableBySender: h.cancelableBySender ?? h.cancelable_by_sender ?? matchedLocker?.cancelableBySender ?? matchedLocker?.cancelable_by_sender,
+            cancelableByRecipient: h.cancelableByRecipient ?? h.cancelable_by_recipient ?? matchedLocker?.cancelableByRecipient ?? matchedLocker?.cancelable_by_recipient,
             revocable: h.revocable ?? matchedLocker?.revocable,
             withdrawable: h.withdrawable ?? matchedLocker?.withdrawable,
             mutable: h.mutable ?? matchedLocker?.mutable,
-            cancelAuthority: h.cancelAuthority ?? matchedLocker?.cancelAuthority,
-            withdrawAuthority: h.withdrawAuthority ?? matchedLocker?.withdrawAuthority,
-            lockAuthority: h.lockAuthority ?? matchedLocker?.lockAuthority,
-            unlockDate: h.unlockDate ?? matchedLocker?.unlockDate,
-            unlockTs: h.unlockTs ?? matchedLocker?.unlockTs,
-            unlockTime: h.unlockTime ?? matchedLocker?.unlockTime,
-            endTime: h.endTime ?? matchedLocker?.endTime,
-            expiresAt: h.expiresAt ?? matchedLocker?.expiresAt,
-            lockStateVerified: h.lockStateVerified ?? matchedLocker?.lockStateVerified
+            cancelAuthority: h.cancelAuthority ?? h.cancel_authority ?? matchedLocker?.cancelAuthority ?? matchedLocker?.cancel_authority,
+            withdrawAuthority: h.withdrawAuthority ?? h.withdraw_authority ?? matchedLocker?.withdrawAuthority ?? matchedLocker?.withdraw_authority,
+            lockAuthority: h.lockAuthority ?? h.lock_authority ?? matchedLocker?.lockAuthority ?? matchedLocker?.lock_authority,
+            unlockDate: h.unlockDate ?? h.unlock_date ?? matchedLocker?.unlockDate ?? matchedLocker?.unlock_date,
+            unlockTs: h.unlockTs ?? h.unlock_ts ?? matchedLocker?.unlockTs ?? matchedLocker?.unlock_ts,
+            unlockTime: h.unlockTime ?? h.unlock_time ?? matchedLocker?.unlockTime ?? matchedLocker?.unlock_time,
+            endTime: h.endTime ?? h.end_time ?? matchedLocker?.endTime ?? matchedLocker?.end_time,
+            expiresAt: h.expiresAt ?? h.expires_at ?? matchedLocker?.expiresAt ?? matchedLocker?.expires_at,
+            lockStateVerified: h.lockStateVerified ?? h.lock_state_verified ?? matchedLocker?.lockStateVerified ?? matchedLocker?.lock_state_verified
           };
         }),
         poolLiquidityUsd: poolLiqArg,
@@ -1099,8 +1167,61 @@ export function evaluateLpSafetyFromMarkets({
     return { kind: "aggregate", res: null };
   };
 
-  // Single-pool fast path preserves exact Case 1 / Case 2 behavior; multi-pool aggregates across ALL meaningful fungible pools (W5-04 #18)!
-  if (fungible.length === 1) {
+  // v2.3.1 EX09: When clmmDominant (>=70% CLMM), still check fungible pools for deployer-withdrawable LP before returning clmm-nft-unverified!
+  if (clmmDominant) {
+    let worstFungibleDeployerTop1 = 0;
+    let worstFungiblePool = null;
+    for (const fItem of fungible) {
+      const fEv = evalSingleFungiblePool(fItem, fItem.liq || effLiq);
+      const fTop1 = fEv.res && !fEv.res.isAggregateOnly ? Number(fEv.res.top1LpPct || 0) : 0;
+      if (fTop1 >= 50 && fTop1 > worstFungibleDeployerTop1) {
+        worstFungibleDeployerTop1 = fTop1;
+        worstFungiblePool = fItem;
+      }
+    }
+    const fungibleLiqTotal = fungible.reduce((s, e) => s + e.liq, 0);
+    if (!worstFungiblePool || (activeLiq > 0 && (fungibleLiqTotal / activeLiq) < 0.2)) {
+      return {
+        lpSafety: evaluateLpSafety({ poolArchitecture: "clmm-nft-positions", source: "rugcheck-markets" }),
+        needsRpcVerification: false,
+        candidatePoolAddress: null,
+        candidateLpMint: null
+      };
+    }
+    // Significant fungible pool (>=20% TVL) is deployer-withdrawable -> preserve hard-block alongside unverified CLMM!
+    const clmmPlusFungible = {
+      status: "unlocked",
+      poolArchitecture: "fungible-lp",
+      isFungibleLp: true,
+      isAggregateOnly: false,
+      top1LpKnown: true,
+      multiPoolCount: activeSet.length,
+      burnedPct: 0,
+      lockedPct: 0,
+      securedPct: 0,
+      unlockedPct: 100,
+      top1LpPct: Number(Math.max(50, worstFungibleDeployerTop1 * (fungibleLiqTotal / activeLiq)).toFixed(2)),
+      top3LpPct: Number(Math.max(50, worstFungibleDeployerTop1 * (fungibleLiqTotal / activeLiq)).toFixed(2)),
+      top5LpPct: Number(Math.max(50, worstFungibleDeployerTop1 * (fungibleLiqTotal / activeLiq)).toFixed(2)),
+      unverifiedClmmSharePct: Number(((clmmLiq / activeLiq) * 100).toFixed(2)),
+      lockersUsed: [],
+      disqualifiedLockers: [],
+      riskDelta: 18,
+      lpMint: worstFungiblePool.lpMint,
+      source: "rugcheck-lp-holders-multi",
+      expiredLockersCount: expiredLockerCount,
+      summary: `Unverified CLMM (${((clmmLiq / activeLiq) * 100).toFixed(1)}%) + deployer-withdrawable fungible AMM LP (${worstFungibleDeployerTop1.toFixed(1)}% top1).`
+    };
+    return {
+      lpSafety: clmmPlusFungible,
+      needsRpcVerification: Boolean(worstFungiblePool.lpMint || worstFungiblePool.m.pubkey),
+      candidatePoolAddress: worstFungiblePool.m.pubkey || null,
+      candidateLpMint: worstFungiblePool.lpMint
+    };
+  }
+
+  // Single-pool fast path preserves exact Case 1 / Case 2 behavior ONLY when zero CLMM TVL exists (V231-04)!
+  if (fungible.length === 1 && clmmLiq <= 0) {
     const single = evalSingleFungiblePool(best, effLiq);
     if (single.kind === "holders") {
       single.res.expiredLockersCount = expiredLockerCount;
@@ -1121,7 +1242,7 @@ export function evaluateLpSafetyFromMarkets({
       };
     }
   } else if (fungible.some((item) => evalSingleFungiblePool(item, item.liq || effLiq).kind !== "aggregate")) {
-    let wSum = 0;
+    let wSum = clmmLiq > 0 ? clmmLiq : 0;
     let wBurned = 0;
     let wLocked = 0;
     let wSecured = 0;
@@ -1148,8 +1269,8 @@ export function evaluateLpSafetyFromMarkets({
       }
       const lockedPct = Number.isFinite(Number(item.lp.lpLockedPct)) ? Math.max(0, Math.min(100, Number(item.lp.lpLockedPct))) : 0;
       let burnedPct = 0;
-      if (item.hasMaxSupply && item.lpMaxSupply > 0 && item.hasCurrentSupply && item.lpCurrentSupply >= 0 && item.lpCurrentSupply <= item.lpMaxSupply) {
-        burnedPct = ((item.lpMaxSupply - item.lpCurrentSupply) / item.lpMaxSupply) * 100;
+      if (item.hasMaxSupply && item.lpMaxSupply > 0 && item.hasCurrentSupply && item.lpCurrentSupply === 0) {
+        burnedPct = 100;
       } else if (Number.isFinite(Number(item.lp.lpBurned)) && Number(item.lp.lpTotalSupply || 0) > 0) {
         burnedPct = (Number(item.lp.lpBurned) / Number(item.lp.lpTotalSupply)) * 100;
       } else if (item.ray && typeof item.ray.burnPercent === "number" && Number.isFinite(item.ray.burnPercent)) {
@@ -1177,24 +1298,33 @@ export function evaluateLpSafetyFromMarkets({
         }
       }
     }
-    const burnedPct = Math.round(wBurned * 100) / 100;
-    const lockedPct = Math.round(wLocked * 100) / 100;
-    const securedPct = Math.round(Math.min(100, wSecured) * 100) / 100;
-    const unlockedPct = Math.round(Math.max(0, 100 - securedPct) * 100) / 100;
+    const clmmSharePct = wSum > 0 && clmmLiq > 0 ? (clmmLiq / wSum) * 100 : 0;
+    if (clmmSharePct > 0) {
+      wUnlocked += clmmSharePct;
+      wAggUnlocked += clmmSharePct;
+    }
+    const burnedPct = Math.round(Math.min(100 - clmmSharePct, wBurned) * 100) / 100;
+    const lockedPct = Math.round(Math.min(100 - clmmSharePct, wLocked) * 100) / 100;
+    const securedPct = Math.round(Math.min(100 - clmmSharePct, wSecured) * 100) / 100;
+    const unlockedPct = Math.round(Math.max(clmmSharePct, Math.max(0, 100 - securedPct)) * 100) / 100;
     const cancelableLockedPct = Math.round(wCancelable * 100) / 100;
     const sortedOwners = [...crossPoolOwnerPct.values()].sort((a, b) => b - a);
     const aggTop1 = sortedOwners[0] || 0;
     const aggTop3 = sortedOwners.slice(0, 3).reduce((s, v) => s + v, 0);
     const aggTop5 = sortedOwners.slice(0, 5).reduce((s, v) => s + v, 0);
-    // If aggregate-only unlocked pools dominate (>20% unlocked without holder lists) and no known holder already crosses hard-block, stay aggregate-only so top1LpPct=0 doesn't mask unknown unlocked exposure!
-    const dominantAggregateMask = Boolean(wAggUnlocked > 20 && aggTop1 < 50 && aggTop3 < 70 && aggTop5 < 80);
+    // If aggregate-only or unverified-CLMM unlocked pools dominate (>20%) and no known holder already crosses hard-block, stay aggregate-only so top1LpPct=0 doesn't mask unknown unlocked exposure!
+    const dominantAggregateMask = Boolean((wAggUnlocked > 20 || clmmSharePct > 20) && aggTop1 < 50 && aggTop3 < 70 && aggTop5 < 80);
     const isAggregateOnly = !anyHolders || dominantAggregateMask;
     const top1LpPct = isAggregateOnly ? null : Math.min(unlockedPct, Math.round(aggTop1 * 100) / 100);
     const top3LpPct = isAggregateOnly ? null : Math.min(unlockedPct, Math.round(aggTop3 * 100) / 100);
     const top5LpPct = isAggregateOnly ? null : Math.min(unlockedPct, Math.round(aggTop5 * 100) / 100);
-    // Align status cutoffs identically with evaluateLpSafety & normalizeLpMetrics (90 / 80 / 30)
-    const status = burnedPct >= 90 ? "burned" : securedPct >= 80 ? "locked" : securedPct >= 30 ? "partial" : "unlocked";
-    const riskDelta = computeLpRiskDelta({ status, unlockedPct, top1LpPct: top1LpPct ?? 0, top3LpPct: top3LpPct ?? 0, top5LpPct: top5LpPct ?? 0, poolLiquidityUsd: effLiq });
+    // Align status cutoffs identically with evaluateLpSafety & normalizeLpMetrics (90 / 80 / 30); never mark burned/locked when >20% TVL is unverified CLMM (V231-04)
+    let status = burnedPct >= 90 ? "burned" : securedPct >= 80 ? "locked" : securedPct >= 30 ? "partial" : "unlocked";
+    if (clmmSharePct > 20 && (status === "burned" || status === "locked")) {
+      status = securedPct >= 30 ? "partial" : "unlocked";
+    }
+    const baseRiskDelta = computeLpRiskDelta({ status, unlockedPct, top1LpPct: top1LpPct ?? 0, top3LpPct: top3LpPct ?? 0, top5LpPct: top5LpPct ?? 0, poolLiquidityUsd: effLiq });
+    const riskDelta = clmmSharePct > 20 ? Math.max(baseRiskDelta, 8) : baseRiskDelta;
     // Target the deepest UNSECURED / UNVERIFIED fungible pool for Tier-3 RPC probing (never an already-burned pool!)
     const targetPool = evals.find((e) => Number(e.res.securedPct || 0) < 80 || (e.res.disqualifiedLockers || []).some((d) => d.reasons?.includes("unverified-lock-state")))?.item || best;
     const multiRes = {
@@ -1228,16 +1358,16 @@ export function evaluateLpSafetyFromMarkets({
     };
   }
 
-  // Case 3: Liquidity-weighted aggregate across meaningful fungible markets (never fabricating top1LpPct!)
+  // Case 3: Liquidity-weighted aggregate across meaningful markets (including unverified CLMM in denominator!)
   let wLocked = 0;
   let wBurned = 0;
-  let wSum = 0;
+  let wSum = clmmLiq > 0 ? clmmLiq : 0;
   for (const item of fungible) {
     const w = item.liq > 0 ? item.liq : 1;
     const lockedPct = Number.isFinite(Number(item.lp.lpLockedPct)) ? Math.max(0, Math.min(100, Number(item.lp.lpLockedPct))) : 0;
     let burnedPct = 0;
-    if (item.hasMaxSupply && item.lpMaxSupply > 0 && item.hasCurrentSupply && item.lpCurrentSupply >= 0 && item.lpCurrentSupply <= item.lpMaxSupply) {
-      burnedPct = ((item.lpMaxSupply - item.lpCurrentSupply) / item.lpMaxSupply) * 100;
+    if (item.hasMaxSupply && item.lpMaxSupply > 0 && item.hasCurrentSupply && item.lpCurrentSupply === 0) {
+      burnedPct = 100;
     } else if (Number.isFinite(Number(item.lp.lpBurned)) && Number(item.lp.lpTotalSupply || 0) > 0) {
       burnedPct = (Number(item.lp.lpBurned) / Number(item.lp.lpTotalSupply)) * 100;
     } else if (item.ray && typeof item.ray.burnPercent === "number" && Number.isFinite(item.ray.burnPercent)) {
@@ -1248,9 +1378,10 @@ export function evaluateLpSafetyFromMarkets({
     wBurned += burnedPct * w;
     wSum += w;
   }
-  const aggBurned = wSum > 0 ? wBurned / wSum : 0;
+  const clmmSharePctC3 = wSum > 0 && clmmLiq > 0 ? (clmmLiq / wSum) * 100 : 0;
+  const aggBurned = wSum > 0 ? Math.min(100 - clmmSharePctC3, wBurned / wSum) : 0;
   // W4-14: If external lockers exist and ANY is expired/cancelable/unverified, do NOT credit unverified RugCheck aggregate lpLockedPct above proven aggBurned!
-  const rawAggLocked = wSum > 0 ? wLocked / wSum : 0;
+  const rawAggLocked = wSum > 0 ? Math.min(100 - clmmSharePctC3, wLocked / wSum) : 0;
   const aggLocked = disqualifiedExternalLockerCount > 0 ? aggBurned : rawAggLocked;
   const agg = evaluateAggregateLpSafety({
     lpLockedPct: aggLocked,
@@ -1259,6 +1390,13 @@ export function evaluateLpSafetyFromMarkets({
     source: "rugcheck-markets",
     lpMint: best.lpMint
   });
+  if (clmmSharePctC3 > 20) {
+    agg.unlockedPct = Number(Math.max(agg.unlockedPct, clmmSharePctC3).toFixed(2));
+    agg.securedPct = Number(Math.min(agg.securedPct, Math.max(0, 100 - agg.unlockedPct)).toFixed(2));
+    if (agg.status === "burned" || agg.status === "locked") agg.status = agg.securedPct >= 30 ? "partial" : "unlocked";
+    agg.riskDelta = Math.max(agg.riskDelta || 0, 8);
+    agg.unverifiedClmmSharePct = Number(clmmSharePctC3.toFixed(2));
+  }
   agg.expiredLockersCount = expiredLockerCount;
   if (disqualifiedExternalLockerCount > 0) {
     agg.disqualifiedLockers = disqualifiedExternalReasons.map((r) => ({ reasons: [r] }));

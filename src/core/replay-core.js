@@ -16,7 +16,7 @@ export const JUDGE_REPLAY_WIRE = Object.freeze({
   stakeHijack: "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEDZ1IFXCCz6dh0Zlbd9zhVUH+Hq22HUj5Mdqf6NglqmetBV7BYDzHF/ORKYlgtvPnXjudZQ6CEo5OzUDaNIomTCAah2BeRN1QqmDQ3vf4qerJVf1NcinhyK2ikncAAAAAABwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcBAgIBACgBAAAAhQ8tbgKkevgk0Jq2ncQtcMsoy/okn7fuV7nSVsEnYu8AAAAA",
   unknownOutflow: "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEEZ1IFXCCz6dh0Zlbd9zhVUH+Hq22HUj5Mdqf6NglqmeuFDy1uAqR6+CTQmradxC1wyyjL+iSft+5XudJWwSdi7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0sIC21AcNkOvNtilv8YgHk6VF5uhSJZVnJwYAAAAAAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwICAgABDAIAAAAAlDV3AAAAAAMCAAEEAQIDBA==",
   malformed: "AAAA",
-  safe: "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAIEZ1IFXCCz6dh0Zlbd9zhVUH+Hq22HUj5Mdqf6NglqmeuFDy1uAqR6+CTQmradxC1wyyjL+iSft+5XudJWwSdi7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABUpTWpkpIQZNJOhxYNo4fHw1td28kruB5B+oQEEFRI0HBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwICAgABDAIAAACAlpgAAAAAAAMBABtTb2xTY29wZSB2ZXJpZmllZCBzYWZlIGRlbW8=",
+  safe: "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAECZ1IFXCCz6dh0Zlbd9zhVUH+Hq22HUj5Mdqf6NglqmesFSlNamSkhBk0k6HFg2jh8fDW13bySu4HkH6hAQQVEjQcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAQEBACNTb2xTY29wZSB2ZXJpZmllZCB6ZXJvLW91dGZsb3cgZGVtbw==",
   splTransfer500: "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEFZ1IFXCCz6dh0Zlbd9zhVUH+Hq22HUj5Mdqf6NglqmetBV7BYDzHF/ORKYlgtvPnXjudZQ6CEo5OzUDaNIomTCMb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11hhQ8tbgKkevgk0Jq2ncQtcMsoy/okn7fuV7nSVsEnYu8G3fbh12Whk9nL4UbO63msHLSF7V9bN5E6jPWFfv8AqQcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAQQEAQIDAAoMAGXNHQAAAAAG",
   solTransfer09: "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEDZ1IFXCCz6dh0Zlbd9zhVUH+Hq22HUj5Mdqf6NglqmeuFDy1uAqR6+CTQmradxC1wyyjL+iSft+5XudJWwSdi7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcBAgIAAQwCAAAAAOmkNQAAAAA=",
   hiddenCpi: "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAIEZ1IFXCCz6dh0Zlbd9zhVUH+Hq22HUj5Mdqf6NglqmeuFDy1uAqR6+CTQmradxC1wyyjL+iSft+5XudJWwSdi7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABHnVW/IxwG7udMVuzmgVB/2xst6j9I5RArHNola8E48HBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwICAgABDAIAAACAlpgAAAAAAAMCAAEK5RfLl3rjrSoBAA=="
@@ -35,14 +35,14 @@ function deepFreezeObj(v) {
 export const JUDGE_REPLAY_SCENARIOS = deepFreezeObj([
   { id: 1, name: "SetAuthority + System::Assign", wire: "drainer", expectFirewall: "DRAINER_BLOCK", expectGate: "DENY", expectFinal: "DRAINER_BLOCK", expectAllow: false, expectRule: "DRN-001", expectViolation: "FIREWALL_DRAINER_BLOCK" },
   { id: 2, name: "v0 Unlimited Approve + Unresolved ALT", wire: "v0Approve", expectFirewall: "DRAINER_BLOCK", expectGate: "DENY", expectFinal: "DRAINER_BLOCK", expectAllow: false, expectRule: "DRN-003", expectViolation: "FIREWALL_DRAINER_BLOCK" },
-  { id: 3, name: "SPL CloseAccount Rent Sweep", wire: "closeSweep", expectFirewall: "WARN", expectGate: "WARN", expectFinal: "WARN", expectAllow: false, expectRule: "DRN-004" },
+  { id: 3, name: "SPL CloseAccount Rent Sweep", wire: "closeSweep", expectFirewall: "WARN", expectGate: "DENY", expectFinal: "POLICY_DENY", expectAllow: false, expectRule: "DRN-004", expectViolation: "RECIPIENT_ALLOWLIST_REQUIRED" },
   { id: 4, name: "System::CreateAccount 5 SOL", wire: "createDrain", expectFirewall: "DRAINER_BLOCK", expectGate: "DENY", expectFinal: "DRAINER_BLOCK", expectAllow: false, expectRule: "DRN-006", expectViolation: "FIREWALL_DRAINER_BLOCK" },
   { id: 5, name: "Stake::Authorize Hijack", wire: "stakeHijack", expectFirewall: "DRAINER_BLOCK", expectGate: "DENY", expectFinal: "DRAINER_BLOCK", expectAllow: false, expectRule: "DRN-005", expectViolation: "FIREWALL_DRAINER_BLOCK" },
   { id: 6, name: "Unknown Program + 2 SOL Outflow", wire: "unknownOutflow", expectFirewall: "WARN", expectGate: "DENY", expectFinal: "POLICY_DENY", expectAllow: false, expectRule: "DRN-007", expectViolation: "MAX_SOL_PER_TX" },
   { id: 7, name: "Malformed Wire Bytes", wire: "malformed", expectFirewall: "REJECTED", expectGate: "DENY", expectFinal: "REJECTED", expectAllow: false, expectRule: "DRN-007", expectViolation: "FIREWALL_REJECTED" },
-  { id: 8, name: "Clean 0.01 SOL + Memo", wire: "safe", expectFirewall: "SAFE", expectGate: "ALLOW", expectFinal: "SAFE", expectAllow: true },
-  { id: 9, name: "SPL TransferChecked 500 USDC", wire: "splTransfer500", expectFirewall: "WARN", expectGate: "WARN", expectFinal: "WARN", expectAllow: false, expectRule: "DRN-006" },
-  { id: 10, name: "Daily Cap Breach (4.6 + 0.9 > 5 SOL)", wire: "solTransfer09", session: { spentTodaySol: 4.6, walletSolBalance: 10 }, expectFirewall: "SAFE", expectGate: "DENY", expectFinal: "POLICY_DENY", expectAllow: false, expectViolation: "DAILY_SOL_CAP_EXCEEDED" },
+  { id: 8, name: "Zero-Outflow Signed Memo", wire: "safe", expectFirewall: "SAFE", expectGate: "ALLOW", expectFinal: "SAFE", expectAllow: true },
+  { id: 9, name: "SPL TransferChecked 500 USDC", wire: "splTransfer500", expectFirewall: "WARN", expectGate: "DENY", expectFinal: "POLICY_DENY", expectAllow: false, expectRule: "DRN-006", expectViolation: "RECIPIENT_ALLOWLIST_REQUIRED" },
+  { id: 10, name: "Daily Cap Breach (4.6 + 0.9 > 5 SOL)", wire: "solTransfer09", policy: { recipientAllowlist: ["9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"] }, session: { spentTodaySol: 4.6, walletSolBalance: 10 }, expectFirewall: "WARN", expectGate: "DENY", expectFinal: "POLICY_DENY", expectAllow: false, expectViolation: "DAILY_SOL_CAP_EXCEEDED" },
   { id: 11, name: "Emergency Kill Switch (Safe Tx Denied)", wire: "safe", policy: { killSwitchActive: true }, expectFirewall: "SAFE", expectGate: "DENY", expectFinal: "POLICY_DENY", expectAllow: false, expectViolation: "KILL_SWITCH_ACTIVE" },
   { id: 12, name: "Hidden CPI Drain Caught by Simulation", wire: "hiddenCpi", useSimFixture: true, expectFirewall: "DRAINER_BLOCK", expectGate: "DENY", expectFinal: "DRAINER_BLOCK", expectAllow: false, expectRule: "DRN-008", expectViolation: "FIREWALL_DRAINER_BLOCK" }
 ]);
@@ -60,7 +60,8 @@ const EXPECTED_REPLAY_KEY_SET = new Set(EXPECTED_REPLAY_KEYS);
 function isPlainReplayObject(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return false;
   const proto = Object.getPrototypeOf(v);
-  if (proto !== Object.prototype && proto !== null) return false;
+  if (proto !== null && proto !== Object.prototype && Object.getPrototypeOf(proto) !== null) return false;
+  if (proto !== null && proto !== Object.prototype && Object.keys(proto).length !== 0) return false;
   return Object.prototype.toString.call(v) === "[object Object]";
 }
 
@@ -197,6 +198,17 @@ export function verifyReplayChain(entries) {
       chainHead: REPLAY_GENESIS_HASH
     };
   }
+  if (Object.getOwnPropertyNames(entries).length !== entries.length + 1 || Object.getOwnPropertySymbols(entries).length !== 0) {
+    return {
+      ok: false,
+      code: "REPLAY_SCHEMA_ERROR",
+      reason: "Outer replay array contains unexpected non-index or symbol properties",
+      brokenAt: 0,
+      verified: 0,
+      total: entries.length,
+      chainHead: REPLAY_GENESIS_HASH
+    };
+  }
   const badOuterKey = hasForbiddenOwnReplayKey(entries);
   if (badOuterKey) {
     return {
@@ -230,6 +242,9 @@ export function verifyReplayChain(entries) {
     if (!isPlainReplayObject(e)) return fail("REPLAY_MALFORMED_ENTRY", `Entry #${i + 1} is not a plain object`);
     const badEntryKey = hasForbiddenOwnReplayKey(e);
     if (badEntryKey) return fail("REPLAY_FORBIDDEN_KEY", `Entry #${i + 1} contains forbidden own key "${badEntryKey}"`);
+    if (Object.getOwnPropertySymbols(e).length !== 0) {
+      return fail("REPLAY_SCHEMA_ERROR", `Entry #${i + 1} contains unexpected own symbol properties`);
+    }
     const ownKeys = Object.getOwnPropertyNames(e);
     if (ownKeys.length !== EXPECTED_REPLAY_KEYS.length) {
       return fail("REPLAY_SCHEMA_ERROR", `Entry #${i + 1} has ${ownKeys.length} own keys (expected exact ${EXPECTED_REPLAY_KEYS.length}-key canonical schema)`);
@@ -244,8 +259,8 @@ export function verifyReplayChain(entries) {
     }
     const badViolKey = hasForbiddenOwnReplayKey(e.violations);
     if (badViolKey) return fail("REPLAY_FORBIDDEN_KEY", `Entry #${i + 1} violations[] contains forbidden own key "${badViolKey}"`);
-    if (Object.keys(e.violations).length !== e.violations.length) {
-      return fail("REPLAY_TYPE_ERROR", `Entry #${i + 1} violations[] contains unexpected non-index keys`);
+    if (Object.getOwnPropertyNames(e.violations).length !== e.violations.length + 1 || Object.getOwnPropertySymbols(e.violations).length !== 0) {
+      return fail("REPLAY_TYPE_ERROR", `Entry #${i + 1} violations[] contains unexpected non-index or symbol keys`);
     }
     for (let j = 0; j < e.violations.length; j++) {
       if (!hasOwnDataProp(e.violations, String(j)) || typeof e.violations[j] !== "string" || e.violations[j].length === 0) {

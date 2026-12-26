@@ -446,11 +446,12 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
   const enc = encodeURIComponent(mint);
   const swapTypes = SOLSCAN_SWAP_ACTIVITY_TYPES.map((t) => `activity_type[]=${t}`).join("&");
 
-  // Step 1: Parallel Meta + Statistic + Top Holders + DeFi Activities (plain + aggregator swaps)
-  const [metaRes, statRes, holdersRes, defiRes1] = await Promise.all([
+  // Step 1: Parallel Meta + Statistic + Top-50 Holders (40+10 pagination) + DeFi Activities (plain + aggregator swaps)
+  const [metaRes, statRes, holdersRes, holdersRes2, defiRes1] = await Promise.all([
     solscanGet(`/token/meta?address=${enc}`, { apiKey }).then((r) => track("solscan:/v2.0/token/meta", r)),
     solscanGet(`/token/statistic?address=${enc}`, { apiKey }).then((r) => track("solscan:/v2.0/token/statistic", r)),
-    solscanGet(`/token/holders?address=${enc}&page=1&page_size=20`, { apiKey }).then((r) => track("solscan:/v2.0/token/holders", r)),
+    solscanGet(`/token/holders?address=${enc}&page=1&page_size=40`, { apiKey }).then((r) => track("solscan:/v2.0/token/holders", r)),
+    solscanGet(`/token/holders?address=${enc}&page=2&page_size=10`, { apiKey }).catch(() => ({ ok: false, data: null })),
     solscanGet(`/token/defi/activities?address=${enc}&${swapTypes}&page=1&page_size=100`, { apiKey }).then((r) => track("solscan:/v2.0/token/defi/activities", r))
   ]);
 
@@ -471,16 +472,22 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
       }
     : null;
 
-  // Step 2: Account metadata batch for top holders (labels, CEX/DEX tags, funded_by!)
-  const holderList = holdersRes.ok && Array.isArray(holdersRes.data?.items)
-    ? holdersRes.data.items
-    : holdersRes.ok && Array.isArray(holdersRes.data)
-      ? holdersRes.data
-      : [];
+  // Step 2: Account metadata batch for top holders (labels, CEX/DEX tags, funded_by!) — true Top-50 merge & chunked multi-lookup
+  const extractHolderItems = (res) => (res?.ok && Array.isArray(res.data?.items) ? res.data.items : (res?.ok && Array.isArray(res.data) ? res.data : []));
+  const rawHoldersMerged = [...extractHolderItems(holdersRes), ...extractHolderItems(holdersRes2)];
+  const seenHolderKeys = new Set();
+  const holderList = [];
+  for (const h of rawHoldersMerged) {
+    const hk = h?.address || h?.token_account || h?.owner;
+    if (!hk || seenHolderKeys.has(hk)) continue;
+    seenHolderKeys.add(hk);
+    holderList.push(h);
+    if (holderList.length >= 50) break;
+  }
   const creatorAddress = metaRes.ok && metaRes.data?.creator ? String(metaRes.data.creator) : null;
   const creatorTx = metaRes.ok ? (metaRes.data?.create_tx || metaRes.data?.first_mint_tx || null) : null;
   const createdTime = metaRes.ok ? toNum(metaRes.data?.created_time ?? metaRes.data?.first_mint_time) : null;
-  const ownerAddrs = [...new Set([...(creatorAddress ? [creatorAddress] : []), ...holderList.map((h) => h.owner || h.address).filter(Boolean)])].slice(0, 20);
+  const ownerAddrs = [...new Set([...(creatorAddress ? [creatorAddress] : []), ...holderList.map((h) => h.owner || h.address).filter(Boolean)])].slice(0, 40);
   const accountMeta = new Map();
 
   // Pick history window by age: 30D >= 30d, 7D >= 7d, 1D >= 1d
@@ -498,8 +505,9 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
   };
 
   const step2Promises = [];
-  if (ownerAddrs.length > 0) {
-    const q = ownerAddrs.map((a) => `address[]=${encodeURIComponent(a)}`).join("&");
+  for (let off = 0; off < ownerAddrs.length; off += 20) {
+    const chunk = ownerAddrs.slice(off, off + 20);
+    const q = chunk.map((a) => `address[]=${encodeURIComponent(a)}`).join("&");
     step2Promises.push(
       solscanGet(`/account/metadata/multi?${q}`, { apiKey }).then((r) => ({ kind: "acctMeta", res: track("solscan:/v2.0/account/metadata/multi", r) }))
     );
@@ -540,21 +548,27 @@ export async function fetchSolscanTokenBundle(mint, { apiKey = getSolscanApiKey(
 
   // Step 2b (v1.4.4): 2-hop batched /account/metadata/multi lookup on unique genesis funders to distinguish
   // public CEX/bridge/solver hot wallets (Gate.io, ChangeNow, SideShift, Relay) from private EOA cabals.
-  const funderAddrs = [...new Set([...accountMeta.values()].map((m) => m.fundedBy).filter((a) => a && !accountMeta.has(a)))].slice(0, 20);
+  const funderAddrs = [...new Set([...accountMeta.values()].map((m) => m.fundedBy).filter((a) => a && !accountMeta.has(a)))].slice(0, 40);
   if (funderAddrs.length > 0) {
-    const fq = funderAddrs.map((a) => `address[]=${encodeURIComponent(a)}`).join("&");
-    const fRes = track("solscan:/v2.0/account/metadata/multi", await solscanGet(`/account/metadata/multi?${fq}`, { apiKey }));
-    if (fRes.ok && Array.isArray(fRes.data)) {
-      for (const fm of normalizeSolscanAccountMetadata(fRes.data)) {
-        accountMeta.set(fm.address, {
-          accountLabel: fm.accountLabel,
-          accountTags: fm.accountTags,
-          accountType: fm.accountType,
-          fundedBy: fm.fundedBy,
-          fundedByTx: fm.fundedByTx,
-          fundedByBlockTime: fm.fundedByBlockTime,
-          activeAgeDays: fm.activeAgeDays
-        });
+    const fChunks = [];
+    for (let off = 0; off < funderAddrs.length; off += 20) fChunks.push(funderAddrs.slice(off, off + 20));
+    const fResults = await Promise.all(fChunks.map((ch) => {
+      const fq = ch.map((a) => `address[]=${encodeURIComponent(a)}`).join("&");
+      return solscanGet(`/account/metadata/multi?${fq}`, { apiKey }).then((r) => track("solscan:/v2.0/account/metadata/multi", r));
+    }));
+    for (const fRes of fResults) {
+      if (fRes.ok && Array.isArray(fRes.data)) {
+        for (const fm of normalizeSolscanAccountMetadata(fRes.data)) {
+          accountMeta.set(fm.address, {
+            accountLabel: fm.accountLabel,
+            accountTags: fm.accountTags,
+            accountType: fm.accountType,
+            fundedBy: fm.fundedBy,
+            fundedByTx: fm.fundedByTx,
+            fundedByBlockTime: fm.fundedByBlockTime,
+            activeAgeDays: fm.activeAgeDays
+          });
+        }
       }
     }
   }

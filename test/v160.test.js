@@ -750,16 +750,17 @@ test("v2.0.0 [33/45] R-13: applyGateToSession emits deterministic SHA-256 hash-c
   });
   const rn = await inspectRawTransactionBase64(safeB64);
   const rb = B.analyzeRawBase64Browser(safeB64);
-  const gn = evaluateAgentPolicyGate(rn, {}, { walletSolBalance: 10, spentTodaySol: 0 });
-  const gb = B.evaluateAgentPolicyGate(rb, {}, { walletSolBalance: 10, spentTodaySol: 0 });
+  const pol = { recipientAllowlist: [PK_B] };
+  const gn = evaluateAgentPolicyGate(rn, pol, { walletSolBalance: 10, spentTodaySol: 0 });
+  const gb = B.evaluateAgentPolicyGate(rb, pol, { walletSolBalance: 10, spentTodaySol: 0 });
   const s1n = applyGateToSession({ walletSolBalance: 10, spentTodaySol: 0 }, gn, "2026-12-25T00:00:00Z");
   const s1b = B.applyGateToSession({ walletSolBalance: 10, spentTodaySol: 0 }, gb, "2026-12-25T00:00:00Z");
   assert.match(s1n.sessionDigest, /^[0-9a-f]{64}$/);
   assert.equal(s1n.sessionDigest, s1b.sessionDigest);
   assert.equal(s1n.prevSessionDigest, "0".repeat(64));
   const tampered = { ...s1n, spentTodaySol: 0 };
-  const tn = evaluateAgentPolicyGate(rn, {}, tampered);
-  const tb = B.evaluateAgentPolicyGate(rb, {}, tampered);
+  const tn = evaluateAgentPolicyGate(rn, pol, tampered);
+  const tb = B.evaluateAgentPolicyGate(rb, pol, tampered);
   assert.equal(tn.decision, "DENY");
   assert.equal(tb.decision, "DENY");
   assert.ok(tn.violations.some((v) => v.code === "SESSION_DIGEST_TAMPERED"));
@@ -771,8 +772,8 @@ test("v2.0.0 [33/45] R-13: applyGateToSession emits deterministic SHA-256 hash-c
   const rollN = applyGateToSession(yestN, denyGate, "2026-12-25T00:00:00Z");
   const rollB = B.applyGateToSession(yestB, denyGate, "2026-12-25T00:00:00Z");
   assert.equal(rollN.sessionDigest, rollB.sessionDigest);
-  assert.equal(evaluateAgentPolicyGate(rn, {}, rollN).decision, "ALLOW");
-  assert.equal(B.evaluateAgentPolicyGate(rb, {}, rollB).decision, "ALLOW");
+  assert.equal(evaluateAgentPolicyGate(rn, pol, rollN).decision, "ALLOW");
+  assert.equal(B.evaluateAgentPolicyGate(rb, pol, rollB).decision, "ALLOW");
 });
 
 test("v2.0.0 [34/45] R-13: CLI parseCliArgs parses --strict on solscope tx", () => {
@@ -987,14 +988,14 @@ test("v2.0.0 [44/45] R-16: compactReportForMcp exposes executionVerdict in verdi
 // ================= v2.0.0 Version & Collateral Guard =================
 
 test("v2.0.0 [45/45] Uniform v2.0.0 release constants & DEFAULT_AGENT_POLICY schema parity", () => {
-  assert.equal(VERSION, "2.0.0");
+  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+  assert.equal(VERSION, pkg.version);
   assert.equal(DEFAULT_AGENT_POLICY.blockOpaqueDex, true);
+  assert.equal(DEFAULT_AGENT_POLICY.requireRecipientAllowlist, true);
   assert.equal(DEFAULT_AGENT_POLICY.maxUsdPerTx, 1000);
   assert.equal(DEFAULT_AGENT_POLICY.dailyUsdCap, 5000);
-  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "2.0.0");
   for (const file of ["README.md", "SKILL.md", ".env.example", "docs/index.html", "docs/deck.html", "docs/MAINNET_CASEBOOK.md", "public/index.html"]) {
     const txt = fs.readFileSync(path.resolve(file), "utf8");
-    assert.ok(txt.includes("2.0.0"), `${file} must reference 2.0.0`);
+    assert.ok(txt.includes(VERSION), `${file} must reference ${VERSION}`);
   }
 });

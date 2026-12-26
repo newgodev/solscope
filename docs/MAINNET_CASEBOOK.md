@@ -1,4 +1,4 @@
-# SolScope v2.0.0 — Live Solana Mainnet Forensic Casebook
+# SolScope v2.3.1 — Live Solana Mainnet Forensic Casebook
 
 All live captures below were executed against **Solana Mainnet-Beta** (`Dec 23–24, 2026`) using **zero paid API keys** (`node bin/solscope.js <MINT> --json` and the live browser scanner), alongside deterministic offline benchmark fixtures (`--mock`, `fixtures/*.csv`, and `fixtures/partner-contracts/*.json`) clearly separated below.
 

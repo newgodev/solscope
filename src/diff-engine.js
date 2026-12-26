@@ -111,7 +111,40 @@ export function diffReports(beforeReport, afterReport) {
   const added = namesAfter.filter((n) => !namesBefore.includes(n));
   const removed = namesBefore.filter((n) => !namesAfter.includes(n));
   for (const name of added) {
-    addRegression("extension-added", "medium", `Token-2022 extension ${name} was added.`, null, name);
+    const sev = (name === "PermanentDelegate" || name === "TransferHook" || name === "NonTransferable") ? "critical" : "medium";
+    addRegression("extension-added", sev, `Token-2022 extension ${name} was added.`, null, name);
+  }
+  // v2.3.1 JG09: Detect TransferHook programId swaps, PermanentDelegate rotation, DefaultAccountState Frozen flip, LP unlock, Cabal & Verdict regressions
+  const hookIdBefore = getHookProgramId(beforeReport);
+  const hookIdAfter = getHookProgramId(afterReport);
+  if (hookIdBefore !== hookIdAfter && hookIdAfter) {
+    addRegression("transfer-hook-program-changed", "critical", hookIdBefore ? `TransferHook program swapped (${hookIdBefore} -> ${hookIdAfter}).` : `TransferHook program activated (${hookIdAfter}).`, hookIdBefore, hookIdAfter);
+  }
+  const permBefore = beforeReport?.mint?.extensionSummary?.permanentDelegate ?? findExtension(beforeReport, "PermanentDelegate")?.data?.delegate ?? null;
+  const permAfter = afterReport?.mint?.extensionSummary?.permanentDelegate ?? findExtension(afterReport, "PermanentDelegate")?.data?.delegate ?? null;
+  if (permBefore !== permAfter && permAfter) {
+    addRegression("permanent-delegate-changed", "critical", permBefore ? `PermanentDelegate rotated (${permBefore} -> ${permAfter}).` : `PermanentDelegate enabled (${permAfter}).`, permBefore, permAfter);
+  }
+  const defStateBefore = beforeReport?.mint?.extensionSummary?.defaultAccountState ?? findExtension(beforeReport, "DefaultAccountState")?.data?.state ?? null;
+  const defStateAfter = afterReport?.mint?.extensionSummary?.defaultAccountState ?? findExtension(afterReport, "DefaultAccountState")?.data?.state ?? null;
+  if (defStateBefore !== "Frozen" && defStateAfter === "Frozen") {
+    addRegression("default-account-state-frozen", "critical", "DefaultAccountState changed to Frozen.", defStateBefore, defStateAfter);
+  }
+  const lpBefore = beforeReport?.lpSafety?.status || null;
+  const lpAfter = afterReport?.lpSafety?.status || null;
+  if ((lpBefore === "burned" || lpBefore === "locked") && (lpAfter === "unlocked" || lpAfter === "partial")) {
+    addRegression("lp-safety-degraded", "critical", `LP safety degraded from ${lpBefore} to ${lpAfter}.`, lpBefore, lpAfter);
+  }
+  const clBefore = beforeReport?.walletClusters?.verdict || null;
+  const clAfter = afterReport?.walletClusters?.verdict || null;
+  if (clBefore !== "CABAL_ALERT" && clAfter === "CABAL_ALERT") {
+    addRegression("cabal-alert-escalated", "critical", `Wallet cluster verdict escalated to CABAL_ALERT (from ${clBefore || "none"}).`, clBefore, clAfter);
+  }
+  const vOrder = { ALLOW: 0, LIMIT: 1, BLOCK: 2 };
+  const vBefore = beforeReport?.tradeTicket?.verdict || beforeReport?.executionVerdict || null;
+  const vAfter = afterReport?.tradeTicket?.verdict || afterReport?.executionVerdict || null;
+  if (vBefore && vAfter && vOrder[vAfter] > vOrder[vBefore]) {
+    addRegression("execution-verdict-worsened", vAfter === "BLOCK" ? "critical" : "medium", `Execution verdict worsened from ${vBefore} to ${vAfter}.`, vBefore, vAfter);
   }
 
   const feeBefore = transferFeeState(beforeReport);

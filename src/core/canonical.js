@@ -22,8 +22,19 @@ export function sha256Bytes(inputBytes) {
     data = new Uint8Array(inputBytes);
   } else if (ArrayBuffer.isView(inputBytes)) {
     data = new Uint8Array(inputBytes.buffer, inputBytes.byteOffset, inputBytes.byteLength);
-  } else if (Array.isArray(inputBytes) && inputBytes.every((b) => typeof b === "number" && Number.isInteger(b) && b >= 0 && b <= 255)) {
-    data = Uint8Array.from(inputBytes);
+  } else if (Array.isArray(inputBytes)) {
+    const arr = new Uint8Array(inputBytes.length);
+    for (let i = 0; i < inputBytes.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(inputBytes, i)) {
+        throw new TypeError("sha256Bytes byte array must not be sparse");
+      }
+      const b = inputBytes[i];
+      if (typeof b !== "number" || !Number.isInteger(b) || b < 0 || b > 255) {
+        throw new TypeError("sha256Bytes byte array elements must be integers in 0..255");
+      }
+      arr[i] = b;
+    }
+    data = arr;
   } else {
     throw new TypeError("sha256Bytes requires a Uint8Array, ArrayBuffer, ArrayBufferView, or byte array");
   }
@@ -108,6 +119,9 @@ const FORBIDDEN_CANON_KEYS = ["__proto__", "constructor", "prototype"];
 
 const AB_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get || null;
 const SAB_BYTE_LENGTH_GET = typeof SharedArrayBuffer !== "undefined" ? (Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")?.get || null) : null;
+const RE_SOURCE_GET = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")?.get || null;
+const URL_HREF_GET = typeof URL !== "undefined" ? (Object.getOwnPropertyDescriptor(URL.prototype, "href")?.get || null) : null;
+const WEAKREF_DEREF = typeof WeakRef !== "undefined" ? WeakRef.prototype.deref : null;
 
 function hasIntrinsicBrand(value, fn) {
   if (typeof fn !== "function") return false;
@@ -154,11 +168,22 @@ function isFastPlainObject(value) {
   if (!simpleProto) return false;
   if (typeof Symbol !== "undefined" && Symbol.toStringTag in value) return false;
   if (Object.prototype.toString.call(value) !== "[object Object]" || ArrayBuffer.isView(value)) return false;
-  // W5-16: Unconditional brand checks for prototype-strippable intrinsics (BigInt, Map, Set, ArrayBuffer, SharedArrayBuffer)
+  // W5-16 + v2.3.1 EX15: Unconditional non-mutating brand checks for ALL prototype-strippable intrinsics
   if (
     hasIntrinsicBrand(value, BigInt.prototype.valueOf) ||
+    hasIntrinsicBrand(value, Symbol.prototype.valueOf) ||
+    hasIntrinsicBrand(value, Number.prototype.valueOf) ||
+    hasIntrinsicBrand(value, String.prototype.valueOf) ||
+    hasIntrinsicBrand(value, Boolean.prototype.valueOf) ||
+    hasIntrinsicBrand(value, Date.prototype.getTime) ||
     hasIntrinsicBrand(value, Map.prototype.has) ||
     hasIntrinsicBrand(value, Set.prototype.has) ||
+    hasIntrinsicBrand(value, WeakMap.prototype.has) ||
+    hasIntrinsicBrand(value, WeakSet.prototype.has) ||
+    hasIntrinsicBrand(value, Promise.prototype.then) ||
+    (RE_SOURCE_GET && hasIntrinsicBrand(value, RE_SOURCE_GET)) ||
+    (URL_HREF_GET && hasIntrinsicBrand(value, URL_HREF_GET)) ||
+    (WEAKREF_DEREF && hasIntrinsicBrand(value, WEAKREF_DEREF)) ||
     hasIntrinsicBrand(value, AB_BYTE_LENGTH_GET) ||
     (SAB_BYTE_LENGTH_GET && hasIntrinsicBrand(value, SAB_BYTE_LENGTH_GET))
   ) {
@@ -167,7 +192,12 @@ function isFastPlainObject(value) {
   return true;
 }
 
-function canonicalJsonInner(value, ancestors) {
+const MAX_CANONICAL_DEPTH = 128;
+
+function canonicalJsonInner(value, ancestors, depth = 0) {
+  if (depth > MAX_CANONICAL_DEPTH) {
+    throw new RangeError(`canonicalJson max nesting depth (${MAX_CANONICAL_DEPTH}) exceeded`);
+  }
   if (value === null) return "null";
   if (value === undefined) throw new TypeError("Cannot canonicalize top-level undefined");
   if (typeof value === "boolean") return value ? "true" : "false";
@@ -196,7 +226,7 @@ function canonicalJsonInner(value, ancestors) {
         const parts = new Array(value.length);
         for (let i = 0; i < value.length; i++) {
           const el = value[i];
-          parts[i] = el === undefined ? "null" : canonicalJsonInner(el, ancestors);
+          parts[i] = el === undefined ? "null" : canonicalJsonInner(el, ancestors, depth + 1);
         }
         return "[" + parts.join(",") + "]";
       } finally {
@@ -208,30 +238,18 @@ function canonicalJsonInner(value, ancestors) {
       if (tag === "[object BigInt]" || hasIntrinsicBrand(value, BigInt.prototype.valueOf)) {
         throw new TypeError("Cannot canonicalize boxed BigInt");
       }
-      const isNonPlainIntrinsic =
-        value instanceof Date || hasIntrinsicBrand(value, Date.prototype.getTime) ||
-        value instanceof Map || hasIntrinsicBrand(value, Map.prototype.has) ||
-        value instanceof Set || hasIntrinsicBrand(value, Set.prototype.has) ||
-        value instanceof RegExp || hasIntrinsicBrand(value, RegExp.prototype.exec) ||
-        ArrayBuffer.isView(value) ||
-        value instanceof ArrayBuffer || hasIntrinsicBrand(value, AB_BYTE_LENGTH_GET) ||
-        (typeof SharedArrayBuffer !== "undefined" && (value instanceof SharedArrayBuffer || hasIntrinsicBrand(value, SAB_BYTE_LENGTH_GET))) ||
-        hasIntrinsicBrand(value, Number.prototype.valueOf) ||
-        hasIntrinsicBrand(value, String.prototype.valueOf) ||
-        hasIntrinsicBrand(value, Boolean.prototype.valueOf) ||
-        tag === "[object Number]" ||
-        tag === "[object String]" ||
-        tag === "[object Boolean]";
-      if (isNonPlainIntrinsic) {
-        throw new TypeError(`Cannot canonicalize non-plain object (${tag})`);
-      }
+      throw new TypeError(`Cannot canonicalize non-plain object (${tag})`);
     }
     ancestors.add(value);
     try {
-      const keys = Object.keys(value)
-        .filter((k) => value[k] !== undefined)
-        .sort();
-      return "{" + keys.map((k) => `${JSON.stringify(k)}:${canonicalJsonInner(value[k], ancestors)}`).join(",") + "}";
+      const keys = Object.keys(value).sort();
+      const pairs = [];
+      for (const k of keys) {
+        const v = value[k];
+        if (v === undefined) continue;
+        pairs.push(`${JSON.stringify(k)}:${canonicalJsonInner(v, ancestors, depth + 1)}`);
+      }
+      return "{" + pairs.join(",") + "}";
     } finally {
       ancestors.delete(value);
     }
@@ -241,26 +259,7 @@ function canonicalJsonInner(value, ancestors) {
 
 export function isPlainCanonicalObject(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  if (isFastPlainObject(value)) return true;
-  const tag = Object.prototype.toString.call(value);
-  if (
-    tag === "[object BigInt]" || hasIntrinsicBrand(value, BigInt.prototype.valueOf) ||
-    value instanceof Date || hasIntrinsicBrand(value, Date.prototype.getTime) ||
-    value instanceof Map || hasIntrinsicBrand(value, Map.prototype.has) ||
-    value instanceof Set || hasIntrinsicBrand(value, Set.prototype.has) ||
-    value instanceof RegExp || hasIntrinsicBrand(value, RegExp.prototype.exec) ||
-    value instanceof Error || tag === "[object Error]" ||
-    ArrayBuffer.isView(value) ||
-    value instanceof ArrayBuffer || hasIntrinsicBrand(value, AB_BYTE_LENGTH_GET) ||
-    (typeof SharedArrayBuffer !== "undefined" && (value instanceof SharedArrayBuffer || hasIntrinsicBrand(value, SAB_BYTE_LENGTH_GET))) ||
-    hasIntrinsicBrand(value, Number.prototype.valueOf) ||
-    hasIntrinsicBrand(value, String.prototype.valueOf) ||
-    hasIntrinsicBrand(value, Boolean.prototype.valueOf) ||
-    tag === "[object Number]" || tag === "[object String]" || tag === "[object Boolean]"
-  ) {
-    return false;
-  }
-  return tag === "[object Object]";
+  return isFastPlainObject(value);
 }
 
 export function canonicalJson(value) {

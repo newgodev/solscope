@@ -1,8 +1,9 @@
 // Pure isomorphic Solana Program & Upgrade Authority binary inspector (Node === Browser).
 // Zero Buffer / node:* dependencies. Closes V160-EV-17 (Browser executable & ProgramData owner checks).
 
-import { encodeBase58, isValidSolanaAddress } from "./base58.js";
+import { decodeBase58, encodeBase58, isValidSolanaAddress } from "./base58.js";
 import { decodeBase64Strict, readU32LE, readU64LE } from "./bytes.js";
+import { findProgramAddressSync, isOnEd25519Curve } from "./ed25519-curve.js";
 import { BPF_LOADER_UPGRADEABLE_PROGRAM_ID } from "./program-ids.js";
 
 export { BPF_LOADER_UPGRADEABLE_PROGRAM_ID };
@@ -155,7 +156,57 @@ export function decodeProgramDataAccount(base64OrBytes) {
   return out;
 }
 
-export async function inspectProgramCore(programId, { fetchAccount, rpcUrl } = {}) {
+export function decodeLoaderV4Account(base64OrBytes) {
+  const out = {
+    ok: false,
+    loaderType: "loader-v4",
+    lastDeploySlot: null,
+    authority: null,
+    statusCode: null,
+    status: null,
+    immutable: null,
+    isUpgradeable: null
+  };
+  const parsedU8 = toU8Safe(base64OrBytes);
+  if (!parsedU8.ok) { out.error = parsedU8.error; return out; }
+  const u8 = parsedU8.u8;
+  if (u8.length < 48) {
+    out.error = `LoaderV4 account truncated (${u8.length} bytes, expected >= 48)`;
+    return out;
+  }
+  const slot = Number(readU64LE(u8, 0));
+  const authority = encodeBase58(u8.subarray(8, 40));
+  const statusBig = readU64LE(u8, 40);
+  const statusCode = statusBig <= 2n ? Number(statusBig) : -1;
+  const statusNames = { 0: "Retracted", 1: "Deployed", 2: "Finalized" };
+  if (statusCode < 0) {
+    out.error = `Invalid LoaderV4 status value (${statusBig.toString()})`;
+    return out;
+  }
+  out.ok = true;
+  out.lastDeploySlot = slot;
+  out.authority = authority;
+  out.statusCode = statusCode;
+  out.status = statusNames[statusCode];
+  out.immutable = statusCode === 2;
+  out.isUpgradeable = statusCode !== 2;
+  return out;
+}
+
+export function verifyCanonicalProgramDataPda(programId, programDataAddress) {
+  if (!isValidSolanaAddress(programId) || !isValidSolanaAddress(programDataAddress)) {
+    return { ok: false, expected: null };
+  }
+  const expected = findProgramAddressSync([decodeBase58(programId)], BPF_LOADER_UPGRADEABLE_PROGRAM_ID).address;
+  return { ok: expected === programDataAddress, expected };
+}
+
+export function classifyAuthorityKind(authority) {
+  if (!authority || typeof authority !== "string" || !isValidSolanaAddress(authority)) return null;
+  return isOnEd25519Curve(authority) ? "eoa" : "pda";
+}
+
+export async function inspectProgramCore(programId, { fetchAccount, rpcUrl, verifyProgramDataPda = false, includeAuthorityKind = false } = {}) {
   const id = String(programId ?? "").trim();
   if (!isValidSolanaAddress(id)) {
     throw new Error(`Invalid Solana program address: "${id.slice(0, 64)}"`);
@@ -164,7 +215,7 @@ export async function inspectProgramCore(programId, { fetchAccount, rpcUrl } = {
     throw new TypeError("inspectProgramCore requires a fetchAccount transport function");
   }
   const rpcOpts = { rpcUrl };
-  const account = await fetchAccount(id, { ...rpcOpts, dataSlice: { offset: 0, length: 37 } });
+  const account = await fetchAccount(id, { ...rpcOpts, dataSlice: { offset: 0, length: 48 } });
   if (!account) {
     throw new Error(`Program account not found on Solana mainnet: ${id}`);
   }
@@ -194,6 +245,22 @@ export async function inspectProgramCore(programId, { fetchAccount, rpcUrl } = {
     return result;
   }
 
+  if (loaderType === "loader-v4") {
+    const v4 = decodeLoaderV4Account(extractAccountPayload(account));
+    if (!v4.ok) {
+      result.isUpgradeable = null;
+      result.error = v4.error;
+      return result;
+    }
+    result.lastDeploySlot = v4.lastDeploySlot;
+    result.upgradeAuthority = v4.immutable ? null : v4.authority;
+    result.upgradeAuthorityKind = result.upgradeAuthority ? (isOnEd25519Curve(result.upgradeAuthority) ? "eoa" : "pda") : null;
+    result.immutable = v4.immutable;
+    result.isUpgradeable = v4.isUpgradeable;
+    result.loaderV4Status = v4.status;
+    return result;
+  }
+
   if (loaderType !== "bpf-loader-upgradeable") {
     result.isUpgradeable = null;
     result.note = `Loader ${loaderType} (${result.owner}) is not decoded by SolScope; upgradeability unknown.`;
@@ -205,6 +272,22 @@ export async function inspectProgramCore(programId, { fetchAccount, rpcUrl } = {
     result.isUpgradeable = null;
     result.error = program.error;
     return result;
+  }
+  // JG01: Cryptographically cross-verify canonical ProgramData PDA against RPC MITM when enabled!
+  if (verifyProgramDataPda) {
+    try {
+      const pdaCheck = verifyCanonicalProgramDataPda(id, program.programDataAddress);
+      if (!pdaCheck.ok) {
+        result.programDataAddress = program.programDataAddress;
+        result.isUpgradeable = null;
+        result.error = `ProgramData PDA mismatch (account points to ${program.programDataAddress}, canonical PDA is ${pdaCheck.expected})`;
+        return result;
+      }
+    } catch (err) {
+      result.isUpgradeable = null;
+      result.error = `ProgramData PDA derivation failed: ${err.message}`;
+      return result;
+    }
   }
   result.programDataAddress = program.programDataAddress;
   result.isUpgradeable = null;
@@ -233,6 +316,9 @@ export async function inspectProgramCore(programId, { fetchAccount, rpcUrl } = {
   }
   result.lastDeploySlot = programData.lastDeploySlot;
   result.upgradeAuthority = programData.upgradeAuthority;
+  if (includeAuthorityKind) {
+    result.upgradeAuthorityKind = classifyAuthorityKind(programData.upgradeAuthority);
+  }
   result.immutable = programData.immutable;
   result.isUpgradeable = !programData.immutable;
   return result;

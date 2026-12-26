@@ -282,10 +282,13 @@ function decodeTlvExtension(typeId, payload, mintAddress = null) {
         }
         break;
       }
-      case 6: { // DefaultAccountState (1 byte: 0..2)
-        if (payload.length === 1 && payload[0] <= 2) {
+      case 6: { // DefaultAccountState (1 byte: 1=Initialized, 2=Frozen; 0=Uninitialized forbidden on Mint by spl-token-2022)
+        if (payload.length === 1 && (payload[0] === 1 || payload[0] === 2)) {
           const states = ["Uninitialized", "Initialized", "Frozen"];
           base.data = { state: states[payload[0]] };
+        } else if (payload.length === 1 && payload[0] === 0) {
+          base.decodeError = "Invalid DefaultAccountState=0 (Uninitialized forbidden on Mint by spl-token-2022)";
+          base.data = { state: "Uninitialized" };
         } else {
           base.decodeError = `Malformed DefaultAccountState payload (${payload.length}B)`;
           base.data = { rawByteLength: payload.length };
@@ -363,8 +366,8 @@ function decodeTlvExtension(typeId, payload, mintAddress = null) {
         }
         break;
       }
-      case 19: { // TokenMetadata (variable Borsh)
-        if (payload.length >= 68) {
+      case 19: { // TokenMetadata (variable Borsh: updateAuth 32 | mint 32 | name | symbol | uri | Vec<(String, String)>)
+        if (payload.length >= 76) {
           const updateAuthority = readOptionalPubkey32(payload, 0);
           const mint = encodeBase58(payload.subarray(32, 64));
           const n = readBorshString(payload, 64);
@@ -373,20 +376,53 @@ function decodeTlvExtension(typeId, payload, mintAddress = null) {
           const rawNameLen = String(n.value ?? "").length;
           const rawSymLen = String(s.value ?? "").length;
           const rawUriLen = String(u.value ?? "").length;
-          const borshTruncated = Boolean(n.truncated || s.truncated || u.truncated);
+          let borshTruncated = Boolean(n.truncated || s.truncated || u.truncated);
+          const additionalMetadata = [];
+          let addMetaErr = null;
+          if (!borshTruncated && u.nextOffset + 4 <= payload.length) {
+            const vecLen = readU32LE(payload, u.nextOffset);
+            let curOff = u.nextOffset + 4;
+            if (vecLen > 32) {
+              addMetaErr = `Excessive TokenMetadata additional_metadata count (${vecLen} > 32)`;
+            } else {
+              for (let ai = 0; ai < vecLen; ai++) {
+                const ak = readBorshString(payload, curOff);
+                const av = readBorshString(payload, ak.nextOffset);
+                curOff = av.nextOffset;
+                if (ak.truncated || av.truncated) {
+                  borshTruncated = true;
+                  break;
+                }
+                additionalMetadata.push([cleanMetaStr(ak.value, 64), cleanMetaStr(av.value, 128)]);
+              }
+              if (!borshTruncated && curOff < payload.length && hasNonZeroByte(payload, curOff, payload.length)) {
+                addMetaErr = `Trailing non-zero bytes after TokenMetadata additional_metadata (${payload.length - curOff}B)`;
+              }
+            }
+          } else if (!borshTruncated && u.nextOffset < payload.length && hasNonZeroByte(payload, u.nextOffset, payload.length)) {
+            borshTruncated = true;
+          }
           if (borshTruncated) {
             base.decodeError = `Truncated Borsh string inside TokenMetadata (${payload.length}B)`;
+          } else if (addMetaErr) {
+            base.decodeError = addMetaErr;
+          } else if (mintAddress && mintAddress !== "UnknownMint11111111111111111111111111111111" && mint !== mintAddress) {
+            base.decodeError = `TokenMetadata mint mismatch (${mint} != ${mintAddress})`;
           }
+          const rawCleanUri = cleanMetaStr(u.value, 256);
+          const safeUri = (rawCleanUri && /^(?:https?:\/\/|ipfs:\/\/|ar:\/\/|arweave:\/\/)/i.test(rawCleanUri)) ? rawCleanUri : (rawCleanUri ? "" : "");
           base.data = {
             updateAuthority,
             mint,
             name: cleanMetaStr(n.value, 64),
             symbol: cleanMetaStr(s.value, 24),
-            uri: cleanMetaStr(u.value, 256),
+            uri: safeUri,
+            ...(rawCleanUri && !safeUri ? { unsafeUriBlocked: true } : {}),
+            ...(additionalMetadata.length > 0 ? { additionalMetadata } : {}),
             truncated: borshTruncated || rawNameLen > 64 || rawSymLen > 24 || rawUriLen > 256
           };
         } else {
-          base.decodeError = `Truncated TokenMetadata payload (${payload.length}B < 68B)`;
+          base.decodeError = `Truncated TokenMetadata payload (${payload.length}B < 76B)`;
           base.data = { rawByteLength: payload.length, truncated: true };
         }
         break;

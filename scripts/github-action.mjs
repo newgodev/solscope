@@ -11,6 +11,7 @@ import {
   evaluatePolicy,
   formatAnnotationsReport,
   formatBatchAnnotations,
+  formatBatchSarifReport,
   formatMarkdownReport,
   formatSarifReport,
   getPolicyPreset,
@@ -134,7 +135,8 @@ export async function runGithubAction(env = process.env, deps = {}) {
         await appendFile(summaryPath, formatBatchMarkdown(batch) + "\n", "utf8");
       }
       if (sarifFile) {
-        emit("::warning title=SolScope Action::SARIF output requires a single mint; skipping sarif-file for batch");
+        await mkdir(dirname(resolve(sarifFile)), { recursive: true });
+        await writeFile(sarifFile, JSON.stringify(formatBatchSarifReport(batch, { policyUri: policyFile || "solscope.policy.json" }), null, 2) + "\n", "utf8");
       }
     }
 

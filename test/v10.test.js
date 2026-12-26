@@ -55,7 +55,7 @@ test("v1.0 tx-firewall: clears legitimate small SOL transfer + Memo -> SAFE", as
   assert.equal(rep.allowSign, true);
   assert.equal(rep.riskScore, 0);
   assert.equal(rep.findings.length, 0);
-  assert.equal(rep.instructionCount, 2);
+  assert.equal(rep.instructionCount, 1);
 });
 
 test("v1.0 CLI `solscope tx`, MCP #7 `solscope_inspect_tx`, and HTTP `/api/tx` E2E", async () => {

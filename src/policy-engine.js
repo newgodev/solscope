@@ -952,6 +952,13 @@ const SARIF_LEVEL_BY_SEVERITY = Object.freeze(Object.assign(Object.create(null),
   low: "note",
   info: "note"
 }));
+const SARIF_SEC_SEV_BY_SEVERITY = Object.freeze(Object.assign(Object.create(null), {
+  critical: "9.0",
+  high: "7.5",
+  medium: "5.0",
+  low: "3.0",
+  info: "1.0"
+}));
 
 const POLICY_RULE_DESCRIPTIONS = Object.freeze({
   maxRiskScore: "Risk score exceeds the policy maximum",
@@ -979,15 +986,16 @@ function sarifIdPart(value, fallback = "unknown") {
  * Build a SARIF 2.1.0 log: one result per active risk factor (points > 0) plus one per policy violation.
  * Every emitted ruleId has exactly one entry in tool.driver.rules.
  */
-export function formatSarifReport(report, policyResult) {
+export function formatSarifReport(report, policyResult, { policyUri = "solscope.policy.json" } = {}) {
   const mintAddress = sanitizeUntrustedText(getMintAddress(report) ?? "unknown-mint", 80) || "unknown-mint";
+  const safeUri = sanitizeUntrustedText(String(policyUri || "solscope.policy.json"), 256) || "solscope.policy.json";
   const rules = [];
   const ruleIndexById = new Map();
   const results = [];
 
   const location = {
     physicalLocation: {
-      artifactLocation: { uri: "solscope.policy.json" },
+      artifactLocation: { uri: safeUri },
       region: { startLine: 1 }
     },
     logicalLocations: [
@@ -1005,10 +1013,16 @@ export function formatSarifReport(report, policyResult) {
     const safeProps = deepSanitizeJsonStrings(properties, { maxStringLen: 256 });
     if (!ruleIndexById.has(ruleId)) {
       ruleIndexById.set(ruleId, rules.length);
+      const sevStr = typeof properties?.severity === "string" ? properties.severity.trim().toLowerCase() : (level === "error" ? "high" : level === "warning" ? "medium" : "low");
+      const secScore = SARIF_SEC_SEV_BY_SEVERITY[sevStr] || "5.0";
       rules.push({
         id: ruleId,
         shortDescription: { text: safeDesc },
-        defaultConfiguration: { level }
+        defaultConfiguration: { level },
+        properties: {
+          "security-severity": secScore,
+          tags: ["security", "solana", "token-2022"]
+        }
       });
     }
     results.push({
@@ -1079,5 +1093,61 @@ export function formatSarifReport(report, policyResult) {
         }
       }
     ]
+  };
+}
+
+/**
+ * Build a multi-mint SARIF 2.1.0 log for CI tokenlist/batch audits (GitHub Advanced Security Code Scanning).
+ */
+export function formatBatchSarifReport(batch, { policyUri = "solscope.policy.json" } = {}) {
+  const rules = [];
+  const ruleIndexById = new Map();
+  const results = [];
+  const safeUri = sanitizeUntrustedText(String(policyUri || "solscope.policy.json"), 256) || "solscope.policy.json";
+  for (const item of batch?.results || []) {
+    if (item && item.ok && item.report) {
+      const single = formatSarifReport(item.report, item.policy ?? null, { policyUri: safeUri });
+      const run = single.runs?.[0];
+      for (const rule of run?.tool?.driver?.rules || []) {
+        if (!ruleIndexById.has(rule.id)) {
+          ruleIndexById.set(rule.id, rules.length);
+          rules.push(rule);
+        }
+      }
+      for (const res of run?.results || []) {
+        results.push({ ...res, ruleIndex: ruleIndexById.get(res.ruleId) ?? 0 });
+      }
+    } else if (item) {
+      const ruleId = "solscope/inspection-failed";
+      if (!ruleIndexById.has(ruleId)) {
+        ruleIndexById.set(ruleId, rules.length);
+        rules.push({
+          id: ruleId,
+          shortDescription: { text: "SolScope token inspection failed (fail-closed)" },
+          defaultConfiguration: { level: "error" },
+          properties: { "security-severity": "7.5", tags: ["security", "solana"] }
+        });
+      }
+      const mintLabel = sanitizeUntrustedText(String(item.mint || item.target || "unknown-mint"), 80) || "unknown-mint";
+      results.push({
+        ruleId,
+        ruleIndex: ruleIndexById.get(ruleId),
+        level: "error",
+        message: { text: sanitizeUntrustedText(`${mintLabel}: ${item.error || "Inspection failed"}`, 512) },
+        partialFingerprints: { primaryLocationLineHash: `${mintLabel}:${ruleId}` },
+        locations: [{ physicalLocation: { artifactLocation: { uri: safeUri }, region: { startLine: 1 } }, logicalLocations: [{ name: mintLabel, fullyQualifiedName: `solana:mainnet:${mintLabel}`, kind: "resource" }] }],
+        properties: { kind: "inspection-error" }
+      });
+    }
+  }
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [{
+      tool: { driver: { name: "SolScope", version: VERSION, informationUri: INFORMATION_URI, rules } },
+      automationDetails: { id: "solscope/batch" },
+      results,
+      properties: { totalMints: (batch?.results || []).length, allPassed: Boolean(batch?.allPassed) }
+    }]
   };
 }

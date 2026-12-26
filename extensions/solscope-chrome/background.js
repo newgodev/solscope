@@ -1,4 +1,4 @@
-// SolScope v2.2.0 Chrome Extension MV3 Service Worker
+// SolScope v2.3.1 Chrome Extension MV3 Service Worker
 // Flagship Sider-Style Persistent Side Panel + 0ms Tab-Focus Sync + Zero-Drift Trade Ticket Bottom Line
 import "./lib/live-core.js";
 
@@ -11,6 +11,7 @@ const RPC_ENDPOINTS = [
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const WSOL_MINT = "So11111111111111111111111111111111111111112";
 const CACHE = new Map();
+const PAIR_TO_MINT_CACHE = new Map();
 const CACHE_TTL_MS = 45_000;
 const RECENT_HISTORY = [];
 const MAX_HISTORY = 8;
@@ -26,7 +27,14 @@ function configureSidePanelBehavior() {
 }
 
 configureSidePanelBehavior();
-if (chrome.runtime?.onInstalled) chrome.runtime.onInstalled.addListener(configureSidePanelBehavior);
+if (chrome.runtime?.onInstalled) {
+  chrome.runtime.onInstalled.addListener((details) => {
+    configureSidePanelBehavior();
+    if (details && details.reason === "install") {
+      try { chrome.tabs?.create?.({ url: "https://solanasolscope.com/?installed=ext" }); } catch {}
+    }
+  });
+}
 if (chrome.runtime?.onStartup) chrome.runtime.onStartup.addListener(configureSidePanelBehavior);
 
 function recordHistory(res) {
@@ -146,6 +154,8 @@ async function resolvePairToMint(pairOrMint) {
     if ((owner === Core.TOKEN_PROGRAM_ID || owner === Core.TOKEN_2022_PROGRAM_ID) && typeof rawB64 === "string") {
       const rawBytes = decodeB64(rawB64);
       if (isValidMintAccountLayout(rawBytes, owner)) {
+        PAIR_TO_MINT_CACHE.set(clean, resolvedMint);
+        if (PAIR_TO_MINT_CACHE.size > 200) PAIR_TO_MINT_CACHE.delete(PAIR_TO_MINT_CACHE.keys().next().value);
         return { mint: resolvedMint, accountInfo: info, rawBytes };
       }
     }
@@ -259,7 +269,7 @@ async function inspectTransferHookExt(hookId, mint) {
 
 async function buildHolders1Hop(mintInfo, largestRes, rcRes) {
   const supplyBig = BigInt(mintInfo.supplyRaw || "0");
-  const largest = Array.isArray(largestRes?.value) ? largestRes.value.slice(0, 12) : [];
+  const largest = Array.isArray(largestRes?.value) ? largestRes.value.slice(0, 20) : [];
   const verifiedSet = new Set(Object.keys(Core.VERIFIED_PROTOCOL_REGISTRY?.signerPdas || {}));
   const knownMap = rcRes?.knownAccounts || {};
 
@@ -281,13 +291,13 @@ async function buildHolders1Hop(mintInfo, largestRes, rcRes) {
         }
       } catch {}
     }
-    rows = largest.slice(0, 10).map((a) => {
+    rows = largest.slice(0, 20).map((a) => {
       const amtBig = BigInt(a.amount || "0");
       const pct = Math.min(100, Number((amtBig * 10000n) / supplyBig) / 100);
       return { address: a.address, owner: ownerByTa.get(a.address) || null, pct };
     });
   } else if (Array.isArray(rcRes?.topHolders) && rcRes.topHolders.length > 0) {
-    rows = rcRes.topHolders.slice(0, 10).map((h) => ({
+    rows = rcRes.topHolders.slice(0, 50).map((h) => ({
       address: h.address || null,
       owner: h.owner || null,
       pct: Math.max(0, Math.min(100, Number(h.pct || 0))),
@@ -300,14 +310,22 @@ async function buildHolders1Hop(mintInfo, largestRes, rcRes) {
   }
 
   let top10 = 0;
+  let top20 = 0;
+  let top25 = 0;
+  let top50 = 0;
   let verifiedVaultPct = 0;
   let verifiedVaultCount = 0;
   let unverifiedPdaPct = 0;
   const byOwner = new Map();
+  const topHoldersOut = [];
 
-  for (const r of rows) {
+  for (let idx = 0; idx < rows.length; idx++) {
+    const r = rows[idx];
     const pct = Number.isFinite(r.pct) && r.pct >= 0 ? r.pct : 0;
-    top10 += pct;
+    if (idx < 10) top10 += pct;
+    if (idx < 20) top20 += pct;
+    if (idx < 25) top25 += pct;
+    top50 += pct;
     const owner = r.owner;
     const hasOwner = typeof owner === "string" && BASE58_RE.test(owner);
     const isOffCurve = hasOwner ? !Core.isOnEd25519CurveBrowser(owner) : false;
@@ -315,13 +333,14 @@ async function buildHolders1Hop(mintInfo, largestRes, rcRes) {
     const isTeam = /founder|team|dev|insider|deployer|marketing|advisor/i.test(`${ka.name || ""} ${ka.type || ""}`);
     const isVerifiedPda = !r.cancelable && !isTeam && isOffCurve && (verifiedSet.has(owner) || (r.address && verifiedSet.has(r.address)));
     if (isVerifiedPda) {
-      verifiedVaultPct += pct;
+      if (idx < 10) verifiedVaultPct += pct;
       verifiedVaultCount += 1;
     } else {
-      if (isOffCurve) unverifiedPdaPct += pct;
+      if (isOffCurve && idx < 10) unverifiedPdaPct += pct;
       const key = owner || r.address;
       if (key) byOwner.set(key, (byOwner.get(key) || 0) + pct);
     }
+    topHoldersOut.push({ rank: idx + 1, address: r.address, owner: r.owner, pct, ownerType: isVerifiedPda ? "verified-protocol-pda" : "account" });
   }
 
   const r2 = (v) => Math.round(Math.min(100, Math.max(0, v)) * 100) / 100;
@@ -330,11 +349,16 @@ async function buildHolders1Hop(mintInfo, largestRes, rcRes) {
 
   return {
     top10Pct: r2(top10),
+    top20Pct: rows.length >= 15 ? r2(top20) : null,
+    top25Pct: rows.length >= 25 ? r2(top25) : null,
+    top50Pct: rows.length >= 30 ? r2(top50) : null,
+    inspectedHolderCount: rows.length,
     effectiveTop10Pct: r2(top10 - verifiedVaultPct),
     ownerTop10Pct,
     verifiedProtocolVaultCount: verifiedVaultCount,
     verifiedProtocolVaultPct: r2(verifiedVaultPct),
     unverifiedPdaPct: r2(unverifiedPdaPct),
+    topHolders: topHoldersOut,
     sourceLabel: "solana-rpc:1hop-owner-pda"
   };
 }
@@ -384,7 +408,7 @@ async function auditMintLive(rawInput, opts = {}) {
         majorTopPoolAgeDays: dexSum.majorTopPoolAgeDays,
         topPools: normPairs.slice(0, 8)
       }
-    : { poolCount: null, totalLiquidityUsd: null, topPoolLiquidityUsd: null, totalVolume24hUsd: null };
+    : { poolCount: null, totalLiquidityUsd: null, topPoolLiquidityUsd: null, totalVolume24hUsd: null, topPools: [] };
 
   const [holders, jupiterMeta, transferHookProgram] = await Promise.all([
     buildHolders1Hop(mintInfo, largestRes, rcRes),
@@ -402,9 +426,9 @@ async function auditMintLive(rawInput, opts = {}) {
   const lpSafety = lpMarketRes?.lpSafety || null;
 
   const feeCeil = Core.feeCeilingBps(mintInfo);
-  const feeBps = Number(feeCeil?.ceiling || 0);
+  const activeFeeBps = Number(feeCeil?.feeNow ?? mintInfo.extensionSummary?.transferFeeBps ?? 0);
   const jupStatus = (q1k.available || q10k.available) ? "live" : "unavailable";
-  const slippage = Core.buildBrowserSlippage(pools.topPoolLiquidityUsd || 0, feeBps, { status: jupStatus, rows: [q1k, q10k] }, 25);
+  const slippage = Core.buildBrowserSlippage(pools.topPoolLiquidityUsd || 0, activeFeeBps, { status: jupStatus, rows: [q1k, q10k] }, 25);
   const slipMetrics = Core.evaluateSlippageMetrics(slippage);
 
   const risk = Core.computeExecutionRisk({
@@ -414,14 +438,18 @@ async function auditMintLive(rawInput, opts = {}) {
     risk, mintInfo, transferHookProgram, lpSafety, pools, holders, slippage, jupiterMeta
   });
 
-  // Compute exact zero-drift plain-English bottomLine straight from Core.buildTradeTicket!
+  // Compute exact zero-drift plain-English bottomLine & semantic cells straight from Core.buildTradeTicket!
   let bottomLine = "";
+  let ticketDrain = null;
   try {
     if (typeof Core.buildTradeTicket === "function") {
       const ticket = Core.buildTradeTicket({
         mint: mintInfo, risk, verdict, pools, holders, slippage, lpSafety, jupiterMeta, transferHookProgram
       });
       if (ticket && typeof ticket.bottomLine === "string") bottomLine = ticket.bottomLine;
+      if (ticket && ticket.drain && typeof ticket.drain === "object") {
+        ticketDrain = { value: ticket.drain.value || "", status: ticket.drain.status || "unknown", detail: ticket.drain.detail || "" };
+      }
     }
   } catch {}
 
@@ -448,8 +476,11 @@ async function auditMintLive(rawInput, opts = {}) {
     tier: risk.tier,
     verdict: verdict.verdict,
     bottomLine,
+    ticketDrain,
     hardBlocks: verdict.hardBlocks,
     limitReasons: verdict.limitReasons,
+    tokenAgeDays: pools.tokenAgeDays ?? null,
+    jupiterVerified: Boolean(jupiterMeta?.isVerified),
     topPoolLiquidityUsd: pools.topPoolLiquidityUsd,
     totalLiquidityUsd: pools.totalLiquidityUsd,
     totalVolume24hUsd: pools.totalVolume24hUsd,
@@ -457,6 +488,8 @@ async function auditMintLive(rawInput, opts = {}) {
     effective10kBps: risk.effective10kRoundTripBps ?? slipMetrics.effective10kRoundTripBps,
     lpStatus: lpSafety?.status || "unknown",
     top10Pct: holders.ownerTop10Pct ?? holders.effectiveTop10Pct ?? holders.top10Pct,
+    top20Pct: holders.top20Pct ?? null,
+    top25Pct: holders.top25Pct ?? null,
     topFactors: (risk.factors || []).filter((f) => f.points > 0 || f.severity === "high" || f.severity === "critical").slice(0, 6).map((f) => ({ id: f.id, severity: f.severity, points: f.points, title: f.title })),
     fullReportUrl: `https://solanasolscope.com/?mint=${encodeURIComponent(mint)}`,
     sourceHost: typeof opts.sourceHost === "string" ? opts.sourceHost.slice(0, 64) : null,
@@ -491,19 +524,7 @@ function buildDemoDrainerBase64() {
 }
 
 function buildDemoSafeBase64() {
-  const payer = Core.decodeBase58("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
-  const dest = Core.decodeBase58("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin");
-  const sysProg = Core.decodeBase58(Core.SYSTEM_PROGRAM_ID);
-  // SystemProgram::Transfer (opcode 2 LE u32, lamports = 10_000_000 = 0.01 SOL LE u64)
-  const ixData = new Uint8Array(12);
-  ixData[0] = 2;
-  let lam = 10000000n;
-  for (let i = 0; i < 8; i++) { ixData[4 + i] = Number((lam >> BigInt(i * 8)) & 0xffn); }
-  return Core.bytesToB64(concatBytes([
-    new Uint8Array([1]), new Uint8Array(64), new Uint8Array([1, 0, 1]), new Uint8Array([3]),
-    payer, dest, sysProg, new Uint8Array(32), new Uint8Array([1]),
-    new Uint8Array([2, 2, 0, 1, ixData.length]), ixData
-  ]));
+  return Core.buildSyntheticTransactionBase64("safe");
 }
 
 function inspectTxLocal(rawBase64) {
@@ -525,7 +546,9 @@ function inspectTxLocal(rawBase64) {
     policyDecision: gate.decision,
     policyViolations: (gate.violations || []).map((v) => ({ code: v.code, message: v.message })),
     policyWarnings: (gate.warnings || []).map((w) => ({ code: w.code, message: w.message })),
-    findings: (report.findings || []).map((f) => ({ id: f.id, severity: f.severity, title: f.title, detail: f.detail })),
+    txSolOut: gate.txSolOut ?? 0,
+    staticOnly: true,
+    findings: (report.findings || []).map((f) => ({ id: f.id, code: f.code || null, severity: f.severity, title: f.title, detail: f.detail })),
     firewallDigest: report.firewallDigest,
     policyDigest: gate.policyDigest
   };
@@ -594,7 +617,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return false;
     }
     const clean = msg.input.trim();
-    const cached = CACHE.get(clean);
+    const resolvedCachedMint = PAIR_TO_MINT_CACHE.get(clean) || clean;
+    const cached = CACHE.get(resolvedCachedMint);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS * 4) {
       const enriched = { ...cached.result, sourceHost: verifiedHost };
       recordHistory(enriched);

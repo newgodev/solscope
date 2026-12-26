@@ -59,7 +59,13 @@ export function parseCsvWithHeaders(csvText, opts = {}) {
   const o = opts && typeof opts === "object" && !Array.isArray(opts) ? opts : {};
   const maxRows = o.maxRows === undefined ? 5_000 : o.maxRows;
   const maxColumns = o.maxColumns === undefined ? CSV_AUDIT_LIMITS.maxColumns : o.maxColumns;
+  const maxInputBytes = o.maxInputBytes === undefined ? 2 * 1024 * 1024 : o.maxInputBytes;
+  const maxFieldLength = o.maxFieldLength === undefined ? 16_384 : o.maxFieldLength;
+  const maxPhysicalLines = Math.max(maxRows * 4 + 256, 20_000);
   const deadlineMs = typeof o.deadlineMs === "number" && Number.isFinite(o.deadlineMs) ? o.deadlineMs : null;
+  if (csvText.length > maxInputBytes) {
+    throw new CsvAuditLimitError("CSV_MAX_BYTES_EXCEEDED", `CSV input (${csvText.length} chars) exceeds ${maxInputBytes}B limit`);
+  }
   if (typeof maxRows !== "number" || !Number.isInteger(maxRows) || maxRows < 0 || maxRows > 100_000) {
     throw new CsvAuditInputError("INVALID_MAX_ROWS", "maxRows must be a finite integer in [0, 100000]");
   }
@@ -73,6 +79,7 @@ export function parseCsvWithHeaders(csvText, opts = {}) {
   let inQuotes = false;
   let afterClosingQuote = false;
   let wasQuoted = false;
+  let physicalLines = 1;
   const s = csvText.startsWith("\ufeff") ? csvText.slice(1) : csvText;
   for (let i = 0; i < s.length; i++) {
     if ((i & 4095) === 0 && deadlineMs !== null && Date.now() > deadlineMs) {
@@ -85,6 +92,9 @@ export function parseCsvWithHeaders(csvText, opts = {}) {
         else { inQuotes = false; afterClosingQuote = true; }
       } else {
         field += ch;
+        if (field.length > maxFieldLength) {
+          throw new CsvAuditLimitError("CSV_MAX_FIELD_EXCEEDED", `CSV field exceeds max ${maxFieldLength} characters`);
+        }
       }
     } else if (afterClosingQuote) {
       if (ch === ",") {
@@ -98,6 +108,9 @@ export function parseCsvWithHeaders(csvText, opts = {}) {
         }
       } else if (ch === "\n" || ch === "\r") {
         if (ch === "\r" && s[i + 1] === "\n") i++;
+        if (++physicalLines > maxPhysicalLines) {
+          throw new CsvAuditLimitError("CSV_MAX_ROWS_EXCEEDED", `CSV exceeds max ${maxPhysicalLines} physical lines`);
+        }
         cur.push(field.trim());
         field = "";
         fieldHasNonWs = false;
@@ -123,6 +136,8 @@ export function parseCsvWithHeaders(csvText, opts = {}) {
       fieldHasNonWs = false;
       inQuotes = true;
       wasQuoted = true;
+    } else if (ch === "\"") {
+      throw new CsvAuditInputError("CSV_MALFORMED_QUOTE", "Unexpected double quote inside unquoted CSV field");
     } else if (ch === ",") {
       cur.push(field.trim());
       field = "";
@@ -133,6 +148,9 @@ export function parseCsvWithHeaders(csvText, opts = {}) {
       }
     } else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && s[i + 1] === "\n") i++;
+      if (++physicalLines > maxPhysicalLines) {
+        throw new CsvAuditLimitError("CSV_MAX_ROWS_EXCEEDED", `CSV exceeds max ${maxPhysicalLines} physical lines`);
+      }
       cur.push(field.trim());
       field = "";
       fieldHasNonWs = false;
@@ -152,6 +170,9 @@ export function parseCsvWithHeaders(csvText, opts = {}) {
         fieldHasNonWs = true;
       }
       field += ch;
+      if (field.length > maxFieldLength) {
+        throw new CsvAuditLimitError("CSV_MAX_FIELD_EXCEEDED", `CSV field exceeds max ${maxFieldLength} characters`);
+      }
     }
   }
   if (inQuotes) {
@@ -361,6 +382,12 @@ export function auditAlertSignalsCsv(opts = {}) {
     throw new CsvAuditInputError("INVALID_TRADES_CSV_TYPE", "tradesCsv must be a string");
   }
   const tradesStr = tradesCsv || "";
+  if (signalsCsv.length + tradesStr.length > CSV_AUDIT_LIMITS.maxInputBytes) {
+    throw new CsvAuditLimitError(
+      "CSV_MAX_BYTES_EXCEEDED",
+      `CSV payload (${signalsCsv.length + tradesStr.length} chars) exceeds ${CSV_AUDIT_LIMITS.maxInputBytes}B limit`
+    );
+  }
   const totalBytes = utf8Encode(signalsCsv).length + utf8Encode(tradesStr).length;
   if (totalBytes > CSV_AUDIT_LIMITS.maxInputBytes) {
     throw new CsvAuditLimitError(
@@ -412,7 +439,7 @@ export function auditAlertSignalsCsv(opts = {}) {
     if (s.length > MAX_ID_LEN) {
       throw new CsvAuditLimitError("CSV_IDENTIFIER_TOO_LONG", `${label} exceeds max ${MAX_ID_LEN} characters`);
     }
-    return s.replace(/[\x00-\x1f\x7f]/g, "");
+    return s.replace(/[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim();
   };
   for (const r of trades) {
     const wallet = cleanIdent(r.wallet || r.trader || r.address || "", "wallet");
@@ -444,7 +471,7 @@ export function auditAlertSignalsCsv(opts = {}) {
   const parsedSignals = [];
   for (let i = 0; i < signals.length; i++) {
     const r = signals[i];
-    const token = cleanIdent(r.token || r.mint || r.symbol || `ROW_${i + 1}`, "token");
+    const token = cleanIdent(r.token || r.mint || r.symbol || "", "token") || `ROW_${i + 1}`;
     const rawAlertTs = firstNonEmpty(r.alert_ts, r.timestamp, r.ts, r.time);
     const ts = parseTimestampSec(rawAlertTs);
     const hasInvalidTs = rawAlertTs !== undefined && rawAlertTs !== null && String(rawAlertTs).trim() !== "" && ts === null;
@@ -475,7 +502,7 @@ export function auditAlertSignalsCsv(opts = {}) {
     const minWallets = Number.isInteger(rawMinW) && rawMinW > 0 && rawMinW <= CSV_AUDIT_LIMITS.maxUniqueWallets ? rawMinW : 0;
     parsedSignals.push({
       index: i + 1,
-      id: r.alert_id || r.id || `alert_${i + 1}`,
+      id: cleanIdent(r.alert_id || r.id || "", "alert_id") || `alert_${i + 1}`,
       token,
       ts,
       hasInvalidTs,

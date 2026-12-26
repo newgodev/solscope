@@ -28,6 +28,10 @@ export const MEV_TIP_PROGRAMS = new Set([
 ]);
 
 export const BPF_LOADER_UPGRADEABLE_PROGRAM_ID = "BPFLoaderUpgradeab1e11111111111111111111111";
+export const BPF_LOADER_2_PROGRAM_ID = "BPFLoader2111111111111111111111111111111111";
+export const BPF_LOADER_V4_PROGRAM_ID = "LoaderV411111111111111111111111111111111111";
+export const VOTE_PROGRAM_ID = "Vote111111111111111111111111111111111111111";
+export const ADDRESS_LOOKUP_TABLE_PROGRAM_ID = "AddressLookupTab1e1111111111111111111111111";
 
 // All 20 protocol addresses verified live on Solana Mainnet (Epoch 1110) — single shared source for Node & Browser
 export const VERIFIED_PROTOCOL_REGISTRY = Object.freeze({

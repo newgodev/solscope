@@ -225,9 +225,12 @@ export function toUnifiedMintInfo(bm, mint) {
     let nextSummary = u.extensionSummary;
     let nextExtensions = u.extensions;
     if (isRealEffMint && effMint !== u.mint) {
-      if (Array.isArray(u.extensions) && u.extensions.some((e) => e && (e.typeId === 21 || e.typeId === 23))) {
+      if (Array.isArray(u.extensions) && u.extensions.some((e) => e && (e.typeId === 19 || e.typeId === 21 || e.typeId === 23))) {
         nextExtensions = u.extensions.map((e) => {
           if (!e || e.decodeError || !e.data) return e;
+          if (e.typeId === 19 && e.data.mint && e.data.mint !== effMint) {
+            return { ...e, decodeError: `TokenMetadata mint mismatch (${e.data.mint} != ${effMint})` };
+          }
           if (e.typeId === 21 && e.data.mint && e.data.mint !== effMint) {
             return { ...e, decodeError: `TokenGroup mint mismatch (${e.data.mint} != ${effMint})` };
           }
@@ -430,7 +433,9 @@ export function buildBrowserSlippage(topPoolLiquidityUsd, transferFeeBps = 0, ju
 }
 
 export function decodeTxBrowser(b64) {
-  const raw = typeof b64 === "string" ? decodeBase64Strict(b64) : (b64 instanceof Uint8Array ? b64 : new Uint8Array(0));
+  const raw = typeof b64 === "string"
+    ? decodeBase64Strict(b64)
+    : ((ArrayBuffer.isView(b64) && b64.BYTES_PER_ELEMENT === 1) ? new Uint8Array(b64.buffer, b64.byteOffset, b64.byteLength) : new Uint8Array(0));
   return decodeSolanaTransactionBytes(raw);
 }
 

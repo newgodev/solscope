@@ -9,6 +9,7 @@ import { VERSION } from "./version.js";
 const BIRDEYE_BASE = "https://public-api.birdeye.so";
 const CACHE_TTL_MS = 30_000;
 const responseCache = new Map();
+const inFlight = new Map();
 
 export function getBirdeyeApiKey() {
   const k = process.env.BIRDEYE_API_KEY;
@@ -39,10 +40,12 @@ async function birdeyeGet(pathWithQuery, { apiKey = getBirdeyeApiKey(), chain = 
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
     return { ...hit.val, fromCache: true };
   }
+  if (fetchImpl === fetch && inFlight.has(cacheKey)) { return await inFlight.get(cacheKey); }
+  const execFetch = async () => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(`${BIRDEYE_BASE}${pathWithQuery}`, {
+    let res = await fetchImpl(`${BIRDEYE_BASE}${pathWithQuery}`, {
       method: "GET",
       headers: {
         Accept: "application/json",
@@ -52,9 +55,25 @@ async function birdeyeGet(pathWithQuery, { apiKey = getBirdeyeApiKey(), chain = 
       },
       signal: controller.signal
     });
+    if (res.status === 429 && fetchImpl === fetch) {
+      const raSec = Number(res.headers?.get?.("retry-after"));
+      const waitMs = Number.isFinite(raSec) && raSec > 0 ? Math.min(1500, raSec * 1000) : 350;
+      await new Promise((r) => setTimeout(r, waitMs));
+      res = await fetchImpl(`${BIRDEYE_BASE}${pathWithQuery}`, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "X-API-KEY": cleanKey,
+          "x-chain": chain,
+          "User-Agent": `SolScope/${VERSION}`
+        },
+        signal: controller.signal
+      });
+    }
     const latencyMs = Date.now() - t0;
     if (!res.ok) {
-      return { ok: false, data: null, status: res.status, reason: `HTTP ${res.status}`, source: "birdeye", endpoint, fetchedAt, latencyMs };
+      const statusKind = res.status === 401 ? "invalid-api-key" : res.status === 403 ? "plan-tier-forbidden" : res.status === 429 ? "rate-limited" : "http-error";
+      return { ok: false, data: null, status: res.status, statusKind, reason: `HTTP ${res.status} (${statusKind})`, source: "birdeye", endpoint, fetchedAt, latencyMs };
     }
     const body = await res.json();
     const ok = body?.success !== false && body?.data !== undefined && body?.data !== null;
@@ -88,12 +107,72 @@ async function birdeyeGet(pathWithQuery, { apiKey = getBirdeyeApiKey(), chain = 
   } finally {
     clearTimeout(timer);
   }
+  };
+  const p = execFetch();
+  if (fetchImpl === fetch) {
+    inFlight.set(cacheKey, p);
+    try { return await p; } finally { inFlight.delete(cacheKey); }
+  }
+  return await p;
 }
 
 export async function fetchBirdeyeMultiPrice(mints, opts = {}) {
   const clean = (mints || []).filter(Boolean).slice(0, 20);
   if (clean.length === 0) return { ok: false, data: null, reason: "No mints provided", source: "birdeye", endpoint: "birdeye:/defi/multi_price", fetchedAt: new Date().toISOString(), latencyMs: 0 };
   return birdeyeGet(`/defi/multi_price?list_address=${encodeURIComponent(clean.join(","))}`, opts);
+}
+
+export async function fetchBirdeyeTrendingTokens({ limit = 10, apiKey = getBirdeyeApiKey(), fetchImpl = fetch } = {}) {
+  const cap = Math.max(1, Math.min(20, Number(limit) || 10));
+  const res = await birdeyeGet(`/defi/token_trending?sort_by=rank&sort_type=asc&offset=0&limit=${cap}`, { apiKey, fetchImpl });
+  if (!res.ok) return { ok: false, items: [], status: res.status || 0, error: res.reason || "Birdeye trending failed", source: "birdeye:/defi/token_trending", endpointsCalled: [] };
+  const rawList = Array.isArray(res.data?.tokens) ? res.data.tokens : (Array.isArray(res.data?.items) ? res.data.items : (Array.isArray(res.data) ? res.data : []));
+  const items = rawList.slice(0, cap).map((t, i) => ({
+    rank: Number(t.rank ?? i + 1),
+    mint: String(t.address || t.mint || "").trim(),
+    symbol: t.symbol || null,
+    name: t.name || null,
+    liquidityUsd: Number.isFinite(Number(t.liquidity)) ? Number(t.liquidity) : null,
+    volume24hUsd: Number.isFinite(Number(t.volume24hUSD ?? t.v24hUSD)) ? Number(t.volume24hUSD ?? t.v24hUSD) : null,
+    price24hChangePct: Number.isFinite(Number(t.price24hChangePercent ?? t.v24hChangePercent)) ? Number(t.price24hChangePercent ?? t.v24hChangePercent) : null,
+    platform: "birdeye-trending"
+  })).filter((x) => Boolean(x.mint));
+  return { ok: true, items, status: res.status || 200, error: null, source: "birdeye:/defi/token_trending", endpointsCalled: ["birdeye:/defi/token_trending"] };
+}
+
+export function computeBirdeyeWashMetrics(overview, topTraders24h = []) {
+  const traders = Array.isArray(topTraders24h) ? topTraders24h : [];
+  const vol24h = Number(overview?.vol24hUsd);
+  const uniqWallets = Number(overview?.uniqueWallet24h);
+  const top5Vol = traders.slice(0, 5).reduce((s, t) => s + (Number(t?.volumeUsd) || 0), 0);
+  const top5VolumeSharePct = Number.isFinite(vol24h) && vol24h > 0 && top5Vol > 0
+    ? Math.min(100, Math.round((top5Vol / vol24h) * 10000) / 100)
+    : null;
+  const washChurnTraders = traders.filter((t) => {
+    const bv = Number(t?.buyVolumeUsd || 0);
+    const sv = Number(t?.sellVolumeUsd || 0);
+    const tr = Number(t?.trades || 0);
+    const hi = Math.max(bv, sv);
+    const lo = Math.min(bv, sv);
+    return tr >= 10 && hi >= 5000 && (lo / hi) >= 0.7;
+  });
+  const volPerUniqueWalletUsd = Number.isFinite(vol24h) && Number.isFinite(uniqWallets) && uniqWallets > 0
+    ? Math.round((vol24h / uniqWallets) * 100) / 100
+    : null;
+  const vBuy = Number(overview?.vBuy24hUsd);
+  const vSell = Number(overview?.vSell24hUsd);
+  const buySellVolumeSkewPct = Number.isFinite(vBuy) && Number.isFinite(vSell) && (vBuy + vSell) > 0
+    ? Math.round((Math.max(vBuy, vSell) / (vBuy + vSell)) * 10000) / 100
+    : null;
+  return {
+    top5VolumeSharePct,
+    washBotCount: washChurnTraders.length,
+    washChurnTraders: washChurnTraders.map((t) => t.owner).slice(0, 5),
+    uniqueWallet24h: Number.isFinite(uniqWallets) ? uniqWallets : null,
+    volPerUniqueWalletUsd,
+    buySellVolumeSkewPct,
+    priceChange5mPct: Number.isFinite(Number(overview?.priceChange5mPct)) ? Number(overview.priceChange5mPct) : null
+  };
 }
 
 export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
@@ -117,7 +196,7 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
   const [ovRes, secRes, holdRes, trdRes] = await Promise.all([
     birdeyeGet(`/defi/token_overview?address=${encodeURIComponent(mint)}`, reqOpts),
     birdeyeGet(`/defi/token_security?address=${encodeURIComponent(mint)}`, reqOpts),
-    birdeyeGet(`/defi/v3/token/holder?address=${encodeURIComponent(mint)}&offset=0&limit=10`, reqOpts),
+    birdeyeGet(`/defi/v3/token/holder?address=${encodeURIComponent(mint)}&offset=0&limit=20&mode=wallet&ui_amount_mode=scaled`, reqOpts),
     birdeyeGet(`/defi/v2/tokens/top_traders?address=${encodeURIComponent(mint)}&time_frame=24h&sort_type=desc&sort_by=volume&offset=0&limit=10`, reqOpts)
   ]);
 
@@ -144,6 +223,15 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
     liquidityUsd: strictNum(ovRes.data.liquidity),
     mcapUsd: strictNum(ovRes.data.mc ?? ovRes.data.marketCap),
     vol24hUsd: strictNum(ovRes.data.v24hUSD),
+    vBuy24hUsd: strictNum(ovRes.data.vBuy24hUSD),
+    vSell24hUsd: strictNum(ovRes.data.vSell24hUSD),
+    uniqueWallet24h: strictNum(ovRes.data.uniqueWallet24h),
+    trade24h: strictNum(ovRes.data.trade24h),
+    buy24h: strictNum(ovRes.data.buy24h),
+    sell24h: strictNum(ovRes.data.sell24h),
+    priceChange5mPct: strictNum(ovRes.data.priceChange5mPercent),
+    numberMarkets: strictNum(ovRes.data.numberMarkets),
+    supply: strictNum(ovRes.data.supply),
     holderCount: strictNum(ovRes.data.holder),
     priceChange24hPct: strictNum(ovRes.data.priceChange24hPercent),
     fetchedAt: ovRes.fetchedAt
@@ -162,12 +250,21 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
   } : null;
 
   const rawItems = holdRes.ok && Array.isArray(holdRes.data?.items) ? holdRes.data.items : [];
-  const holders = rawItems.map((h) => ({
-    owner: h.owner || h.address || null,
-    uiAmount: strictNum(h.ui_amount),
-    pct: strictNum(h.percentage),
-    label: h.label || null
-  })).filter((h) => Boolean(h.owner));
+  const ovSupply = ov?.supply && ov.supply > 0 ? ov.supply : null;
+  const holders = rawItems.map((h) => {
+    const uiAmt = strictNum(h.ui_amount);
+    const rawPct = strictNum(h.percentage);
+    const computedPct = rawPct !== null ? rawPct : (uiAmt !== null && ovSupply ? Math.min(100, Math.round((uiAmt / ovSupply) * 10000) / 100) : null);
+    return {
+      owner: h.owner || h.address || null,
+      tokenAccount: h.token_account || null,
+      amountRaw: h.amount !== undefined && h.amount !== null ? String(h.amount) : null,
+      decimals: strictNum(h.decimals),
+      uiAmount: uiAmt,
+      pct: computedPct,
+      label: h.label || null
+    };
+  }).filter((h) => Boolean(h.owner));
 
   const rawTraders = trdRes.ok && Array.isArray(trdRes.data?.items) ? trdRes.data.items : [];
   const topTraders24h = rawTraders.map((t) => ({
@@ -175,8 +272,12 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
     volumeUsd: strictNum(t.volume),
     buyVolumeUsd: strictNum(t.volumeBuy),
     sellVolumeUsd: strictNum(t.volumeSell),
-    trades: strictNum(t.trade)
+    trades: strictNum(t.trade),
+    tradeBuy: strictNum(t.tradeBuy),
+    tradeSell: strictNum(t.tradeSell),
+    tags: Array.isArray(t.tags) ? t.tags : []
   })).filter((t) => Boolean(t.owner));
+  const washMetrics = (ov || topTraders24h.length > 0) ? computeBirdeyeWashMetrics(ov, topTraders24h) : null;
 
   // v1.4.0 honest degrade: a configured key that failed (401/429/timeout) on EVERY call never reports "hybrid-birdeye".
   const anySucceeded = endpointsCalled.length > 0;
@@ -190,6 +291,7 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
     security: sec,
     holders,
     topTraders24h,
+    washMetrics,
     provenance,
     endpointsCalled
   };

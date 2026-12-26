@@ -346,16 +346,20 @@ export function evaluateLazorKitGuard(report, opts = {}) {
     requireHumanApproval: decision !== "ALLOW",
     ttlSeconds: decision === "ALLOW" ? 900 : 300
   };
-  const safeSymbol = sanitizeUntrustedText(report?.identity?.symbol || safeMint.slice(0, 6), 24) || safeMint.slice(0, 6);
+  const safeSymbol = (sanitizeUntrustedText(report?.identity?.symbol || "", 24).replace(/[^A-Za-z0-9._$-]/g, "").slice(0, 16)) || safeMint.slice(0, 6);
   const digestInput = canonicalJson({
     schema: "solscope.lazorkit-guard.v1",
     mint: safeMint,
     slot,
     preset: presetName,
     action,
+    requestedAmountUsd,
     decision,
     maxSafeTradeUsd,
-    hardBlockReasons
+    hardBlockReasons,
+    warnings,
+    recommendedSessionPolicy,
+    txFirewallDigest: opts?.txReport?.firewallDigest || null
   });
   const policyDigest = sha256Hex(digestInput);
 

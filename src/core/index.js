@@ -1,4 +1,4 @@
-// Single canonical barrel of SolScope v2.0.0 Pure Isomorphic Core (Node === Browser).
+// Single canonical barrel of SolScope v2.3.0 Pure Isomorphic Core (Node === Browser).
 export * from "./version.js";
 export * from "./program-ids.js";
 export * from "./bytes.js";

@@ -36,8 +36,11 @@ export const DEFAULT_AGENT_POLICY = Object.freeze({
   tokenPrices: Object.freeze({}),
   mintAllowlist: Object.freeze([]),
   recipientAllowlist: Object.freeze([]),
+  requireRecipientAllowlist: true,
   killSwitchActive: false
 });
+
+const ALLOWED_AGENT_POLICY_KEYS = Object.freeze(new Set([...Object.keys(DEFAULT_AGENT_POLICY), "schema"]));
 
 const GATE_STABLE_MINTS = new Set([
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
@@ -70,11 +73,50 @@ export class AgentPolicyInputError extends Error {
   }
 }
 
+const BUILTIN_OBJ_PROTO_KEYS = new Set(Object.getOwnPropertyNames(Object.prototype));
 function isPlainObj(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return false;
   const proto = Object.getPrototypeOf(v);
   if (proto === null || proto === Object.prototype) return true;
-  return Object.getPrototypeOf(proto) === null && Object.prototype.toString.call(v) === "[object Object]";
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  if (Object.prototype.toString.call(v) !== "[object Object]") return false;
+  if (Object.keys(proto).length !== 0 || Object.getOwnPropertySymbols(proto).length !== 0) return false;
+  for (const k of Object.getOwnPropertyNames(proto)) {
+    if (!BUILTIN_OBJ_PROTO_KEYS.has(k)) return false;
+  }
+  return true;
+}
+
+// v2.3.1 EX06: Reject own getter/setter accessors to eliminate TOCTOU flips during digest/policy evaluation
+function hasAccessorPropertyDeep(obj, seen = new WeakSet(), depth = 0) {
+  if (!obj || typeof obj !== "object" || depth > 24) return false;
+  if (seen.has(obj)) return false;
+  seen.add(obj);
+  if (Array.isArray(obj)) {
+    for (let i = 0; i < obj.length; i++) {
+      const desc = Object.getOwnPropertyDescriptor(obj, i);
+      if (desc && (desc.get !== undefined || desc.set !== undefined)) return true;
+      if (hasAccessorPropertyDeep(obj[i], seen, depth + 1)) return true;
+    }
+    return false;
+  }
+  for (const k of Object.getOwnPropertyNames(obj)) {
+    const desc = Object.getOwnPropertyDescriptor(obj, k);
+    if (desc && (desc.get !== undefined || desc.set !== undefined)) return true;
+    if (hasAccessorPropertyDeep(obj[k], seen, depth + 1)) return true;
+  }
+  return false;
+}
+
+const ALLOWLIST_WAIVABLE_LOW_CODES = new Set([
+  "UNVERIFIED_SOL_OUTFLOW",
+  "UNVERIFIED_CREATE_ACCOUNT_SOL",
+  "UNVERIFIED_THIRD_PARTY_ATA_RENT"
+]);
+function isAllowlistSolWaivableFindings(findings) {
+  return Array.isArray(findings) && findings.length > 0 && findings.every(
+    (f) => f && f.severity === "LOW" && ALLOWLIST_WAIVABLE_LOW_CODES.has(f.code)
+  );
 }
 
 function findForbiddenKey(obj) {
@@ -513,7 +555,7 @@ export function parseLazorKitPolicySpec(spec) {
     if (canonicalJson(body.limits) !== canonicalJson(expectedLimits)) {
       throw new AgentPolicyInputError("LazorKit policy spec limits projection disagrees with canonical policy");
     }
-    for (const field of ["blockUnknownPrograms", "blockOpaqueDex", "requireVerifiedDexDestination", "allowUnpricedDexSwaps", "allowKnownMevTips", "requireRawTxBinding", "mintAllowlist", "recipientAllowlist", "killSwitchActive"]) {
+    for (const field of ["blockUnknownPrograms", "blockOpaqueDex", "requireVerifiedDexDestination", "allowUnpricedDexSwaps", "allowKnownMevTips", "requireRawTxBinding", "requireRecipientAllowlist", "mintAllowlist", "recipientAllowlist", "killSwitchActive"]) {
       if (!Object.hasOwn(body, field) || body[field] === undefined) {
         throw new AgentPolicyInputError(`LazorKit policy spec missing required ${field} projection field`);
       }
@@ -541,6 +583,19 @@ export function normalizeAgentPolicy(policyConfig = {}) {
     return parseLazorKitPolicySpec(policyConfig);
   }
   const cfg = policyConfig;
+  // v2.3.1 F-07 + EX06: Fail-closed on ANY unknown/non-enumerable/symbol/accessor policy key
+  if (Object.getOwnPropertySymbols(cfg).length > 0) {
+    throw new AgentPolicyInputError("Policy config must not contain symbol keys (fail-closed)");
+  }
+  for (const k of Object.getOwnPropertyNames(cfg)) {
+    const desc = Object.getOwnPropertyDescriptor(cfg, k);
+    if (desc && (desc.get !== undefined || desc.set !== undefined)) {
+      throw new AgentPolicyInputError(`Accessor property "${safeValStr(k)}" is not allowed in policy config (fail-closed)`);
+    }
+    if (!ALLOWED_AGENT_POLICY_KEYS.has(k)) {
+      throw new AgentPolicyInputError(`Unknown policy key "${safeValStr(k)}" (fail-closed; check exact key names in DEFAULT_AGENT_POLICY)`);
+    }
+  }
   let solUsdPrice = null;
   if (cfg.solUsdPrice !== undefined && cfg.solUsdPrice !== null && cfg.solUsdPrice !== "") {
     const parsed = parseStrictNonNegNum(cfg.solUsdPrice);
@@ -577,6 +632,7 @@ export function normalizeAgentPolicy(policyConfig = {}) {
     tokenPrices,
     mintAllowlist: readAllowlist(cfg, "mintAllowlist"),
     recipientAllowlist: readAllowlist(cfg, "recipientAllowlist"),
+    requireRecipientAllowlist: readStrictBoolean(cfg, "requireRecipientAllowlist", DEFAULT_AGENT_POLICY.requireRecipientAllowlist),
     killSwitchActive: readStrictBoolean(cfg, "killSwitchActive", false)
   };
 }
@@ -962,7 +1018,9 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState, options 
         "solTransfers",
         "tokenBurns",
         "tokenTransfers",
-        "decodedDexSwaps"
+        "decodedDexSwaps",
+        "accountCreations",
+        "tokenCloses"
       ];
       let outflowMismatch = Boolean(wOut) !== Boolean(rOut);
       if (!outflowMismatch && wOut && rOut) {
@@ -1088,10 +1146,19 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState, options 
       }
     }
 
-    // EV-09: Full 64-hex firewallDigest + rawTxSha256 consistency verification
+    // v2.3.1 EX06: Reject accessor getter TOCTOU on txReport
+    if (hasAccessorPropertyDeep(txReport)) {
+      deny("FIREWALL_REPORT_INCONSISTENT", "firewall", "Firewall report contains dynamic getter/setter accessors (TOCTOU rejected fail-closed).", "plain data snapshot", "accessor");
+    }
+
+    // EV-09 + v2.3.1 V231-01: Full 64-hex firewallDigest + rawTxSha256 consistency verification for SAFE AND allowlist-waivable WARN candidates!
     const rawDigest = txReport.firewallDigest;
-    const isSafeCandidate = firewallVerdict === "SAFE" || txReport.allowSign === true;
-    if (rawDigest !== undefined && rawDigest !== null && rawDigest !== "") {
+    const onlyUnverifiedSolOutflowEarly = isAllowlistSolWaivableFindings(txReport.findings);
+    const isAllowlistSolCandidate = Boolean(firewallVerdict === "WARN" && onlyUnverifiedSolOutflowEarly && policy.recipientAllowlist.length > 0);
+    const isAllowCandidate = firewallVerdict === "SAFE" || txReport.allowSign === true || isAllowlistSolCandidate;
+    if (rawDigest === "") {
+      deny("FIREWALL_DIGEST_MISMATCH", "firewall", "Empty firewallDigest string is invalid (fail-closed).", "64-hex SHA-256", "empty");
+    } else if (rawDigest !== undefined && rawDigest !== null) {
       if (typeof rawDigest !== "string" || !/^[0-9a-f]{64}$/.test(rawDigest)) {
         deny("FIREWALL_DIGEST_MISMATCH", "firewall", "Firewall integrity checksum must be a valid 64-hex SHA-256 digest (fail-closed).", "64-hex SHA-256", safeValStr(rawDigest, 24));
       } else {
@@ -1104,12 +1171,15 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState, options 
           deny("FIREWALL_DIGEST_MISMATCH", "firewall", `Malformed firewall report failed digest computation: ${err.message}`, "valid report", "malformed");
         }
       }
-    } else if (isSafeCandidate) {
-      deny("FIREWALL_DIGEST_MISSING", "firewall", "SAFE firewall report is missing its mandatory 64-hex consistency checksum (fail-closed).", "64-hex firewallDigest", "missing");
+    } else if (isAllowCandidate) {
+      deny("FIREWALL_DIGEST_MISSING", "firewall", "Allow-candidate firewall report is missing its mandatory 64-hex consistency checksum (fail-closed).", "64-hex firewallDigest", "missing");
     }
 
-    if (isSafeCandidate && (!boundRawTxSha256 || !boundMessageSha256 || !Array.isArray(txReport.accountKeys) || txReport.accountKeys.length === 0)) {
-      deny("FIREWALL_RAW_TX_HASH_MISSING", "firewall", "SAFE firewall report is missing rawTxSha256, messageSha256, or accountKeys binding.", "rawTxSha256 + messageSha256", "missing");
+    if (isAllowCandidate && (!boundRawTxSha256 || !boundMessageSha256 || !Array.isArray(txReport.accountKeys) || txReport.accountKeys.length === 0)) {
+      deny("FIREWALL_RAW_TX_HASH_MISSING", "firewall", "Allow-candidate firewall report is missing rawTxSha256, messageSha256, or accountKeys binding.", "rawTxSha256 + messageSha256", "missing");
+    }
+    if (txReport.simulation?.executed === true && txReport.simulation?.watchCoverage?.complete === false) {
+      deny("SIMULATION_COVERAGE_INCOMPLETE", "firewall", "Simulation watch coverage is incomplete (fail-closed).", "complete=true", "complete=false");
     }
 
     // EV-11 + W4-18 + W5-06: Strict simulation schema & balance-delta defense-in-depth
@@ -1187,14 +1257,32 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState, options 
       (out.opaqueDexInstructions !== undefined && !Array.isArray(out.opaqueDexInstructions)) ||
       (out.decodedDexSwaps !== undefined && !Array.isArray(out.decodedDexSwaps)) ||
       (out.tokenTransfers !== undefined && !Array.isArray(out.tokenTransfers)) ||
+      (out.accountCreations !== undefined && (!Array.isArray(out.accountCreations) || out.accountCreations.some((c) => !isPlainObj(c) || (c.walletOwner !== null && c.walletOwner !== undefined && typeof c.walletOwner !== "string")))) ||
+      (out.tokenCloses !== undefined && (!Array.isArray(out.tokenCloses) || out.tokenCloses.some((c) => !isPlainObj(c) || (c.destination !== null && c.destination !== undefined && typeof c.destination !== "string")))) ||
       !unparsedValid ||
       (out.unresolvedAltRefs !== undefined && (!Number.isInteger(out.unresolvedAltRefs) || out.unresolvedAltRefs < 0));
 
     if (malformedOutflow) {
       deny("MALFORMED_OUTFLOW", "firewall", "decodedOutflow contains missing, out-of-range, or non-canonical fields (fail-closed).", "canonical decimal strings & arrays", "malformed");
     } else {
-      const thirdPartyRentLam = thirdPartyRentParsed;
-      const totalProvenRentLam = totalProvenRentParsed;
+      // v2.3.1 V231-03: In static mode (!simDelta?.evaluated), charge conservative minimum rent for signer-funded ATA creations
+      let staticTpRentLam = 0n;
+      let staticSelfRentLam = 0n;
+      if (!simDelta?.evaluated && Array.isArray(out.accountCreations) && out.accountCreations.length > 0) {
+        const feePayerAddr = out.feePayer || txReport.feePayer || null;
+        for (const c of out.accountCreations) {
+          if (!c || !c.payer) continue;
+          const isT22 = c.tokenProgram === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+          const estRent = isT22 ? 15_144_960n : 2_039_280n;
+          if (c.walletOwner && c.walletOwner !== c.payer) {
+            staticTpRentLam += estRent;
+          } else if (!feePayerAddr || c.walletOwner === feePayerAddr) {
+            staticSelfRentLam += estRent;
+          }
+        }
+      }
+      const thirdPartyRentLam = simDelta?.evaluated ? thirdPartyRentParsed : staticTpRentLam;
+      const totalProvenRentLam = simDelta?.evaluated ? totalProvenRentParsed : (staticTpRentLam + staticSelfRentLam);
 
       const rawWireSolOutLam = solOutParsed;
       const rawSolOutLam = rawWireSolOutLam + thirdPartyRentLam;
@@ -1239,7 +1327,15 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState, options 
           deny("MALFORMED_OUTFLOW", "maxUsdPerTx", "Malformed tokenTransfers entry (non-boolean isSelfTransfer, invalid mint, or out-of-range amountRaw).", "canonical tokenTransfer", "malformed");
           continue;
         }
-        if (rawBig === 0n || tt.isSelfTransfer === true) continue;
+        const feeBig = tt.feeRaw !== undefined && tt.feeRaw !== null ? parseBoundedUintStr(tt.feeRaw, MAX_U128) : 0n;
+        if (feeBig === null) {
+          deny("MALFORMED_OUTFLOW", "maxUsdPerTx", "Malformed tokenTransfers.feeRaw.", "canonical uint", "malformed");
+          continue;
+        }
+        const effectiveRawBig = tt.isSelfTransfer === true
+          ? (tt.kind === "Token2022::TransferCheckedWithFee" && tt.source && tt.destination && tt.source !== tt.destination ? feeBig : 0n)
+          : rawBig;
+        if (effectiveRawBig === 0n) continue;
 
         if (tt.mint && policy.mintAllowlist.length > 0 && !policy.mintAllowlist.includes(tt.mint)) {
           deny("MINT_NOT_ALLOWLISTED", "mintAllowlist", `Token transfer mint ${shortAddr(tt.mint)} is not on mintAllowlist.`, policy.mintAllowlist.length, tt.mint);
@@ -1249,8 +1345,8 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState, options 
             deny("MINT_NOT_ALLOWLISTED", "mintAllowlist", "Plain SPL Transfer omits mint address; cannot verify against mintAllowlist.", policy.mintAllowlist.length, "unknown-mint");
           }
           unpricedTokenCount++;
-          totalUnpricedTokenRaw += rawBig;
-          deny("UNRESOLVED_TOKEN_MINT", "maxUsdPerTx", `External SPL Transfer of ${rawBig.toString()} raw units omits mint/decimals (use TransferChecked or resolve account metadata).`, "resolved mint + decimals", "unresolved");
+          totalUnpricedTokenRaw += effectiveRawBig;
+          deny("UNRESOLVED_TOKEN_MINT", "maxUsdPerTx", `External SPL Transfer of ${effectiveRawBig.toString()} raw units omits mint/decimals (use TransferChecked or resolve account metadata).`, "resolved mint + decimals", "unresolved");
           continue;
         }
         if (!Number.isInteger(tt.decimals) || tt.decimals < 0 || tt.decimals > 18) {
@@ -1267,16 +1363,16 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState, options 
 
         if (trustedPrice !== null) {
           pricesUsed[tt.mint] = trustedPrice;
-          tokenOutflowUsdMicro += tokenRawToUsdMicro(rawBig, tt.decimals, trustedPrice);
+          tokenOutflowUsdMicro += tokenRawToUsdMicro(effectiveRawBig, tt.decimals, trustedPrice);
         } else {
           if (untrustedPrice !== null) {
             // Untrusted session price can tighten USD cap upward, NEVER waive EV-28 UNPRICED_TOKEN_OUTFLOW!
             pricesUsed[tt.mint] = untrustedPrice;
-            tokenOutflowUsdMicro += tokenRawToUsdMicro(rawBig, tt.decimals, untrustedPrice);
+            tokenOutflowUsdMicro += tokenRawToUsdMicro(effectiveRawBig, tt.decimals, untrustedPrice);
           }
           unpricedTokenCount++;
-          totalUnpricedTokenRaw += rawBig;
-          deny("UNPRICED_TOKEN_OUTFLOW", "maxUsdPerTx", `External token transfer of ${rawBig.toString()} raw units (${shortAddr(tt.mint)}) has no trusted USD price.`, "trusted USD price", tt.mint);
+          totalUnpricedTokenRaw += effectiveRawBig;
+          deny("UNPRICED_TOKEN_OUTFLOW", "maxUsdPerTx", `External token transfer of ${effectiveRawBig.toString()} raw units (${shortAddr(tt.mint)}) has no trusted USD price.`, "trusted USD price", tt.mint);
         }
       }
 
@@ -1442,20 +1538,29 @@ export function evaluateAgentPolicyCore(txReport, policy, sessionState, options 
         deny("UNKNOWN_PROGRAM", "blockUnknownPrograms", `Transaction invokes ${out.unknownPrograms.length} non-allowlisted program(s): ${out.unknownPrograms.map(shortAddr).join(", ")}.`, 0, out.unknownPrograms.length);
       }
 
+      const extraRecips = [];
+      for (const c of Array.isArray(out.accountCreations) ? out.accountCreations : []) {
+        if (c && c.walletOwner && c.payer && c.walletOwner !== c.payer) extraRecips.push(c.walletOwner);
+      }
+      const allRecips = [...new Set([...out.recipients, ...extraRecips])];
+      const mevSolRecipients = new Set(Array.isArray(out.mevTipRecipients) ? out.mevTipRecipients : []);
+      const nonMevRecipients = allRecips.filter((r) => !(policy.allowKnownMevTips && MEV_TIP_ACCOUNTS.has(r) && mevSolRecipients.has(r) && jitoTipLam <= maxJitoTipLam));
       if (policy.recipientAllowlist.length > 0) {
-        const mevSolRecipients = new Set(Array.isArray(out.mevTipRecipients) ? out.mevTipRecipients : []);
-        const unlisted = out.recipients.filter((r) => {
-          if (policy.recipientAllowlist.includes(r)) return false;
-          if (policy.allowKnownMevTips && MEV_TIP_ACCOUNTS.has(r) && mevSolRecipients.has(r) && jitoTipLam <= maxJitoTipLam) return false;
-          return true;
-        });
+        const unlisted = nonMevRecipients.filter((r) => !policy.recipientAllowlist.includes(r));
         if (unlisted.length > 0) {
           deny("RECIPIENT_NOT_ALLOWLISTED", "recipientAllowlist", `Transfer recipient(s) not on the allowlist: ${unlisted.map(shortAddr).join(", ")}.`, policy.recipientAllowlist.length, unlisted.length);
         }
+      } else if (policy.requireRecipientAllowlist && nonMevRecipients.length > 0) {
+        deny("RECIPIENT_ALLOWLIST_REQUIRED", "recipientAllowlist", `Fail-closed default policy denies external outflow to ${nonMevRecipients.map(shortAddr).join(", ")} until recipientAllowlist is explicitly configured.`, "non-empty recipientAllowlist", nonMevRecipients.length);
       }
     }
 
-    if (violations.length === 0 && (firewallVerdict !== "SAFE" || txReport.allowSign !== true)) {
+    const allowlistVerifiedOutflow = Boolean(
+      isAllowlistSolCandidate &&
+      violations.length === 0 &&
+      Boolean(boundRawTxSha256 && boundMessageSha256 && Array.isArray(txReport.accountKeys) && txReport.accountKeys.length > 0)
+    );
+    if (violations.length === 0 && !allowlistVerifiedOutflow && (firewallVerdict !== "SAFE" || txReport.allowSign !== true)) {
       warnings.push({ code: "FIREWALL_WARN", message: `Pre-sign firewall verdict ${firewallVerdict} (${findingIds.join(", ") || "no rule id"}) requires human review before signing.` });
     }
   }
@@ -1917,6 +2022,8 @@ export function createSessionReservationManager(initialSession = {}) {
   const seenTxHashes = new Set();
   const committedTxHashes = new Set();
   let lastNowMs = 0;
+  let nextReservationSeq = 0;
+  let maxSeenUtcDay = isPlainObj(initialSession) && isValidCalendarUtcDay(initialSession.utcDay) ? initialSession.utcDay : null;
   let lockChain = Promise.resolve();
 
   const withLock = (fn) => {
@@ -2073,6 +2180,15 @@ export function createSessionReservationManager(initialSession = {}) {
         expireStale(nowMs);
         const effNowIso = nowIso ?? options?.nowIso ?? null;
         const todayUtc = parseTodayUtcFromIso(effNowIso);
+        if (maxSeenUtcDay && todayUtc < maxSeenUtcDay) {
+          return {
+            decision: "DENY",
+            decisionLabel: "POLICY_DENY",
+            allowSign: false,
+            reservationId: null,
+            violations: [{ code: "MALFORMED_SESSION", rule: "session", message: `Pre-commit UTC clock rollback rejected (${todayUtc} < ${maxSeenUtcDay}).`, limit: `>= ${maxSeenUtcDay}`, actual: todayUtc }]
+          };
+        }
         const integrity = validateBaseState(state, todayUtc);
         if (!integrity.ok) {
           return {
@@ -2134,6 +2250,16 @@ export function createSessionReservationManager(initialSession = {}) {
         };
         const gate = evaluateAgentPolicyGate(txReport, policyConfig, effSession, { ...options, nowIso: effNowIso });
         if (!gate.allowSign) return { ...gate, reservationId: null };
+        if (!txHash) {
+          return {
+            ...gate,
+            decision: "DENY",
+            decisionLabel: "POLICY_DENY",
+            allowSign: false,
+            reservationId: null,
+            violations: [...(gate.violations || []), { code: "TX_HASH_MISSING", rule: "session", message: "Approved reservation requires rawTxSha256 or firewallDigest for replay protection (fail-closed).", limit: "64-hex hash", actual: "null" }]
+          };
+        }
 
         const addOutLam = BigInt(gate.txSolOutLamports || "0");
         const addBudgetFeeLam = BigInt(gate.txBudgetFeeLamports || "0");
@@ -2147,7 +2273,18 @@ export function createSessionReservationManager(initialSession = {}) {
           ? BigInt(gate.txTotalUsdMicro)
           : usdToMicro(Number(gate.txTotalUsd || 0));
         const walletDebitLamports = addOutLam + addTotalFeeLam + addUncountedJitoLam + addOwnRentLam;
-        const reservationId = sha256Hex(`${nowMs}|${txHash || ""}|${pending.size}|${state.sessionSeq || 0}`).slice(0, 20);
+        const reservationId = sha256Hex(`${nowMs}|${txHash}|${++nextReservationSeq}|${state.sessionSeq || 0}`).slice(0, 20);
+        if (pending.has(reservationId)) {
+          return {
+            ...gate,
+            decision: "DENY",
+            decisionLabel: "POLICY_DENY",
+            allowSign: false,
+            reservationId: null,
+            violations: [...(gate.violations || []), { code: "RESERVATION_ID_COLLISION", rule: "session", message: "Duplicate reservationId rejected fail-closed.", limit: "unique", actual: reservationId }]
+          };
+        }
+        if (!maxSeenUtcDay || todayUtc > maxSeenUtcDay) maxSeenUtcDay = todayUtc;
         pending.set(reservationId, {
           id: reservationId,
           txHash,
@@ -2253,6 +2390,7 @@ export function buildLazorKitPolicySpec(policyConfig = {}) {
     allowUnpricedDexSwaps: policy.allowUnpricedDexSwaps,
     allowKnownMevTips: policy.allowKnownMevTips,
     requireRawTxBinding: policy.requireRawTxBinding,
+    requireRecipientAllowlist: policy.requireRecipientAllowlist,
     mintAllowlist: [...policy.mintAllowlist],
     recipientAllowlist: [...policy.recipientAllowlist],
     killSwitchActive: policy.killSwitchActive,

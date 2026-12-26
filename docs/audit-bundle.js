@@ -131,11 +131,41 @@
   var FORBIDDEN_CANON_KEYS = ["__proto__", "constructor", "prototype"];
   var AB_BYTE_LEN_GET = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength") && Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get || null;
   var SAB_BYTE_LEN_GET = typeof SharedArrayBuffer !== "undefined" && Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength") ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength").get : null;
+  var RE_SRC_GET = Object.getOwnPropertyDescriptor(RegExp.prototype, "source") && Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get || null;
+  var URL_HREF_GET = typeof URL !== "undefined" && Object.getOwnPropertyDescriptor(URL.prototype, "href") ? Object.getOwnPropertyDescriptor(URL.prototype, "href").get : null;
+  var WEAKREF_DEREF = typeof WeakRef !== "undefined" ? WeakRef.prototype.deref : null;
   function hasBrand(v, fn) {
     if (typeof fn !== "function") return false;
     try { fn.call(v); return true; } catch (e) { return false; }
   }
-  function canonicalJsonInner(value, ancestors) {
+  function isFastPlainBundleObj(v) {
+    var proto = Object.getPrototypeOf(v);
+    if (proto !== null && proto !== Object.prototype && !(Object.getPrototypeOf(proto) === null && Object.keys(proto).length === 0)) return false;
+    if (typeof Symbol !== "undefined" && Symbol.toStringTag in v) return false;
+    if (Object.prototype.toString.call(v) !== "[object Object]" || ArrayBuffer.isView(v)) return false;
+    if (
+      hasBrand(v, BigInt.prototype.valueOf) ||
+      hasBrand(v, Symbol.prototype.valueOf) ||
+      hasBrand(v, Number.prototype.valueOf) ||
+      hasBrand(v, String.prototype.valueOf) ||
+      hasBrand(v, Boolean.prototype.valueOf) ||
+      hasBrand(v, Date.prototype.getTime) ||
+      hasBrand(v, Map.prototype.has) ||
+      hasBrand(v, Set.prototype.has) ||
+      hasBrand(v, WeakMap.prototype.has) ||
+      hasBrand(v, WeakSet.prototype.has) ||
+      hasBrand(v, Promise.prototype.then) ||
+      (RE_SRC_GET && hasBrand(v, RE_SRC_GET)) ||
+      (URL_HREF_GET && hasBrand(v, URL_HREF_GET)) ||
+      (WEAKREF_DEREF && hasBrand(v, WEAKREF_DEREF)) ||
+      hasBrand(v, AB_BYTE_LEN_GET) ||
+      (SAB_BYTE_LEN_GET && hasBrand(v, SAB_BYTE_LEN_GET))
+    ) return false;
+    return true;
+  }
+  function canonicalJsonInner(value, ancestors, depth) {
+    var d = depth || 0;
+    if (d > 128) throw new RangeError("canonicalJson max nesting depth (128) exceeded");
     if (value === null) return "null";
     if (value === undefined) throw new TypeError("Cannot canonicalize top-level undefined");
     var t = typeof value;
@@ -159,34 +189,31 @@
           var parts = new Array(value.length);
           for (var ai = 0; ai < value.length; ai++) {
             var el = value[ai];
-            parts[ai] = el === undefined ? "null" : canonicalJsonInner(el, ancestors);
+            parts[ai] = el === undefined ? "null" : canonicalJsonInner(el, ancestors, d + 1);
           }
           return "[" + parts.join(",") + "]";
         } finally {
           ancestors.delete(value);
         }
       }
-      var tag = Object.prototype.toString.call(value);
-      if (tag === "[object BigInt]" || hasBrand(value, BigInt.prototype.valueOf)) {
-        throw new TypeError("Cannot canonicalize boxed BigInt");
+      if (!isFastPlainBundleObj(value)) {
+        var tag = Object.prototype.toString.call(value);
+        if (tag === "[object BigInt]" || hasBrand(value, BigInt.prototype.valueOf)) {
+          throw new TypeError("Cannot canonicalize boxed BigInt");
+        }
+        throw new TypeError("Cannot canonicalize non-plain object (" + tag + ")");
       }
-      var nonPlain =
-        value instanceof Date || hasBrand(value, Date.prototype.getTime) ||
-        value instanceof Map || hasBrand(value, Map.prototype.has) ||
-        value instanceof Set || hasBrand(value, Set.prototype.has) ||
-        value instanceof RegExp || hasBrand(value, RegExp.prototype.exec) ||
-        ArrayBuffer.isView(value) ||
-        value instanceof ArrayBuffer || hasBrand(value, AB_BYTE_LEN_GET) ||
-        (typeof SharedArrayBuffer !== "undefined" && (value instanceof SharedArrayBuffer || hasBrand(value, SAB_BYTE_LEN_GET))) ||
-        hasBrand(value, Number.prototype.valueOf) ||
-        hasBrand(value, String.prototype.valueOf) ||
-        hasBrand(value, Boolean.prototype.valueOf) ||
-        tag === "[object Number]" || tag === "[object String]" || tag === "[object Boolean]";
-      if (nonPlain) throw new TypeError("Cannot canonicalize non-plain object (" + tag + ")");
       ancestors.add(value);
       try {
-        var keys = Object.keys(value).filter(function (k) { return value[k] !== undefined; }).sort();
-        return "{" + keys.map(function (k) { return JSON.stringify(k) + ":" + canonicalJsonInner(value[k], ancestors); }).join(",") + "}";
+        var keys = Object.keys(value).sort();
+        var pairs = [];
+        for (var ki = 0; ki < keys.length; ki++) {
+          var kk = keys[ki];
+          var kv = value[kk];
+          if (kv === undefined) continue;
+          pairs.push(JSON.stringify(kk) + ":" + canonicalJsonInner(kv, ancestors, d + 1));
+        }
+        return "{" + pairs.join(",") + "}";
       } finally {
         ancestors.delete(value);
       }
@@ -797,6 +824,14 @@
     return typeof k === "string" && Object.prototype.hasOwnProperty.call(map, k);
   }
   function isForbiddenProtoKey(k) { return k === "__proto__" || k === "constructor" || k === "prototype"; }
+  var BUNDLE_TOP_KEYS = makeNullSet([
+    "schema", "toolVersion", "generatedAt", "hashAlgorithm", "canonicalization",
+    "subject", "mintLayer", "clusterLayer", "executionLayer", "partnerLayer",
+    "notConfirmed", "notConfirmedSeal", "chain", "bundleSha256",
+    "verification", "untrustedFields", "trustBoundary"
+  ]);
+  var SEAL_KEYS = makeNullSet(["prevLayerHash", "layerHash"]);
+  var CHAIN_ITEM_KEYS = makeNullSet(["index", "name", "layerHash"]);
   function hasForbiddenProtoKey(obj, seen, depth) {
     if (!obj || typeof obj !== "object") return false;
     var d = depth || 0;
@@ -804,18 +839,36 @@
     var s = seen || new WeakSet();
     if (s.has(obj)) return false;
     s.add(obj);
-    var ks = Object.keys(obj);
+    if (Object.getOwnPropertySymbols(obj).length > 0) throw new Error("Unexpected own Symbol property in audit bundle");
+    if (Array.isArray(obj)) {
+      if (Object.getOwnPropertyNames(obj).length !== obj.length + 1) throw new Error("Array contains non-index own property in audit bundle");
+      for (var ai = 0; ai < obj.length; ai++) {
+        var ad = Object.getOwnPropertyDescriptor(obj, String(ai));
+        if (!ad || !ad.enumerable || ad.get !== undefined || ad.set !== undefined) throw new Error("Sparse or accessor array element in audit bundle");
+        if (hasForbiddenProtoKey(ad.value, s, d + 1)) return true;
+      }
+      return false;
+    }
+    if (!isPlainBundleObj(obj)) throw new Error("Non-plain object or custom prototype in audit bundle");
+    var ks = Object.getOwnPropertyNames(obj);
     for (var i = 0; i < ks.length; i++) {
       if (isForbiddenProtoKey(ks[i])) return true;
-      if (hasForbiddenProtoKey(obj[ks[i]], s, d + 1)) return true;
+      var pd = Object.getOwnPropertyDescriptor(obj, ks[i]);
+      if (!pd || !pd.enumerable || pd.get !== undefined || pd.set !== undefined) {
+        throw new Error('Non-enumerable or accessor property "' + ks[i] + '" in audit bundle');
+      }
+      if (hasForbiddenProtoKey(pd.value, s, d + 1)) return true;
     }
     return false;
   }
   function layerBody(layer) {
     var body = Object.create(null);
-    Object.keys(layer).forEach(function (k) {
+    if (Object.getOwnPropertySymbols(layer).length > 0) throw new Error("Unexpected Symbol key in bundle layer");
+    Object.getOwnPropertyNames(layer).forEach(function (k) {
       if (isForbiddenProtoKey(k)) throw new Error('Forbidden prototype key "' + k + '" in bundle layer');
-      if (k !== "prevLayerHash" && k !== "layerHash") body[k] = layer[k];
+      var pd = Object.getOwnPropertyDescriptor(layer, k);
+      if (!pd || !pd.enumerable || pd.get !== undefined || pd.set !== undefined) throw new Error('Non-enumerable or accessor property "' + k + '" in bundle layer');
+      if (k !== "prevLayerHash" && k !== "layerHash") body[k] = pd.value;
     });
     return body;
   }
@@ -827,7 +880,7 @@
       if (!isPlainBundleObj(l)) throw new TypeError("sealAuditBundle requires a plain " + name + " object");
       return layerBody(l);
     }
-    var defaultVer = (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.VERSION === "string") ? globalThis.SolScopeCore.VERSION : "2.0.0";
+    var defaultVer = (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.VERSION === "string") ? globalThis.SolScopeCore.VERSION : "2.3.1";
     var toolVersion = o.toolVersion !== undefined ? o.toolVersion : defaultVer;
     var bodies = {
       mintLayer: cleanLayer(o.mintLayer, "mintLayer"),
@@ -918,6 +971,26 @@
       errors.push("Invalid bundle hashAlgorithm or canonicalization metadata");
       if (brokenAt === null) brokenAt = "metadata";
     }
+    if (typeof bundle.toolVersion !== "string" || !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(bundle.toolVersion)) {
+      errors.push("Invalid or missing bundle toolVersion");
+      if (brokenAt === null) brokenAt = "metadata";
+    }
+    if (typeof bundle.generatedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(bundle.generatedAt) || Number.isNaN(Date.parse(bundle.generatedAt))) {
+      errors.push("Invalid or missing bundle generatedAt ISO timestamp");
+      if (brokenAt === null) brokenAt = "metadata";
+    }
+    var topKeys = Object.getOwnPropertyNames(bundle);
+    if (topKeys.some(function (k) { return !hasKey(BUNDLE_TOP_KEYS, k); })) {
+      errors.push("Unexpected unhashed top-level key(s) in audit bundle");
+      if (brokenAt === null) brokenAt = "schema";
+    }
+    if (isPlainBundleObj(bundle.notConfirmedSeal)) {
+      var sealKeys = Object.getOwnPropertyNames(bundle.notConfirmedSeal);
+      if (sealKeys.length !== 2 || sealKeys.some(function (k) { return !hasKey(SEAL_KEYS, k); })) {
+        errors.push("Unexpected unhashed key(s) in notConfirmedSeal");
+        if (brokenAt === null) brokenAt = "notConfirmed";
+      }
+    }
     try {
       if (hasForbiddenProtoKey(bundle)) {
         errors.push("Forbidden prototype-polluting key detected in audit bundle");
@@ -927,7 +1000,12 @@
       errors.push("Prototype/structure scan failed: " + safeDisp(err3 && err3.message || "invalid object graph"));
       if (brokenAt === null) brokenAt = "prototype";
     }
-    var chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every(function (c, i) { return isPlainBundleObj(c) && c.index === i && c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i]; });
+    var chainOk = Array.isArray(bundle.chain) && bundle.chain.length === AUDIT_LAYER_ORDER.length && bundle.chain.every(function (c, i) {
+      if (!isPlainBundleObj(c)) return false;
+      var ck = Object.getOwnPropertyNames(c);
+      if (ck.length !== 3 || ck.some(function (k) { return !hasKey(CHAIN_ITEM_KEYS, k); })) return false;
+      return c.index === i && c.layerHash === recomputed[i] && c.name === AUDIT_LAYER_ORDER[i];
+    });
     if (!chainOk && brokenAt === null) {
       brokenAt = "chain";
       errors.push("chain[] index does not match recomputed layer hashes");
@@ -975,7 +1053,9 @@
     var UNCONDITIONAL_HARDBLOCK_FACTORS = makeNullSet(["t22-paused", "t22-non-transferable", "t22-default-frozen", "t22-malformed-extension", "t22-transfer-hook-untrusted", "liquidity-none"]);
     var FORBIDDEN_LIVE_NOT_CONFIRMED = makeNullSet(["live_mainnet_state_not_queried_mock_mode", "partner_payloads_are_offline_contract_fixtures", "tx_firewall_verdict_from_offline_fixture", "simulate_transaction_offline_fixture"]);
 
-    var _subjMint = bundle.subject && typeof bundle.subject.mint === "string" ? bundle.subject.mint : "";
+    var _subjMintRaw = bundle.subject && typeof bundle.subject.mint === "string" ? bundle.subject.mint : "";
+    if (_subjMintRaw !== _subjMintRaw.trim()) errs.push("subject.mint must not contain leading or trailing whitespace");
+    var _subjMint = _subjMintRaw.trim();
     var _hasMintClaims = Boolean(isPlainBundleObj(ml) && (ml.included === true || ml.risk !== undefined || ml.mint != null || ml.tradeTicket !== undefined || ml.rawAccountHashSource !== undefined || ml.rawAccountSha256 != null || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(_subjMint)));
     if (isPlainBundleObj(ml) && ml.included === false && _hasMintClaims) {
       errs.push("mintLayer.included=false cannot coexist with mint/risk/tradeTicket/subject.mint claims");
@@ -1105,8 +1185,8 @@
             if (badTtHb) errs.push("mintLayer.tradeTicket.hardBlocks must be an array of non-empty strings when present");
             else if (tt.hardBlocks.length > 0 && r.verdict !== "BLOCK") errs.push('mintLayer.tradeTicket.hardBlocks [' + tt.hardBlocks.map(safeDisp).join(", ") + '] contradicts mintLayer.risk.verdict "' + safeDisp(r.verdict) + '"');
           }
-          if (r.verdict === "ALLOW" && ((tt.drain && tt.drain.status === "danger") || (tt.cabal && tt.cabal.status === "danger"))) {
-            errs.push("mintLayer.risk.verdict ALLOW contradicts danger drain/cabal status in tradeTicket");
+          if (r.verdict === "ALLOW" && ((tt.drain && tt.drain.status === "danger") || (tt.cabal && tt.cabal.status === "danger") || (tt.tax && tt.tax.status === "danger") || (tt.exitCost && tt.exitCost.status === "danger"))) {
+            errs.push("mintLayer.risk.verdict ALLOW contradicts danger drain/cabal/tax/exitCost status in tradeTicket");
           }
         }
       }
@@ -1138,8 +1218,8 @@
         (typeof cl.hhiDelta === "number" && Number.isFinite(cl.hhiDelta) && cl.hhiDelta > 0) ||
         (Array.isArray(cl.clusters) && cl.clusters.length > 0) ||
         Boolean(cl.creatorLink && cl.creatorLink.detected === true);
-      if (cl.verdict === "UNAVAILABLE" && hasCollapseEvidence) {
-        errs.push("clusterLayer claims UNAVAILABLE despite creatorLink/cluster collapse evidence");
+      if ((cl.verdict === "UNAVAILABLE" || cl.verdict === "INCONCLUSIVE") && hasCollapseEvidence) {
+        errs.push("clusterLayer claims " + cl.verdict + " despite creatorLink/cluster collapse evidence");
       }
       if (cl.verdict === "INDEPENDENT_PASS") {
         var total = cl.analyzedWalletCount;
@@ -1224,7 +1304,9 @@
           var rawUnexpLoss = fw.simulation && fw.simulation.balanceDelta ? fw.simulation.balanceDelta.unexplainedSolLossLamports : null;
           var hasUnexpLoss = (typeof rawUnexpLoss === "number" && Number.isFinite(rawUnexpLoss) && rawUnexpLoss > 0) || (typeof rawUnexpLoss === "string" && /^\d+$/.test(rawUnexpLoss) && BigInt(rawUnexpLoss) > 0n);
           var hasSimContradiction = Boolean(fw.simulation && fw.simulation.executed === false && fw.simulation.balanceDelta && fw.simulation.balanceDelta.evaluated === true);
-          if ((fw.verdict === "SAFE" || fw.allowSign === true) && (fwFindings.length > 0 || (typeof fw.riskScore === "number" && fw.riskScore >= 15) || hasSimErr || hasSimMismatch || hasUnexpLoss || hasSimContradiction)) {
+          var fwOutSol = fw.decodedOutflow && typeof fw.decodedOutflow.solOutLamports === "string" && /^\d+$/.test(fw.decodedOutflow.solOutLamports) ? BigInt(fw.decodedOutflow.solOutLamports) : 0n;
+          var fwHasExtOut = Boolean((fwOutSol > 0n && Array.isArray(fw.decodedOutflow && fw.decodedOutflow.recipients) && fw.decodedOutflow.recipients.length > 0) || (Array.isArray(fw.decodedOutflow && fw.decodedOutflow.unknownPrograms) && fw.decodedOutflow.unknownPrograms.length > 0));
+          if ((fw.verdict === "SAFE" || fw.allowSign === true) && (fwFindings.length > 0 || fwHasExtOut || (typeof fw.riskScore === "number" && fw.riskScore >= 15) || hasSimErr || hasSimMismatch || hasUnexpLoss || hasSimContradiction)) {
             errs.push('executionLayer.txFirewall claims verdict="' + safeDisp(fw.verdict) + '" / allowSign=' + safeDisp(fw.allowSign) + " despite contradictory findings/riskScore/simulation");
           }
           if (fw.verdict === "WARN" && (hasFwCrit || (hasFwHigh && (typeof fw.riskScore !== "number" || !Number.isFinite(fw.riskScore) || fw.riskScore >= 50 || ptsSum >= 50)) || hasSimMismatch || hasUnexpLoss)) {

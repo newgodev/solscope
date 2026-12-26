@@ -18,7 +18,11 @@ import {
 import { canonicalJson, isPlainCanonicalObject, sha256BytesHex, sha256Hex } from "./canonical.js";
 import { deriveAssociatedTokenAddress, isOnEd25519Curve } from "./ed25519-curve.js";
 import {
+  ADDRESS_LOOKUP_TABLE_PROGRAM_ID,
   ATOKEN_PROGRAM_ID,
+  BPF_LOADER_2_PROGRAM_ID,
+  BPF_LOADER_UPGRADEABLE_PROGRAM_ID,
+  BPF_LOADER_V4_PROGRAM_ID,
   COMPUTE_BUDGET_PROGRAM_ID,
   MEMO_V1_PROGRAM_ID,
   MEMO_V2_PROGRAM_ID,
@@ -28,6 +32,7 @@ import {
   SYSTEM_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
+  VOTE_PROGRAM_ID,
   WSOL_MINT
 } from "./program-ids.js";
 
@@ -55,8 +60,48 @@ const BUILTIN_CU_PROGRAMS = new Set([
   ED25519_PRECOMPILE,
   SECP256K1_PRECOMPILE,
   SECP256R1_PRECOMPILE,
-  "Vote111111111111111111111111111111111111111"
+  VOTE_PROGRAM_ID
 ]);
+
+function asByteView(v) {
+  if (v instanceof Uint8Array) return v;
+  if (ArrayBuffer.isView(v) && v.BYTES_PER_ELEMENT === 1) {
+    return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  }
+  return null;
+}
+
+// v2.3.1 V231-10: Bounded SIMD-0266 / p-token TokenInstruction::Batch (op=255) unpacker (fail-closed)
+function unpackTokenBatchInstruction(ix) {
+  const data = asByteView(ix?.data) || new Uint8Array(0);
+  if (data.length < 2 || data[0] !== 255) return { ok: false, reason: "invalid_batch_header", subInstructions: [] };
+  const accts = Array.isArray(ix?.accounts) ? ix.accounts : [];
+  const subInstructions = [];
+  let off = 1;
+  let acctCursor = 0;
+  let count = 0;
+  while (off < data.length) {
+    if (++count > 32) return { ok: false, reason: "batch_exceeds_max_subinstructions", subInstructions };
+    if (off + 2 > data.length) return { ok: false, reason: "truncated_batch_sub_header", subInstructions };
+    const numAccts = data[off++];
+    const subLen = data[off++];
+    if (subLen === 0 || off + subLen > data.length) return { ok: false, reason: "truncated_or_empty_batch_sub_data", subInstructions };
+    if (acctCursor + numAccts > accts.length) return { ok: false, reason: "batch_account_slice_oob", subInstructions };
+    const subData = data.subarray(off, off + subLen);
+    if (subData[0] === 255) return { ok: false, reason: "nested_token_batch_forbidden", subInstructions };
+    const subAccts = accts.slice(acctCursor, acctCursor + numAccts);
+    off += subLen;
+    acctCursor += numAccts;
+    subInstructions.push({
+      index: ix.index,
+      programId: ix.programId,
+      accounts: subAccts,
+      data: subData
+    });
+  }
+  if (subInstructions.length === 0) return { ok: false, reason: "empty_token_batch", subInstructions: [] };
+  return { ok: true, reason: null, subInstructions };
+}
 
 export const KNOWN_PROGRAMS = Object.freeze({
   [SYSTEM_PROGRAM]: { name: "System Program", trusted: true },
@@ -419,12 +464,44 @@ export function decodeDexInstruction(programId, data, accounts = [], signers = n
       }
     }
 
-    // Resolve destination ownership — verify ALL destination slots (never let extraDest shadow destinationAccount!)
-    const allowedOwners = new Set(effAuth ? [effAuth] : (feePayer ? [feePayer] : []));
+    // v2.3.1 V231-05: Bind allowedOwners to source account owner when known (prevents co-signer/delegate DEX swap hijack!)
+    const srcMetaEarly = sourceAccount ? (tokenAccountMeta?.[sourceAccount] || sameTxAtas?.[sourceAccount] || null) : null;
+    const srcOwnerEarly = srcMetaEarly?.owner || null;
+    let allowedOwners = new Set(srcOwnerEarly ? [srcOwnerEarly] : (effAuth ? [effAuth] : (feePayer ? [feePayer] : [])));
     const isRedirectSlot = Boolean((extraDest && destinationAccount && extraDest !== destinationAccount) || (explicitExtraDest && extraDest));
     let destOwnerVerified = false;
     let destOwnerMismatch = false;
     let resolvedDestOwner = null;
+    if (srcOwnerEarly && effAuth && effAuth !== srcOwnerEarly) {
+      destOwnerMismatch = true;
+      findings.push(normalizeFinding({
+        id: "DRN-014",
+        severity: "CRITICAL",
+        points: 60,
+        title: `${progInfo.name} Delegate / Co-Signer Swap Hijack`,
+        detail: `${action} authority ${shortAddr(effAuth)} does not own source token account ${shortAddr(sourceAccount)} (owner=${shortAddr(srcOwnerEarly)}).`
+      }));
+    } else if (!srcOwnerEarly && effAuth && feePayer && effAuth !== feePayer && sourceAccount) {
+      const srcIsOtherSignerAta = resolvedInMint && [...signerSet].some((s) => s !== effAuth && isCanonicalAtaOf(sourceAccount, s, resolvedInMint));
+      if (srcIsOtherSignerAta) {
+        destOwnerMismatch = true;
+        findings.push(normalizeFinding({
+          id: "DRN-014",
+          severity: "CRITICAL",
+          points: 60,
+          title: `${progInfo.name} Co-Signer Swap Routing Other Signer's ATA`,
+          detail: `${action} authority ${shortAddr(effAuth)} attempts to swap from another signer's canonical ATA ${shortAddr(sourceAccount)}.`
+        }));
+      } else {
+        findings.push(normalizeFinding({
+          id: "DRN-014",
+          severity: "HIGH",
+          points: 35,
+          title: `${progInfo.name} Multi-Signer Swap Authority Differs From Fee Payer`,
+          detail: `${action} uses co-signer authority ${shortAddr(effAuth)} (!= feePayer ${shortAddr(feePayer)}) without pre-verified source account ownership — simulation required.`
+        }));
+      }
+    }
 
     const verifyDestSlot = (slotAddr, isShadowSlot) => {
       if (!slotAddr) return { verified: false, mismatch: false, owner: null };
@@ -1201,18 +1278,20 @@ export function decodeDexInstruction(programId, data, accounts = [], signers = n
  */
 export function decodeTokenAccountMeta(base64OrBytes) {
   if (!base64OrBytes) return null;
-  let u8;
-  if (base64OrBytes instanceof Uint8Array) u8 = base64OrBytes;
-  else if (typeof base64OrBytes === "string") u8 = decodeBase64(base64OrBytes);
-  else if (Array.isArray(base64OrBytes) && typeof base64OrBytes[0] === "string") u8 = decodeBase64(base64OrBytes[0]);
-  else return null;
-  if (u8.length < 72 || u8.length === 82) return null;
+  let u8 = asByteView(base64OrBytes);
+  if (!u8) {
+    if (typeof base64OrBytes === "string") u8 = decodeBase64(base64OrBytes);
+    else if (Array.isArray(base64OrBytes) && typeof base64OrBytes[0] === "string") u8 = decodeBase64(base64OrBytes[0]);
+    else return null;
+  }
+  if (u8.length < 72 || u8.length === 82 || u8.length === 355) return null;
   if (u8.length >= 166 && u8[165] !== 2) return null;
   const mint = encodeBase58(u8.subarray(0, 32));
   const tokenOwner = encodeBase58(u8.subarray(32, 64));
   const amountRaw = readU64LE(u8, 64).toString();
   let delegate = null;
   let hasDelegate = false;
+  let delegatedAmountRaw = "0";
   let state = null;
   let closeAuthority = null;
   if (u8.length >= 109) {
@@ -1220,6 +1299,7 @@ export function decodeTokenAccountMeta(base64OrBytes) {
     if (delTag === 1) {
       hasDelegate = true;
       delegate = encodeBase58(u8.subarray(76, 108));
+      if (u8.length >= 129) delegatedAmountRaw = readU64LE(u8, 121).toString();
     }
     state = u8[108];
   }
@@ -1236,6 +1316,7 @@ export function decodeTokenAccountMeta(base64OrBytes) {
     amountRaw,
     hasDelegate,
     delegate,
+    delegatedAmountRaw,
     state,
     closeAuthority,
     dataLength: u8.length
@@ -1258,8 +1339,8 @@ export function decodeTokenAmountFromAccountData(base64Data) {
  * Pure-JS Solana Address Lookup Table account decoder (56B header + N*32B pubkeys).
  */
 export function decodeAddressLookupTableBytes(base64OrBytes) {
-  let u8 = new Uint8Array(0);
-  if (base64OrBytes instanceof Uint8Array) u8 = base64OrBytes;
+  let u8 = asByteView(base64OrBytes) || new Uint8Array(0);
+  if (u8.length > 0) { /* cross-realm byte view accepted */ }
   else if (typeof base64OrBytes === "string") {
     try { u8 = decodeBase64(base64OrBytes); } catch { return []; }
   }
@@ -1313,10 +1394,25 @@ export function extractDecodedOutflow(decoded, opts = {}) {
 
   let solOut = 0n;
   let feePayerSolOut = 0n;
+  let feePayerSolIn = 0n;
   let jitoTipLamports = 0n;
   let selfWsolWrapLamports = 0n;
   const signerSolOutByAddress = {};
+  const signerSolInByAddress = {};
   const mevTipRecipients = [];
+  let estimatedThirdPartyAtaRentLamports = 0n;
+  let estimatedSelfAtaRentLamports = 0n;
+  const thirdPartyAtaOwners = [];
+  for (const c of accountCreations) {
+    if (!c.payer || !signers.has(c.payer)) continue;
+    const estRent = computeRentExemptMinimumLamports(c.tokenProgram === TOKEN_2022_PROGRAM_ID ? 2048 : 165);
+    if (c.walletOwner && c.walletOwner !== c.payer && !signers.has(c.walletOwner)) {
+      estimatedThirdPartyAtaRentLamports += estRent;
+      if (!thirdPartyAtaOwners.includes(c.walletOwner)) thirdPartyAtaOwners.push(c.walletOwner);
+    } else if (c.walletOwner === feePayer && c.payer === feePayer) {
+      estimatedSelfAtaRentLamports += estRent;
+    }
+  }
   let cuLimit = null;
   let cuPriceMicro = null;
   let builtinIxCount = 0;
@@ -1424,6 +1520,12 @@ export function extractDecodedOutflow(decoded, opts = {}) {
             if (from && signers.has(from)) {
               signerSolOutByAddress[from] = ((signerSolOutByAddress[from] ? BigInt(signerSolOutByAddress[from]) : 0n) + lamports).toString();
             }
+            if (to && from !== to) {
+              if (to === feePayer) feePayerSolIn += lamports;
+              if (signers.has(to)) {
+                signerSolInByAddress[to] = ((signerSolInByAddress[to] ? BigInt(signerSolInByAddress[to]) : 0n) + lamports).toString();
+              }
+            }
             if (to && MEV_TIP_ACCOUNTS.has(to)) {
               jitoTipLamports += lamports;
               if (!mevTipRecipients.includes(to)) mevTipRecipients.push(to);
@@ -1479,28 +1581,42 @@ export function extractDecodedOutflow(decoded, opts = {}) {
         }
       }
     } else if ((ix.programId === TOKEN_PROGRAM_ID || ix.programId === TOKEN_2022_PROGRAM_ID) && data.length >= 1) {
-      const op = data[0];
-      if (op === 9 && data.length === 1) {
+      const tokSubList = data[0] === 255
+        ? (unpackTokenBatchInstruction(ix).ok ? unpackTokenBatchInstruction(ix).subInstructions : [])
+        : [ix];
+      for (const tix of tokSubList) {
+      const tdata = asByteView(tix.data) || new Uint8Array(0);
+      if (tdata.length < 1) continue;
+      const op = tdata[0];
+      if (op === 9 && tdata.length === 1) {
         tokenCloses.push({
-          account: ix.accounts[0] || null,
-          destination: ix.accounts[1] || null,
-          authority: ix.accounts[2] || null
+          account: tix.accounts[0] || null,
+          destination: tix.accounts[1] || null,
+          authority: tix.accounts[2] || null
         });
-      } else if ((op === 4 && data.length >= 9) || (op === 13 && data.length >= 10)) {
+      } else if (tix.programId === TOKEN_2022_PROGRAM_ID && op === 38) {
+        tokenCloses.push({
+          kind: "Token2022::WithdrawExcessLamports",
+          account: tix.accounts[0] || null,
+          destination: tix.accounts[1] || null,
+          authority: tix.accounts[2] || null
+        });
+      } else if ((op === 4 && tdata.length >= 9) || (op === 13 && tdata.length >= 10)) {
         tokenApprovals.push({
-          source: ix.accounts[0] || null,
-          delegate: op === 4 ? (ix.accounts[1] || null) : (ix.accounts[2] || null)
+          source: tix.accounts[0] || null,
+          delegate: op === 4 ? (tix.accounts[1] || null) : (tix.accounts[2] || null),
+          amountRaw: readU64LE(tdata, 1).toString()
         });
-      } else if (op === 6 && data.length >= 3 && data[1] === 3) {
-        const newAuth = data[2] === 1 && data.length >= 35 ? encodeBase58(data.subarray(3, 35)) : null;
+      } else if (op === 6 && tdata.length >= 3 && tdata[1] === 3) {
+        const newAuth = tdata[2] === 1 && tdata.length >= 35 ? encodeBase58(tdata.subarray(3, 35)) : null;
         tokenCloseAuthoritySets.push({
-          account: ix.accounts[0] || null,
+          account: tix.accounts[0] || null,
           newAuthority: newAuth
         });
-      } else if (op === 3 && data.length >= 9) {
-        const src = ix.accounts[0] || null;
-        const dest = ix.accounts[1] || null;
-        const auth = ix.accounts[2] || null;
+      } else if (op === 3 && tdata.length >= 9) {
+        const src = tix.accounts[0] || null;
+        const dest = tix.accounts[1] || null;
+        const auth = tix.accounts[2] || null;
         const srcMeta = src ? (tokenAccountMeta?.[src] || sameTxAtas[src] || null) : null;
         const destMeta = dest ? (tokenAccountMeta?.[dest] || sameTxAtas[dest] || null) : null;
         const isSelfTransfer = Boolean(
@@ -1518,13 +1634,13 @@ export function extractDecodedOutflow(decoded, opts = {}) {
           sourceOwner: srcMeta?.owner || null,
           destinationOwner: destMeta?.owner || null,
           isSelfTransfer,
-          amountRaw: readU64LE(data, 1).toString()
+          amountRaw: readU64LE(tdata, 1).toString()
         });
-      } else if (op === 12 && data.length >= 10) {
-        const src = ix.accounts[0] || null;
-        const mint = ix.accounts[1] || null;
-        const dest = ix.accounts[2] || null;
-        const auth = ix.accounts[3] || null;
+      } else if (op === 12 && tdata.length >= 10) {
+        const src = tix.accounts[0] || null;
+        const mint = tix.accounts[1] || null;
+        const dest = tix.accounts[2] || null;
+        const auth = tix.accounts[3] || null;
         const srcMeta = src ? (tokenAccountMeta?.[src] || sameTxAtas[src] || null) : null;
         const destMeta = dest ? (tokenAccountMeta?.[dest] || sameTxAtas[dest] || null) : null;
         const isSelfTransfer = Boolean(
@@ -1537,18 +1653,18 @@ export function extractDecodedOutflow(decoded, opts = {}) {
           mint,
           destination: dest,
           authority: auth,
-          decimals: data[9],
+          decimals: tdata[9],
           mintProvenance: "wire",
           sourceOwner: srcMeta?.owner || null,
           destinationOwner: destMeta?.owner || null,
           isSelfTransfer,
-          amountRaw: readU64LE(data, 1).toString()
+          amountRaw: readU64LE(tdata, 1).toString()
         });
-      } else if (ix.programId === TOKEN_2022_PROGRAM_ID && op === 26 && data.length >= 19 && data[1] === 1) {
-        const src = ix.accounts[0] || null;
-        const mint = ix.accounts[1] || null;
-        const dest = ix.accounts[2] || null;
-        const auth = ix.accounts[3] || null;
+      } else if (tix.programId === TOKEN_2022_PROGRAM_ID && op === 26 && tdata.length >= 19 && tdata[1] === 1) {
+        const src = tix.accounts[0] || null;
+        const mint = tix.accounts[1] || null;
+        const dest = tix.accounts[2] || null;
+        const auth = tix.accounts[3] || null;
         const srcMeta = src ? (tokenAccountMeta?.[src] || sameTxAtas[src] || null) : null;
         const destMeta = dest ? (tokenAccountMeta?.[dest] || sameTxAtas[dest] || null) : null;
         const isSelfTransfer = Boolean(
@@ -1561,24 +1677,44 @@ export function extractDecodedOutflow(decoded, opts = {}) {
           mint,
           destination: dest,
           authority: auth,
-          decimals: data[10],
+          decimals: tdata[10],
           mintProvenance: "wire",
           sourceOwner: srcMeta?.owner || null,
           destinationOwner: destMeta?.owner || null,
           isSelfTransfer,
-          amountRaw: readU64LE(data, 2).toString(),
-          feeRaw: readU64LE(data, 11).toString()
+          amountRaw: readU64LE(tdata, 2).toString(),
+          feeRaw: readU64LE(tdata, 11).toString()
         });
-      } else if ((op === 8 && data.length >= 9) || (op === 15 && data.length >= 10)) {
-        const src = ix.accounts[0] || null;
-        const mint = ix.accounts[1] || null;
+      } else if ((op === 8 && tdata.length >= 9) || (op === 15 && tdata.length >= 10)) {
+        const src = tix.accounts[0] || null;
+        const mint = tix.accounts[1] || null;
         tokenBurns.push({
           kind: op === 8 ? "SPL::Burn" : "SPL::BurnChecked",
           source: src,
           mint,
-          decimals: op === 15 ? data[9] : (tokenAccountMeta?.[src]?.decimals ?? null),
-          amountRaw: readU64LE(data, 1).toString()
+          decimals: op === 15 ? tdata[9] : (tokenAccountMeta?.[src]?.decimals ?? null),
+          amountRaw: readU64LE(tdata, 1).toString()
         });
+      }
+      } // end tokSubList
+    } else if (ix.programId === VOTE_PROGRAM_ID && data.length >= 12) {
+      const vDisc = readU32LE(data, 0);
+      if (vDisc === 3) {
+        const lam = readU64LE(data, 4);
+        const from = ix.accounts[0] || null;
+        const to = ix.accounts[1] || null;
+        if (lam > 0n) {
+          solOut += lam;
+          if (to && MEV_TIP_ACCOUNTS.has(to)) {
+            jitoTipLamports += lam;
+            if (!mevTipRecipients.includes(to)) mevTipRecipients.push(to);
+          }
+          if (to && from !== to) {
+            if (to === feePayer) feePayerSolIn += lam;
+            if (signers.has(to)) signerSolInByAddress[to] = ((signerSolInByAddress[to] ? BigInt(signerSolInByAddress[to]) : 0n) + lam).toString();
+          }
+          solTransfers.push({ kind: "Vote::Withdraw", from, to, lamports: lam.toString(), countedAsOutflow: true });
+        }
       }
     } else if (ix.programId === STAKE_PROGRAM && data.length >= 12) {
       const sDisc = readU32LE(data, 0);
@@ -1592,6 +1728,10 @@ export function extractDecodedOutflow(decoded, opts = {}) {
           if (to && MEV_TIP_ACCOUNTS.has(to)) {
             jitoTipLamports += lam;
             if (!mevTipRecipients.includes(to)) mevTipRecipients.push(to);
+          }
+          if (sDisc === 4 && to && from !== to) {
+            if (to === feePayer) feePayerSolIn += lam;
+            if (signers.has(to)) signerSolInByAddress[to] = ((signerSolInByAddress[to] ? BigInt(signerSolInByAddress[to]) : 0n) + lam).toString();
           }
           solTransfers.push({
             kind: sDisc === 4 ? "Stake::Withdraw" : sDisc === 3 ? "Stake::Split" : sDisc === 16 ? "Stake::MoveStake" : "Stake::MoveLamports",
@@ -1612,16 +1752,35 @@ export function extractDecodedOutflow(decoded, opts = {}) {
   const effCuLimit = clampedExplicitCu !== null ? clampedExplicitCu : cappedDefaultCu;
   const priorityFeeLamports = cuPriceMicro !== null ? (effCuLimit * cuPriceMicro + 999_999n) / 1_000_000n : 0n;
   const signatureFeeLamports = BigInt(Math.max(1, numSigners) + precompileSigCount) * BASE_SIG_FEE_LAMPORTS;
+  const nonBenignCloseDests = tokenCloses
+    .filter((tc) => {
+      if (!tc || !tc.destination) return false;
+      const acctMeta = tc.account ? (tokenAccountMeta?.[tc.account] || sameTxAtas[tc.account] || null) : null;
+      const isBenign = Boolean(
+        tc.kind !== "Token2022::WithdrawExcessLamports" &&
+        tc.destination === tc.authority &&
+        signers.has(tc.destination) &&
+        (acctMeta?.owner ? acctMeta.owner === tc.destination : tc.destination === feePayer)
+      );
+      return !isBenign;
+    })
+    .map((tc) => tc.destination);
   const recipients = [...new Set([
     ...solTransfers.filter((t) => t.countedAsOutflow && t.to).map((t) => t.to),
-    ...tokenTransfers.filter((t) => !t.isSelfTransfer && t.destination).map((t) => t.destination)
+    ...tokenTransfers.filter((t) => !t.isSelfTransfer && t.destination).map((t) => t.destination),
+    ...thirdPartyAtaOwners,
+    ...nonBenignCloseDests
   ])];
 
   return {
     feePayer,
     solOutLamports: solOut.toString(),
     feePayerSolOutLamports: feePayerSolOut.toString(),
+    feePayerSolInLamports: feePayerSolIn.toString(),
     signerSolOutByAddress,
+    signerSolInByAddress,
+    estimatedThirdPartyAtaRentLamports: estimatedThirdPartyAtaRentLamports.toString(),
+    estimatedSelfAtaRentLamports: estimatedSelfAtaRentLamports.toString(),
     solOutSol: lamportsToSolNumber(solOut),
     signatureFeeLamports: signatureFeeLamports.toString(),
     priorityFeeLamports: priorityFeeLamports.toString(),
@@ -1676,6 +1835,7 @@ export function accountRowsToState(rows) {
       tokenOwner: meta ? meta.tokenOwner : null,
       delegate: meta ? meta.delegate : null,
       hasDelegate: meta ? meta.hasDelegate : false,
+      delegatedAmount: meta ? (meta.delegatedAmountRaw || "0") : "0",
       tokenState: meta ? meta.state : null,
       closeAuthority: meta ? meta.closeAuthority : null
     };
@@ -1741,6 +1901,7 @@ export function evaluateSimulatedBalanceDelta({
     const isFeePayer = c.payer === feePayer;
     const isCosignerSelf = !isFeePayer && signerSet.has(c.payer) && c.walletOwner === c.payer;
     if (!isFeePayer && !isCosignerSelf) continue;
+    if (!c.walletOwner || !c.mint || !isCanonicalAtaOf(c.account, c.walletOwner, c.mint)) continue;
     const preMeta = pre?.accountMetaByAddress?.[c.account] || null;
     const postMeta = post?.accountMetaByAddress?.[c.account] || null;
     if (!postMeta || !postMeta.exists) continue;
@@ -1779,13 +1940,11 @@ export function evaluateSimulatedBalanceDelta({
   const outerProgByIdx = new Map();
   for (const oix of decoded?.instructions || []) outerProgByIdx.set(oix.index, oix.programId);
   const opaqueIdxSet = new Set((decodedOutflow.opaqueDexInstructions || []).map((o) => o.index));
-  if (Array.isArray(innerInstructions) && Array.isArray(loadedKeys) && post?.accountMetaByAddress) {
+  if (Array.isArray(innerInstructions) && Array.isArray(loadedKeys) && post?.accountMetaByAddress && outerProgByIdx.size > 0) {
     for (const grp of innerInstructions) {
-      const outerPid = outerProgByIdx.size > 0 ? (outerProgByIdx.get(grp?.index) || null) : null;
-      if (outerProgByIdx.size > 0) {
-        const outerAllowed = outerPid === ATOKEN_PROGRAM || (TRUSTED_DEX_PROGRAMS.has(outerPid) && !opaqueIdxSet.has(grp?.index));
-        if (!outerAllowed) continue;
-      }
+      const outerPid = outerProgByIdx.get(grp?.index) || null;
+      const outerAllowed = outerPid === ATOKEN_PROGRAM || (TRUSTED_DEX_PROGRAMS.has(outerPid) && !opaqueIdxSet.has(grp?.index));
+      if (!outerAllowed) continue;
       for (const ix of grp?.instructions || []) {
         if (cpiSelfCount >= 2) break;
         if (!ix || typeof ix.programIdIndex !== "number") continue;
@@ -1812,8 +1971,14 @@ export function evaluateSimulatedBalanceDelta({
         if (postMeta.tokenOwner !== feePayer || !postMeta.tokenMint || !isCanonicalAtaOf(newAcct, feePayer, postMeta.tokenMint)) continue;
         if (postMeta.hasDelegate || (postMeta.closeAuthority && postMeta.closeAuthority !== feePayer)) continue;
         const exactRent = computeRentExemptMinimumLamports(postMeta.dataLength);
+        const preAcctLam = BigInt(preMeta.lamports || "0");
+        if (preAcctLam > 0n && preMeta.owner !== SYSTEM_PROGRAM) continue;
         const postAcctLam = BigInt(postMeta.lamports || "0");
-        const credit = [cpiLam, exactRent, postAcctLam].reduce((a, b) => (a < b ? a : b));
+        const actualGain = postAcctLam > preAcctLam ? postAcctLam - preAcctLam : 0n;
+        const alreadyDecoded = totalSolFundedToAcct.get(newAcct) || 0n;
+        const uncreditedGain = actualGain > alreadyDecoded ? actualGain - alreadyDecoded : 0n;
+        const rentNeeded = exactRent > preAcctLam ? exactRent - preAcctLam : 0n;
+        const credit = [cpiLam, rentNeeded, uncreditedGain].reduce((a, b) => (a < b ? a : b));
         if (credit > 0n) {
           credited.add(newAcct);
           provenRentLamports += credit;
@@ -1824,8 +1989,10 @@ export function evaluateSimulatedBalanceDelta({
     }
   }
 
+  const decodedFeePayerSolIn = BigInt(decodedOutflow.feePayerSolInLamports || "0");
+  const netDecodedFeePayerSol = decodedFeePayerSol - decodedFeePayerSolIn;
   const simulatedLoss = preBig - postBig;
-  const unexplained = simulatedLoss - decodedFeePayerSol - fees - provenRentLamports;
+  const unexplained = simulatedLoss - netDecodedFeePayerSol - fees - provenRentLamports;
   let solMismatch = unexplained > tol;
 
   // Check co-signer SOL balance mismatches AND post-sim program-owner (System::Assign) hijacks on ALL signers!
@@ -1833,7 +2000,8 @@ export function evaluateSimulatedBalanceDelta({
   for (const sAddr of signerSet) {
     const sPreMeta = pre?.accountMetaByAddress?.[sAddr] || null;
     const sPostMeta = post?.accountMetaByAddress?.[sAddr] || null;
-    if (sPreMeta?.owner && sPostMeta?.owner && sPostMeta.owner !== sPreMeta.owner) {
+    const expectedSignerOwner = sPreMeta?.owner || SYSTEM_PROGRAM;
+    if (sPostMeta?.owner && sPostMeta.owner !== expectedSignerOwner) {
       signerMismatches.push({
         signer: sAddr,
         decodedOutLamports: "0",
@@ -1850,8 +2018,9 @@ export function evaluateSimulatedBalanceDelta({
     if (sPre === undefined || sPost === undefined) continue;
     const sLoss = BigInt(sPre) - BigInt(sPost);
     const sDecoded = BigInt(decodedOutflow.signerSolOutByAddress?.[sAddr] || "0");
+    const sDecodedIn = BigInt(decodedOutflow.signerSolInByAddress?.[sAddr] || "0");
     const sProvenRent = provenRentBySigner.get(sAddr) || 0n;
-    const sAllowed = sDecoded + sProvenRent;
+    const sAllowed = sDecoded - sDecodedIn + sProvenRent;
     if (sLoss - sAllowed > tol) {
       signerMismatches.push({
         signer: sAddr,
@@ -1891,8 +2060,8 @@ export function evaluateSimulatedBalanceDelta({
       const destOwnerOk = Boolean(
         destPostMeta &&
         (destPostMeta.owner === TOKEN_PROGRAM_ID || destPostMeta.owner === TOKEN_2022_PROGRAM_ID) &&
-        (!srcPreMeta?.tokenOwner || destPostMeta.tokenOwner === srcPreMeta.tokenOwner) &&
-        (!srcPreMeta?.tokenMint || !destPostMeta.tokenMint || destPostMeta.tokenMint === srcPreMeta.tokenMint) &&
+        Boolean(srcPreMeta?.tokenOwner && destPostMeta.tokenOwner === srcPreMeta.tokenOwner) &&
+        Boolean(!srcPreMeta?.tokenMint || !destPostMeta.tokenMint || destPostMeta.tokenMint === srcPreMeta.tokenMint) &&
         (!destPostMeta.hasDelegate || destPostMeta.delegate === srcPreMeta?.tokenOwner) &&
         (!destPostMeta.closeAuthority || destPostMeta.closeAuthority === srcPreMeta?.tokenOwner)
       );
@@ -1907,9 +2076,22 @@ export function evaluateSimulatedBalanceDelta({
           const dPost = post?.tokenAmountByAddress?.[t.destination] !== undefined ? safeParseBigInt(post.tokenAmountByAddress[t.destination], 0n) : null;
           let rawGain = (dPre !== null && dPost !== null && dPost > dPre) ? (dPost - dPre) : 0n;
           const otherIn = nonSelfInboundToDest.get(t.destination) || 0n;
-          const syncWrapIn = destPostMeta.tokenMint === WSOL_MINT_ADDR ? (totalSolFundedToAcct.get(t.destination) || 0n) : 0n;
-          const deduct = otherIn + syncWrapIn;
-          availDestGain = rawGain > deduct ? (rawGain - deduct) : 0n;
+          const isDexSwapDest = (decodedOutflow.decodedDexSwaps || []).some((ds) => ds && ds.destinationAccount === t.destination);
+          if (isDexSwapDest) {
+            availDestGain = 0n;
+          } else {
+            const syncWrapIn = destPostMeta.tokenMint === WSOL_MINT_ADDR ? (totalSolFundedToAcct.get(t.destination) || 0n) : 0n;
+            const deduct = otherIn + syncWrapIn;
+            let candGain = rawGain > deduct ? (rawGain - deduct) : 0n;
+            if (destPostMeta.tokenMint === WSOL_MINT_ADDR && destPreMeta && destPostMeta) {
+              const preDL = BigInt(destPreMeta.lamports || "0");
+              const postDL = BigInt(destPostMeta.lamports || "0");
+              const destLamGain = postDL > preDL ? (postDL - preDL) : 0n;
+              const netWsolLamGain = destLamGain > syncWrapIn ? (destLamGain - syncWrapIn) : 0n;
+              if (netWsolLamGain < candGain) candGain = netWsolLamGain;
+            }
+            availDestGain = candGain;
+          }
           remainingSelfGainByDest.set(t.destination, availDestGain);
         }
       }
@@ -1928,7 +2110,14 @@ export function evaluateSimulatedBalanceDelta({
     if (amt > 0n) decodedBySource.set(b.source, (decodedBySource.get(b.source) || 0n) + amt);
   }
   for (const ds of decodedOutflow.decodedDexSwaps || []) {
-    if (!ds.sourceAccount || !ds.inAmountRaw) continue;
+    if (!ds.sourceAccount || !ds.inAmountRaw || ds.destOwnerMismatch) continue;
+    const sPreM = pre?.accountMetaByAddress?.[ds.sourceAccount] || null;
+    if (sPreM?.tokenOwner && ds.authority && sPreM.tokenOwner !== ds.authority) continue;
+    if (ds.destinationAccount && sPreM?.tokenOwner) {
+      const dMeta = post?.accountMetaByAddress?.[ds.destinationAccount] || pre?.accountMetaByAddress?.[ds.destinationAccount] || decodedOutflow.sameTxAtas?.[ds.destinationAccount] || null;
+      const dOwn = dMeta?.tokenOwner || dMeta?.owner || null;
+      if (dOwn && dOwn !== sPreM.tokenOwner && dOwn !== SYSTEM_PROGRAM) continue;
+    }
     decodedBySource.set(ds.sourceAccount, (decodedBySource.get(ds.sourceAccount) || 0n) + safeParseBigInt(ds.inAmountRaw, 0n));
   }
 
@@ -1938,11 +2127,12 @@ export function evaluateSimulatedBalanceDelta({
     if (remainingUnwrapGainByDest.has(dest)) return remainingUnwrapGainByDest.get(dest);
     let netGain = 0n;
     if (dest === feePayer) {
-      netGain = (postBig - preBig) + decodedFeePayerSol + fees + provenRentLamports;
+      netGain = (postBig - preBig) + netDecodedFeePayerSol + fees + provenRentLamports;
     } else if (pre?.lamportsByAddress?.[dest] !== undefined && post?.lamportsByAddress?.[dest] !== undefined) {
       const sDecoded = BigInt(decodedOutflow.signerSolOutByAddress?.[dest] || "0");
+      const sDecodedIn = BigInt(decodedOutflow.signerSolInByAddress?.[dest] || "0");
       const sRent = provenRentBySigner.get(dest) || 0n;
-      netGain = (BigInt(post.lamportsByAddress[dest]) - BigInt(pre.lamportsByAddress[dest])) + sDecoded + sRent;
+      netGain = (BigInt(post.lamportsByAddress[dest]) - BigInt(pre.lamportsByAddress[dest])) + (sDecoded - sDecodedIn) + sRent;
     }
     const clamped = netGain > 0n ? netGain : 0n;
     remainingUnwrapGainByDest.set(dest, clamped);
@@ -1952,35 +2142,57 @@ export function evaluateSimulatedBalanceDelta({
   const topLevelCloseAuthSets = decodedOutflow.tokenCloseAuthoritySets || [];
   const topLevelCloses = decodedOutflow.tokenCloses || [];
 
-  // W5-01 #11: Do not include blanket hasOpaqueDex in isSignerRelevant (prevents false DRN-008 on third-party AMM pool output vaults)
-  for (const [addr, preAmt] of Object.entries(pre?.tokenAmountByAddress || {})) {
+  // v2.3.1 V231-07 + EX05: Inspect union of pre token accounts, post newly-created signer ATAs, tokenCloses, and signer-funded accountCreations!
+  const candidateTokenAddrs = new Set(Object.keys(pre?.tokenAmountByAddress || {}));
+  for (const tc of topLevelCloses) if (tc?.account) candidateTokenAddrs.add(tc.account);
+  for (const c of decodedOutflow.accountCreations || []) if (c?.account) candidateTokenAddrs.add(c.account);
+  for (const [pAddr, pMeta] of Object.entries(post?.accountMetaByAddress || {})) {
+    if (pMeta && (pMeta.owner === TOKEN_PROGRAM_ID || pMeta.owner === TOKEN_2022_PROGRAM_ID)) {
+      if (decodedOutflow.sameTxAtas?.[pAddr] || totalSolFundedToAcct.has(pAddr) || (pMeta.tokenOwner && signerSet.has(pMeta.tokenOwner))) {
+        candidateTokenAddrs.add(pAddr);
+      }
+    }
+  }
+  for (const addr of candidateTokenAddrs) {
+    const hadPreTok = Object.prototype.hasOwnProperty.call(pre?.tokenAmountByAddress || {}, addr);
+    const preAmt = hadPreTok ? pre.tokenAmountByAddress[addr] : "0";
     const preMeta = pre?.accountMetaByAddress?.[addr] || null;
-    const isUnsetOwner = !preMeta || preMeta.tokenOwner === null || preMeta.tokenOwner === SYSTEM_PROGRAM;
+    const sameTxAta = decodedOutflow.sameTxAtas?.[addr] || null;
+    const postAmtRaw = post?.tokenAmountByAddress?.[addr];
+    const postMeta = post?.accountMetaByAddress?.[addr];
+    const inferredOwner = preMeta?.tokenOwner || sameTxAta?.owner || postMeta?.tokenOwner || null;
+    const inferredMint = preMeta?.tokenMint || sameTxAta?.mint || postMeta?.tokenMint || null;
+    const isUnsetOwner = hadPreTok && (!preMeta || preMeta.tokenOwner === null || preMeta.tokenOwner === SYSTEM_PROGRAM);
+    const isEphemeralClosed = !hadPreTok && (totalSolFundedToAcct.has(addr) || topLevelCloses.some((tc) => tc?.account === addr));
     const isSignerRelevant =
       decodedBySource.has(addr) ||
       isUnsetOwner ||
-      signerSet.has(preMeta.tokenOwner) ||
-      (preMeta.delegate && signerSet.has(preMeta.delegate));
+      (inferredOwner && signerSet.has(inferredOwner)) ||
+      (preMeta?.delegate && signerSet.has(preMeta.delegate)) ||
+      (isEphemeralClosed && (Boolean(sameTxAta && signerSet.has(sameTxAta.owner)) || topLevelCloses.some((tc) => tc?.account === addr && tc.authority && signerSet.has(tc.authority))));
     if (!isSignerRelevant) continue; // Skip verified third-party / AMM pool output vaults on decoded swaps!
 
-    const postAmtRaw = post?.tokenAmountByAddress?.[addr];
-    const postMeta = post?.accountMetaByAddress?.[addr];
-    // W4-10 + W5-02 #17 + W7: Bind delegate/closeAuthority to preMeta.tokenOwner & catch program-owner (System::Assign) hijacks!
-    const expectedOwner = preMeta?.tokenOwner || null;
+    // W4-10 + W5-02 #17 + W7 + v2.3.1 EX05: Bind delegate/delegatedAmount/closeAuthority to expectedOwner & catch new-ATA & program-owner hijacks!
+    const expectedOwner = preMeta?.tokenOwner || sameTxAta?.owner || null;
     const isSameOwnerOrFallback = (cand) => (expectedOwner ? cand === expectedOwner : signerSet.has(cand));
     const ownerHijacked = Boolean(expectedOwner && postMeta?.tokenOwner && postMeta.tokenOwner !== expectedOwner);
-    const mintSwapped = Boolean(preMeta?.tokenMint && postMeta?.tokenMint && postMeta.tokenMint !== preMeta.tokenMint);
+    const mintSwapped = Boolean(inferredMint && postMeta?.tokenMint && postMeta.tokenMint !== inferredMint);
     const postProgramReassigned = Boolean(
       postMeta && !postMeta.closed && postMeta.owner &&
       postMeta.owner !== TOKEN_PROGRAM_ID && postMeta.owner !== TOKEN_2022_PROGRAM_ID &&
       postMeta.owner !== SYSTEM_PROGRAM &&
       (preMeta?.owner === TOKEN_PROGRAM_ID || preMeta?.owner === TOKEN_2022_PROGRAM_ID)
     );
-    const delegateHijacked = Boolean(
+    const preDelAmt = safeParseBigInt(preMeta?.delegatedAmount, 0n);
+    const postDelAmt = safeParseBigInt(postMeta?.delegatedAmount, 0n);
+    const delegateChangedOrEscalated = Boolean(
       postMeta?.hasDelegate && postMeta.delegate &&
-      postMeta.delegate !== preMeta?.delegate &&
+      (postMeta.delegate !== preMeta?.delegate || postDelAmt > preDelAmt)
+    );
+    const delegateHijacked = Boolean(
+      delegateChangedOrEscalated &&
       !isSameOwnerOrFallback(postMeta.delegate) &&
-      !topLevelApprovals.some((a) => a && a.source === addr && a.delegate === postMeta.delegate)
+      !topLevelApprovals.some((a) => a && a.source === addr && a.delegate === postMeta.delegate && (a.amountRaw === undefined || safeParseBigInt(a.amountRaw, 0n) >= postDelAmt))
     );
     const closeAuthHijacked = Boolean(
       postMeta?.closeAuthority &&
@@ -2029,7 +2241,7 @@ export function evaluateSimulatedBalanceDelta({
     const lamDrop = effectivePreLam > postLam ? (effectivePreLam - postLam) : 0n;
     if (isClosedPost || lamDrop > 0n) {
       const targetDest = matchClose ? matchClose.destination : (expectedOwner && signerSet.has(expectedOwner) ? expectedOwner : null);
-      if (preMeta?.tokenMint === WSOL_MINT_ADDR) {
+      if (inferredMint === WSOL_MINT_ADDR) {
         const preTokLoss = loss > 0n ? loss : 0n;
         const extraDecodedTok = decodedTok > preTokLoss ? (decodedTok - preTokLoss) : 0n;
         const sameTxWrappedSpent = sameTxFunded < extraDecodedTok ? sameTxFunded : extraDecodedTok;
@@ -2275,9 +2487,13 @@ export function decodeSolanaTransactionBytes(inputBytes) {
   }
 
   const accountKeys = [];
+  const seenStaticKeys = new Set();
   for (let i = 0; i < keyCount.value; i++) {
     if (off + 32 > buf.length) throw new Error("Truncated account keys");
-    accountKeys.push(encodeBase58(buf.subarray(off, off + 32)));
+    const k = encodeBase58(buf.subarray(off, off + 32));
+    if (seenStaticKeys.has(k)) throw new Error(`Duplicate static account key (AccountLoadedTwice): ${k}`);
+    seenStaticKeys.add(k);
+    accountKeys.push(k);
     off += 32;
   }
 
@@ -2341,6 +2557,12 @@ export function decodeSolanaTransactionBytes(inputBytes) {
       if (off + rLen.value > buf.length) throw new Error("Truncated ALT readonly indexes");
       const readonlyIndexes = Array.from(buf.subarray(off, off + rLen.value));
       off += rLen.value;
+      if (writableIndexes.length + readonlyIndexes.length === 0) {
+        throw new Error(`Empty v0 AddressLookupTable entry at index ${i} (Agave sanitize violation)`);
+      }
+      if (new Set([...writableIndexes, ...readonlyIndexes]).size !== writableIndexes.length + readonlyIndexes.length) {
+        throw new Error(`Duplicate index inside v0 AddressLookupTable entry ${i}`);
+      }
       totalAltAccounts += writableIndexes.length + readonlyIndexes.length;
       addressTableLookups.push({ tableKey, writableIndexes, readonlyIndexes });
     }
@@ -2354,6 +2576,9 @@ export function decodeSolanaTransactionBytes(inputBytes) {
     throw new Error(`Total loaded accounts (${totalLoadedAccounts}) exceeds Solana u8 index limit (256)`);
   }
   for (const ix of instructions) {
+    if (ix.programIdIndex === 0) {
+      throw new Error("Instruction programIdIndex cannot be 0 (fee payer cannot be invoked as program)");
+    }
     if (ix.programIdIndex >= totalLoadedAccounts) {
       throw new Error(`Instruction programIdIndex (${ix.programIdIndex}) out of bounds (totalLoadedAccounts=${totalLoadedAccounts})`);
     }
@@ -2428,9 +2653,9 @@ export function buildSimulationWatchPlan(decoded, decodedOutflow, { resolvedAltW
   for (const alt of decoded?.addressTableLookups || []) {
     unresolvedAltWritableCount += (alt.writableIndexes || []).length;
   }
-  const validResolvedAltWritableCount = (resolvedAltWritable || []).filter(
-    (a) => typeof a === "string" && a.length > 0 && !a.startsWith("ALT_INDEX_")
-  ).length;
+  const validResolvedAltWritableCount = new Set(
+    (resolvedAltWritable || []).filter((a) => typeof a === "string" && isValidSolanaAddress(a))
+  ).size;
   unresolvedAltWritableCount = Math.max(0, unresolvedAltWritableCount - validResolvedAltWritableCount);
 
   const requiredWritable = [...watchList];
@@ -2490,6 +2715,7 @@ function isPlausibleDecodedIxForProgram(programId, bytes) {
     if (op === 16 || op === 18) return bytes.length === 33;
     if (op === 21) return bytes.length >= 1 && (bytes.length - 1) % 2 === 0;
     if (programId === TOKEN_2022_PROGRAM_ID && op === 26 && bytes.length >= 2) return bytes[1] <= 5;
+    if (op === 255) return bytes.length >= 4;
     return false;
   }
   if (programId === COMPUTE_BUDGET_PROGRAM) {
@@ -2574,7 +2800,10 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
         isInnerCpi &&
         exactAtaRentCap > 0n &&
         lamports <= exactAtaRentCap &&
-        ((from === feePayer && (outerProgramId === ATOKEN_PROGRAM || TRUSTED_DEX_PROGRAMS.has(outerProgramId))) || isCosignerSelfAta)
+        ((from === feePayer && (
+          (outerProgramId === ATOKEN_PROGRAM && sameTxAtas?.[to]?.owner === feePayer) ||
+          (TRUSTED_DEX_PROGRAMS.has(outerProgramId) && (!sameTxAtas?.[to] || sameTxAtas[to].owner === feePayer))
+        )) || isCosignerSelfAta)
       );
       action = "System::CreateAccount";
       detail = `Fund new account ${shortAddr(to)} with ${sol.toFixed(4)} SOL (space=${space.toString()}B, owner=${shortAddr(owner)})`;
@@ -2585,6 +2814,8 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
       } else if (!isInnerCpi && lamports > 0n && (isAltHidden || isCosignerDrain)) {
         const sev = isAltHidden || lamports >= SEEDED_SOL_WARN_LAMPORTS ? "HIGH" : "MEDIUM";
         findings.push(normalizeFinding({ id: "DRN-006", severity: sev, points: sev === "HIGH" ? 35 : 20, title: isAltHidden ? `CreateAccount to Unresolved ALT (${sol.toFixed(4)} SOL)` : `Co-Signer CreateAccount SOL Outflow (${sol.toFixed(4)} SOL)`, detail }));
+      } else if (!isInnerCpi && isFromSigner && to && to !== from && lamports > 0n && !isBenignAtaRent) {
+        findings.push(normalizeFinding({ id: "DRN-006", code: "UNVERIFIED_CREATE_ACCOUNT_SOL", severity: "LOW", points: 10, title: `Unverified External CreateAccount SOL Outflow (${sol.toFixed(4)} SOL)`, detail: `${detail} — static wire check cannot verify recipient authorization; explicit allowlist or simulation required.` }));
       }
       if (!CREATE_ACCOUNT_SAFE_OWNERS.has(owner)) {
         findings.push(normalizeFinding({ id: "DRN-002", severity: "HIGH", points: 35, title: "CreateAccount Owned by Non-System/Token Program", detail: `Creates funded account ${shortAddr(to)} assigned to program ${shortAddr(owner)} outside safe system/token owners.` }));
@@ -2722,12 +2953,16 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
       detail = `Transfer ${sol.toFixed(4)} SOL from ${shortAddr(from)} -> ${shortAddr(to)}`;
       const isFromSigner = Boolean(from && (from === feePayer || signers.has(from)));
       const isExternalOut = Boolean(isFromSigner && to && to !== from);
+      const ataRentCap = sameTxAtas?.[to]?.tokenProgram === TOKEN_2022_PROGRAM_ID
+        ? computeRentExemptMinimumLamports(2048)
+        : computeRentExemptMinimumLamports(165);
       const isBenignAtaRent = Boolean(
         isInnerCpi &&
         outerProgramId === ATOKEN_PROGRAM &&
-        lamports <= computeRentExemptMinimumLamports(2048) &&
-        (from === feePayer || (signers.has(from) && sameTxAtas?.[to]?.owner === from)) &&
-        (!sameTxAtas || Object.keys(sameTxAtas).length === 0 || Boolean(sameTxAtas?.[to]))
+        lamports <= ataRentCap &&
+        Boolean(sameTxAtas?.[to]) &&
+        from && signers.has(from) &&
+        sameTxAtas[to].owner === from
       );
 
       if (to && MEV_TIP_ACCOUNTS.has(to) && lamports > JITO_TIP_WARN_LAMPORTS) {
@@ -2753,6 +2988,7 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
       } else if (!isInnerCpi) {
         const isAltHidden = String(to || "").startsWith("ALT_INDEX_");
         const isCosignerDrain = Boolean(from && from !== feePayer && signers.has(from) && to !== from);
+        const isSmallKnownMevTip = Boolean(to && MEV_TIP_ACCOUNTS.has(to) && lamports <= JITO_TIP_WARN_LAMPORTS);
         if (lamports >= LARGE_SOL_LAMPORTS || (isAltHidden && lamports > 0n) || (isCosignerDrain && lamports > 0n)) {
           const cosigCrit = isCosignerDrain && lamports >= 2_000_000_000n;
           const cosigHigh = isCosignerDrain && lamports >= LARGE_SOL_LAMPORTS;
@@ -2764,6 +3000,15 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
             points: pts,
             title: isAltHidden ? `SOL Transfer to Unresolved ALT Account (${sol.toFixed(2)} SOL)` : isCosignerDrain ? `Co-Signer SOL Outflow (${sol.toFixed(4)} SOL)` : `Large SOL Transfer (${sol.toFixed(2)} SOL)`,
             detail
+          }));
+        } else if (isExternalOut && lamports > 0n && !isBenignAtaRent && !isSmallKnownMevTip) {
+          findings.push(normalizeFinding({
+            id: "DRN-006",
+            code: "UNVERIFIED_SOL_OUTFLOW",
+            severity: "LOW",
+            points: 10,
+            title: `Unverified External SOL Outflow (${sol.toFixed(4)} SOL)`,
+            detail: `${detail} — static wire check cannot verify recipient authorization; explicit recipientAllowlist or simulation required.`
           }));
         }
       }
@@ -2877,7 +3122,11 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
         const dest = ix.accounts[1];
         const auth = ix.accounts[2];
         detail = `Close token account ${shortAddr(ix.accounts[0])} -> sweep rent to ${shortAddr(dest)}`;
-        const isBenignSelfClose = Boolean(dest && dest === auth && signers.has(dest));
+        const closeAcctMeta = ix.accounts[0] ? (tokenAccountMeta?.[ix.accounts[0]] || sameTxAtas?.[ix.accounts[0]] || null) : null;
+        const isBenignSelfClose = Boolean(
+          dest && dest === auth && signers.has(dest) &&
+          (closeAcctMeta?.owner ? closeAcctMeta.owner === dest : dest === feePayer)
+        );
         if (!isBenignSelfClose) {
           findings.push(normalizeFinding({
             id: "DRN-004",
@@ -2931,7 +3180,8 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
             let swapBudget = 0n;
             let hasMatchingSwapAtIx = false;
             for (const ds of opts.decodedDexSwaps) {
-              if (!ds || ds.index !== ix.index || ds.programId !== outerProgramId || ds.dynamicInput) continue;
+              if (!ds || ds.index !== ix.index || ds.programId !== outerProgramId || ds.dynamicInput || ds.destOwnerMismatch) continue;
+              if (srcMeta?.owner && ds.authority && srcMeta.owner !== ds.authority) continue;
               hasMatchingSwapAtIx = true;
               if (ds.sourceAccount && ds.sourceAccount === src && ds.inAmountRaw) {
                 swapBudget += BigInt(ds.inAmountRaw);
@@ -3069,7 +3319,8 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
                 let swapBudget = 0n;
                 let hasMatchingSwapAtIx = false;
                 for (const ds of opts.decodedDexSwaps) {
-                  if (!ds || ds.index !== ix.index || ds.programId !== outerProgramId || ds.dynamicInput) continue;
+                  if (!ds || ds.index !== ix.index || ds.programId !== outerProgramId || ds.dynamicInput || ds.destOwnerMismatch) continue;
+                  if (srcMeta?.owner && ds.authority && srcMeta.owner !== ds.authority) continue;
                   hasMatchingSwapAtIx = true;
                   if (ds.sourceAccount && ds.sourceAccount === src && ds.inAmountRaw) {
                     swapBudget += BigInt(ds.inAmountRaw);
@@ -3089,8 +3340,10 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
                   }
                 }
               }
+              const fee = readU64LE(data, 11);
               const estUsd = estimateKnownTokenUsd(mint, amt, dec);
-              detail = `TransferCheckedWithFee raw=${amt.toString()} from ${shortAddr(src)} -> ${shortAddr(dest)} (mint=${shortAddr(mint)})`;
+              const estFeeUsd = fee > 0n ? estimateKnownTokenUsd(mint, fee, dec) : 0;
+              detail = `TransferCheckedWithFee raw=${amt.toString()} fee=${fee.toString()} from ${shortAddr(src)} -> ${shortAddr(dest)} (mint=${shortAddr(mint)})`;
               if (amt > 0n && !isSelf && !isInboundPoolLeg && !isAuthorizedDexOutbound) {
                 const isCrit = estUsd !== null && estUsd >= 1000;
                 findings.push(normalizeFinding({
@@ -3101,6 +3354,20 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
                   title: isCrit ? `Large Token-2022 Outflow (~$${formatUsdInt(estUsd)})` : "Token-2022 TransferCheckedWithFee",
                   detail
                 }));
+              }
+              if (fee > 0n && src && dest && src !== dest && !isInboundPoolLeg) {
+                const highFeeDrain = (estFeeUsd !== null && estFeeUsd >= 1000) || (amt > 0n && fee * 10000n >= amt * 2000n) || fee >= amt;
+                const medFeeDrain = amt > 0n && fee * 10000n >= amt * 500n;
+                if (isSelf || highFeeDrain || medFeeDrain) {
+                  findings.push(normalizeFinding({
+                    id: highFeeDrain || medFeeDrain ? "DRN-012" : "DRN-006",
+                    code: highFeeDrain ? "TOKEN2022_EXCESSIVE_TRANSFER_FEE" : "TOKEN2022_WITHHELD_FEE_OUTFLOW",
+                    severity: highFeeDrain ? "CRITICAL" : (medFeeDrain || isInnerCpi ? "HIGH" : "MEDIUM"),
+                    points: highFeeDrain ? 60 : (medFeeDrain || isInnerCpi ? 35 : 20),
+                    title: highFeeDrain ? `Token-2022 High Withheld Fee Drain (fee=${fee.toString()})` : `Token-2022 Withheld Transfer Fee Outflow (fee=${fee.toString()})`,
+                    detail: `${detail} — withheld fee is locked to mint withdrawWithheldAuthority even on same-owner transfers (src !== dest).`
+                  }));
+                }
               }
             }
           } else if (sub === 2 || sub === 3) {
@@ -3162,8 +3429,23 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
         const initOwner = op === 1 ? ix.accounts[2] : encodeBase58(data.subarray(1, 33));
         action = op === 1 ? `${prefix}::InitializeAccount` : (op === 16 ? `${prefix}::InitializeAccount2` : `${prefix}::InitializeAccount3`);
         detail = `${action} ${shortAddr(ix.accounts[0])} owner=${shortAddr(initOwner)}`;
-        if (initOwner && initOwner !== feePayer && !signers.has(initOwner) && outerProgramId !== ATOKEN_PROGRAM) {
+        if (initOwner && initOwner !== feePayer && !signers.has(initOwner)) {
           findings.push(normalizeFinding({ id: "DRN-006", severity: "MEDIUM", points: 20, title: `Token Account Initialized to Third Party (${action})`, detail }));
+        }
+      } else if (op === 255) {
+        const unpacked = unpackTokenBatchInstruction(ix);
+        action = `${prefix}::Batch(${unpacked.subInstructions.length})`;
+        if (!unpacked.ok) {
+          detail = `Malformed or nested ${prefix}::Batch (${unpacked.reason}) — fail-closed CRITICAL`;
+          findings.push(normalizeFinding({ id: "DRN-006", code: "MALFORMED_TOKEN_BATCH", severity: "CRITICAL", points: 60, title: `Malformed ${prefix}::Batch Instruction`, detail }));
+        } else {
+          const subSummaries = [];
+          for (const subIx of unpacked.subInstructions) {
+            const subRes = analyzeCompiledInstruction(subIx, feePayer, signers, opts);
+            subSummaries.push(subRes.action);
+            findings.push(...subRes.findings);
+          }
+          detail = `Batched ${unpacked.subInstructions.length} ${prefix} sub-instructions: ${subSummaries.join(", ")}`;
         }
       } else {
         action = `${prefix}::UnhandledOpcode(${op})`;
@@ -3209,7 +3491,8 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
           const isBlock = lam >= JITO_TIP_BLOCK_LAMPORTS;
           findings.push(normalizeFinding({ id: "DRN-011", code: "JITO_TIP_EXCESSIVE", severity: isBlock ? "CRITICAL" : "MEDIUM", points: isBlock ? 60 : 20, title: `Excessive Jito / MEV Tip via ${action} (${sol.toFixed(4)} SOL)`, detail }));
         }
-        const isCritStake = (lam >= LARGE_SOL_LAMPORTS && dest !== feePayer) || (isInnerCpi && lam >= LARGE_SOL_LAMPORTS);
+        const stakeAuth = disc === 4 ? (ix.accounts[4] || null) : (ix.accounts[2] || null);
+        const isCritStake = (lam >= LARGE_SOL_LAMPORTS && (!stakeAuth || dest !== stakeAuth || (disc !== 4 && stakeAuth !== feePayer))) || (isInnerCpi && lam >= LARGE_SOL_LAMPORTS);
         findings.push(normalizeFinding({ id: "DRN-006", severity: isCritStake ? "CRITICAL" : "HIGH", points: isCritStake ? 60 : 35, title: isCritStake ? `Large Stake SOL/Position Drain (${sol.toFixed(2)} SOL via ${action})` : `Stake SOL/Position Outflow (${action})`, detail }));
       } else if (disc === 6 || disc === 12 || disc === 7 || disc === 0 || disc === 5 || disc === 9) {
         const names = { 0: "Stake::Initialize", 5: "Stake::Deactivate", 6: "Stake::SetLockup", 7: "Stake::Merge", 9: "Stake::InitializeChecked", 12: "Stake::SetLockupChecked" };
@@ -3231,12 +3514,28 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
       action = data.length === 0 || data[0] === 0 ? "AToken::Create" : "AToken::CreateIdempotent";
       detail = `Create ATA ${shortAddr(ix.accounts[1])} for owner ${shortAddr(ix.accounts[2])} (mint ${shortAddr(ix.accounts[3])})`;
       const acctsOk = (ix.accounts || []).length >= 4 && isCanonicalAtaOf(ix.accounts[1], ix.accounts[2], ix.accounts[3]);
+      const payer = ix.accounts[0] || null;
+      const walletOwner = ix.accounts[2] || null;
       if (!acctsOk) {
         findings.push(normalizeFinding({ id: "DRN-006", severity: "HIGH", points: 35, title: `Non-Canonical or Malformed ${action}`, detail: `${detail} — account does not match canonical ATA PDA for (owner, mint).` }));
+      } else if (payer && signers.has(payer) && walletOwner && walletOwner !== payer && !signers.has(walletOwner)) {
+        const isCosignerPayer = payer !== feePayer;
+        findings.push(normalizeFinding({
+          id: "DRN-006",
+          code: "UNVERIFIED_THIRD_PARTY_ATA_RENT",
+          severity: isCosignerPayer ? "HIGH" : "LOW",
+          points: isCosignerPayer ? 35 : 10,
+          title: `Third-Party ATA Rent Funding (${action})`,
+          detail: `${detail} — signer ${shortAddr(payer)} pays reclaimable ATA rent for non-signer owner ${shortAddr(walletOwner)}; explicit recipient allowlist required.`
+        }));
       }
     } else if (data.length === 1 && data[0] === 2) {
       action = "AToken::RecoverNested";
-      detail = `Recover nested ATA ${shortAddr(ix.accounts[0])}`;
+      const recOwner = ix.accounts[5] || null;
+      detail = `Recover nested ATA ${shortAddr(ix.accounts[0])} -> ${shortAddr(ix.accounts[3])} (owner=${shortAddr(recOwner)})`;
+      if (!recOwner || !signers.has(recOwner) || (ix.accounts || []).length < 7) {
+        findings.push(normalizeFinding({ id: "DRN-006", severity: "HIGH", points: 35, title: "Unverified AToken::RecoverNested", detail }));
+      }
     } else {
       action = `AToken::UnknownOpcode(${data[0]})`;
       detail = `Unrecognized AToken opcode ${data[0]} — fail-closed`;
@@ -3288,6 +3587,85 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
     action = dexRes.action;
     detail = dexRes.detail;
     findings.push(...dexRes.findings);
+  }
+
+  // 6b. BPFLoaderUpgradeable / LoaderV4 / BPFLoader2 (v2.3.1 V231-12 — CRITICAL program authority/upgrade/close protection!)
+  else if (ix.programId === BPF_LOADER_UPGRADEABLE_PROGRAM_ID || ix.programId === BPF_LOADER_V4_PROGRAM_ID || ix.programId === BPF_LOADER_2_PROGRAM_ID) {
+    const loaderName = ix.programId === BPF_LOADER_UPGRADEABLE_PROGRAM_ID ? "BPFLoaderUpgradeable" : (ix.programId === BPF_LOADER_V4_PROGRAM_ID ? "LoaderV4" : "BPFLoader2");
+    if (data.length < 4) {
+      action = `${loaderName}::Truncated`;
+      detail = `Truncated ${loaderName} instruction (${data.length}B < 4B) — fail-closed`;
+      findings.push(normalizeFinding({ id: "DRN-002", severity: "HIGH", points: 35, title: `Truncated ${loaderName} Instruction`, detail }));
+    } else {
+      const disc = readU32LE(data, 0);
+      if (ix.programId === BPF_LOADER_UPGRADEABLE_PROGRAM_ID) {
+        const names = { 0: "InitializeBuffer", 1: "Write", 2: "DeployWithMaxDataLen", 3: "Upgrade", 4: "SetAuthority", 5: "Close", 6: "ExtendProgram", 7: "SetAuthorityChecked", 8: "Migrate" };
+        action = `BPFLoaderUpgradeable::${names[disc] || `Op(${disc})`}`;
+        detail = `${action} on ${shortAddr(ix.accounts[0])}`;
+        const isCrit = disc === 3 || disc === 4 || disc === 5 || disc === 7 || disc === 8;
+        findings.push(normalizeFinding({
+          id: disc === 4 || disc === 7 ? "DRN-001" : "DRN-002",
+          severity: isCrit ? "CRITICAL" : "HIGH",
+          points: isCrit ? 60 : 35,
+          title: isCrit ? `Program Upgrade / Authority Hijack (${action})` : `BPF Loader Program Mutation (${action})`,
+          detail
+        }));
+      } else if (ix.programId === BPF_LOADER_V4_PROGRAM_ID) {
+        const names = { 0: "Write", 1: "Truncate", 2: "Deploy", 3: "DeployFromSource", 4: "Retract", 5: "TransferAuthority", 6: "Finalize" };
+        action = `LoaderV4::${names[disc] || `Op(${disc})`}`;
+        detail = `${action} on ${shortAddr(ix.accounts[0])}`;
+        const isCrit = disc >= 1 && disc <= 6;
+        findings.push(normalizeFinding({ id: disc === 5 ? "DRN-001" : "DRN-002", severity: isCrit ? "CRITICAL" : "HIGH", points: isCrit ? 60 : 35, title: `LoaderV4 Program Mutation (${action})`, detail }));
+      } else {
+        action = disc === 1 ? "BPFLoader2::Finalize" : `BPFLoader2::Op(${disc})`;
+        detail = `${action} on ${shortAddr(ix.accounts[0])}`;
+        findings.push(normalizeFinding({ id: "DRN-002", severity: disc === 1 ? "CRITICAL" : "HIGH", points: disc === 1 ? 60 : 35, title: `BPFLoader2 Mutation (${action})`, detail }));
+      }
+    }
+  }
+
+  // 6c. Vote Program (v2.3.1 V231-13 — Vote::Authorize* & Vote::Withdraw drainer protection!)
+  else if (ix.programId === VOTE_PROGRAM_ID) {
+    if (data.length < 4) {
+      action = "Vote::Truncated";
+      detail = `Truncated Vote Program instruction (${data.length}B < 4B) — fail-closed`;
+      findings.push(normalizeFinding({ id: "DRN-005", severity: "HIGH", points: 35, title: "Truncated Vote Program Instruction", detail }));
+    } else {
+      const disc = readU32LE(data, 0);
+      if (disc === 1 || disc === 4 || disc === 7 || disc === 10 || disc === 11) {
+        const names = { 1: "Vote::Authorize", 4: "Vote::UpdateValidatorIdentity", 7: "Vote::AuthorizeChecked", 10: "Vote::AuthorizeWithSeed", 11: "Vote::AuthorizeCheckedWithSeed" };
+        action = names[disc];
+        detail = `${action} on vote account ${shortAddr(ix.accounts[0])}`;
+        findings.push(normalizeFinding({ id: "DRN-005", severity: "CRITICAL", points: 60, title: `Validator Vote Authority Hijack (${action})`, detail }));
+      } else if (disc === 3) {
+        const lam = data.length >= 12 ? readU64LE(data, 4) : 0n;
+        const sol = Number(lam) / 1e9;
+        const dest = ix.accounts[1] || null;
+        const withdrawAuth = ix.accounts[2] || null;
+        action = "Vote::Withdraw";
+        detail = `Vote::Withdraw ${data.length >= 12 ? sol.toFixed(4) + " SOL" : "(truncated)"} from ${shortAddr(ix.accounts[0])} -> ${shortAddr(dest || "unknown")}`;
+        if (dest && MEV_TIP_ACCOUNTS.has(dest) && lam > JITO_TIP_WARN_LAMPORTS) {
+          const isBlock = lam >= JITO_TIP_BLOCK_LAMPORTS;
+          findings.push(normalizeFinding({ id: "DRN-011", code: "JITO_TIP_EXCESSIVE", severity: isBlock ? "CRITICAL" : "MEDIUM", points: isBlock ? 60 : 20, title: `Excessive Jito / MEV Tip via Vote::Withdraw (${sol.toFixed(4)} SOL)`, detail }));
+        }
+        const isCritVote = (lam >= LARGE_SOL_LAMPORTS && (!withdrawAuth || dest !== withdrawAuth)) || (isInnerCpi && lam >= LARGE_SOL_LAMPORTS);
+        findings.push(normalizeFinding({ id: "DRN-006", severity: isCritVote ? "CRITICAL" : "HIGH", points: isCritVote ? 60 : 35, title: isCritVote ? `Large Vote Account SOL Drain (${sol.toFixed(2)} SOL)` : "Vote Account SOL Withdrawal", detail }));
+      } else {
+        const names = { 0: "Vote::InitializeAccount", 5: "Vote::UpdateCommission", 16: "Vote::InitializeAccountV2", 17: "Vote::UpdateCommissionBps" };
+        action = names[disc] || `Vote::Op(${disc})`;
+        detail = `${action} on vote account ${shortAddr(ix.accounts[0])}`;
+        findings.push(normalizeFinding({ id: "DRN-005", severity: disc === 5 || disc === 17 ? "HIGH" : "MEDIUM", points: disc === 5 || disc === 17 ? 35 : 20, title: `Vote Account Modification (${action})`, detail }));
+      }
+    }
+  }
+
+  // 6d. AddressLookupTable Program (v2.3.1 JG01)
+  else if (ix.programId === ADDRESS_LOOKUP_TABLE_PROGRAM_ID) {
+    const disc = data.length >= 4 ? readU32LE(data, 0) : -1;
+    const names = { 0: "CreateLookupTable", 1: "FreezeLookupTable", 2: "ExtendLookupTable", 3: "DeactivateLookupTable", 4: "CloseLookupTable" };
+    action = `ALT::${names[disc] || `Op(${disc})`}`;
+    detail = `${action} on ${shortAddr(ix.accounts[0])}`;
+    findings.push(normalizeFinding({ id: "DRN-007", severity: disc === 4 ? "HIGH" : "MEDIUM", points: disc === 4 ? 35 : 20, title: `Address Lookup Table Mutation (${action})`, detail }));
   }
 
   // 7. Unknown / Unverified custom program
@@ -3370,7 +3748,26 @@ export function analyzeParsedInstruction(ix, feePayer, opts = {}) {
   if (parsed && typeof parsed === "object") {
     const t = parsed.type;
     const info = parsed.info || {};
-    if (t === "setAuthority") {
+    if (programId === BPF_LOADER_UPGRADEABLE_PROGRAM_ID || programId === BPF_LOADER_V4_PROGRAM_ID || programId === BPF_LOADER_2_PROGRAM_ID) {
+      detail = `BPF::${t} on ${shortAddr(info.programAccount || info.programDataAccount || info.account)}`;
+      const isCritBpf = t === "upgrade" || t === "setAuthority" || t === "setAuthorityChecked" || t === "close" || t === "migrate" || t === "finalize" || t === "retract" || t === "transferAuthority";
+      ixFindings.push({ id: t === "setAuthority" || t === "setAuthorityChecked" ? "DRN-001" : "DRN-002", severity: isCritBpf ? "CRITICAL" : "HIGH", points: isCritBpf ? 60 : 35, title: `BPF Loader Mutation (${t})`, detail });
+    } else if (programId === VOTE_PROGRAM_ID) {
+      if (t === "authorize" || t === "authorizeChecked" || t === "authorizeWithSeed" || t === "authorizeCheckedWithSeed" || t === "updateValidatorIdentity") {
+        detail = `Vote::${t} on ${shortAddr(info.voteAccount)}`;
+        ixFindings.push({ id: "DRN-005", severity: "CRITICAL", points: 60, title: `Validator Vote Authority Hijack (Vote::${t})`, detail });
+      } else if (t === "withdraw") {
+        const lam = safeParseBigInt(info.lamports, 0n);
+        const dest = info.destination || null;
+        const wAuth = info.withdrawAuthority || null;
+        const isCritVote = (lam >= LARGE_SOL_LAMPORTS && (!wAuth || dest !== wAuth)) || (isInnerCpi && lam >= LARGE_SOL_LAMPORTS);
+        detail = `Vote::withdraw from ${shortAddr(info.voteAccount)} -> ${shortAddr(dest || "unknown")}`;
+        ixFindings.push({ id: "DRN-006", severity: isCritVote ? "CRITICAL" : "HIGH", points: isCritVote ? 60 : 35, title: isCritVote ? "Large Vote Account SOL Drain (Vote::withdraw)" : "Vote Account SOL Withdrawal", detail });
+      } else {
+        detail = `Vote::${t} on ${shortAddr(info.voteAccount)}`;
+        ixFindings.push({ id: "DRN-005", severity: "HIGH", points: 35, title: `Vote Account Modification (Vote::${t})`, detail });
+      }
+    } else if (t === "setAuthority" && TOKEN_PROGRAMS.has(programId)) {
       if (info.newAuthority) {
         const isT22 = programId === TOKEN_2022_PROGRAM_ID;
         const isCritAuth = info.authorityType === "accountOwner" || info.authorityType === "closeAccount" ||
@@ -3423,11 +3820,13 @@ export function analyzeParsedInstruction(ix, feePayer, opts = {}) {
     } else if (t === "closeAccount") {
       detail = `CloseAccount ${shortAddr(info.account)} -> ${shortAddr(info.destination)}`;
       const closeOwner = info.owner || info.multisigOwner || null;
+      const preTokOwner = opts?.preTokByAccount?.get(info.account)?.owner || null;
       const isBenignSelfClose = Boolean(
         info.destination &&
         closeOwner &&
         info.destination === closeOwner &&
-        (signerSet.has(info.destination) || (feePayer && info.destination === feePayer))
+        (!preTokOwner || preTokOwner === info.destination) &&
+        (signerSet.has(info.destination) && (preTokOwner ? true : (!feePayer || info.destination === feePayer)))
       );
       const isThirdPartyClose = !isBenignSelfClose && Boolean(
         !info.destination ||
@@ -3450,7 +3849,8 @@ export function analyzeParsedInstruction(ix, feePayer, opts = {}) {
     } else if ((t === "withdraw" || t === "split" || t === "moveStake" || t === "moveLamports") && programId === STAKE_PROGRAM) {
       const lam = safeParseBigInt(info.lamports, 0n);
       const dest = info.destination || info.newSplitAccount || info.destinationStakeAccount || null;
-      const isCritStake = (lam >= LARGE_SOL_LAMPORTS && dest !== feePayer) || (isInnerCpi && lam >= LARGE_SOL_LAMPORTS);
+      const stakeAuth = info.withdrawAuthority || info.stakeAuthority || info.authorized || null;
+      const isCritStake = (lam >= LARGE_SOL_LAMPORTS && (!stakeAuth || dest !== stakeAuth || (t !== "withdraw" && stakeAuth !== feePayer))) || (isInnerCpi && lam >= LARGE_SOL_LAMPORTS);
       detail = `Stake::${t} from ${shortAddr(info.stakeAccount)} -> ${shortAddr(dest || "unknown")}`;
       if (dest && MEV_TIP_ACCOUNTS.has(dest) && lam > JITO_TIP_WARN_LAMPORTS) {
         const isBlock = lam >= JITO_TIP_BLOCK_LAMPORTS;
@@ -3689,9 +4089,17 @@ export function analyzeParsedRpcTransaction(tx, signature) {
       } else if (programId === STAKE_PROGRAM && (pt === "withdraw" || pt === "split" || pt === "moveStake" || pt === "moveLamports")) {
         const lam = safeParseBigInt(info.lamports, 0n);
         const dest = info.destination || info.newSplitAccount || info.destinationStakeAccount || null;
+        const stakeAuth = info.withdrawAuthority || info.stakeAuthority || info.authorized || null;
         if (lam > 0n) {
           if (dest && MEV_TIP_ACCOUNTS.has(dest)) aggJitoTip += lam;
-          if (dest !== feePayer) aggSolOut += lam;
+          if (!stakeAuth || dest !== stakeAuth || dest !== feePayer) aggSolOut += lam;
+        }
+      } else if (programId === VOTE_PROGRAM_ID && pt === "withdraw") {
+        const lam = safeParseBigInt(info.lamports, 0n);
+        const dest = info.destination || null;
+        if (lam > 0n) {
+          if (dest && MEV_TIP_ACCOUNTS.has(dest)) aggJitoTip += lam;
+          aggSolOut += lam;
         }
       } else if (TOKEN_PROGRAMS.has(programId) && (pt === "transfer" || pt === "transferChecked" || pt === "transferCheckedWithFee")) {
         const rawBig = safeParseBigInt(info.tokenAmount?.amount ?? info.amount, 0n);
@@ -3737,10 +4145,18 @@ export function analyzeParsedRpcTransaction(tx, signature) {
         if (d === 3 || d === 4 || d === 16 || d === 17) {
           const lam = readU64LE(rawBytes, 4);
           const dest = rawAccts[1] || null;
+          const stakeAuth = d === 4 ? (rawAccts[4] || null) : (rawAccts[2] || null);
           if (lam > 0n) {
             if (dest && MEV_TIP_ACCOUNTS.has(dest)) aggJitoTip += lam;
-            if (dest !== feePayer) aggSolOut += lam;
+            if (!stakeAuth || dest !== stakeAuth || dest !== feePayer) aggSolOut += lam;
           }
+        }
+      } else if (programId === VOTE_PROGRAM_ID && rawBytes.length >= 12 && readU32LE(rawBytes, 0) === 3) {
+        const lam = readU64LE(rawBytes, 4);
+        const dest = rawAccts[1] || null;
+        if (lam > 0n) {
+          if (dest && MEV_TIP_ACCOUNTS.has(dest)) aggJitoTip += lam;
+          aggSolOut += lam;
         }
       } else if (TOKEN_PROGRAMS.has(programId) && rawBytes.length >= 9) {
         const op = rawBytes[0];
@@ -3938,7 +4354,7 @@ export function finalizeFirewallReport({
   if (verdict === "REJECTED") headline = "REJECTED — Transaction bytes failed wire decoding; refusing to sign.";
   else if (verdict === "DRAINER_BLOCK") headline = "BLOCK SIGNING — Critical Wallet-Drainer Pattern Intercepted";
   else if (verdict === "WARN") headline = "REVIEW CAREFULLY — High-Risk Outflow or Unverified Instruction Detected";
-  else headline = "NO DRAINER SIGNATURES — Standard Allowlisted Transaction";
+  else headline = "STATIC: NO KNOWN DRAINER HIT — NOT SIMULATED (Zero External Outflow)";
 
   const normSim = simulation && typeof simulation === "object"
     ? simulation
@@ -4180,6 +4596,19 @@ export function applyCompiledSimulationResultCore({
     });
     simulation.balanceDelta = delta;
     if (delta.evaluated && delta.mismatch) findings.push(balanceMismatchFinding(delta));
+    const tpRentSim = safeParseBigInt(delta.thirdPartyProvenRentLamports, 0n);
+    if (delta.evaluated && tpRentSim > 0n && !findings.some((f) => f.code === "UNVERIFIED_THIRD_PARTY_ATA_RENT" || f.code === "EXCESSIVE_THIRD_PARTY_ATA_RENT")) {
+      const isCritTp = tpRentSim >= 2_000_000_000n;
+      const isHighTp = tpRentSim >= 500_000_000n;
+      findings.push(normalizeFinding({
+        id: "DRN-006",
+        code: isHighTp ? "EXCESSIVE_THIRD_PARTY_ATA_RENT" : "UNVERIFIED_THIRD_PARTY_ATA_RENT",
+        severity: isCritTp ? "CRITICAL" : (isHighTp ? "HIGH" : "LOW"),
+        points: isCritTp ? 60 : (isHighTp ? 35 : 10),
+        title: `Simulated Third-Party ATA Rent Outflow (${lamportsToSolNumber(tpRentSim).toFixed(4)} SOL)`,
+        detail: `Simulation confirmed ${lamportsToSolNumber(tpRentSim).toFixed(4)} SOL of ATA rent transferred to non-signer owners.`
+      }));
+    }
   } else if (!v.err) {
     simulation.balanceDelta = {
       evaluated: false,
@@ -4233,7 +4662,7 @@ export function applyCompiledSimulationResultCore({
         title: "Simulation Watch-List Coverage Incomplete (Fail-Closed)",
         detail: `Simulation omitted writable/CPI accounts (truncated=${truncatedCount}, unresolvedAlt=${unresolvedAltWritableCount}, unwatchedCpi=${unwatchedCpiWritable.length}) — cannot rule out hidden drains.`
       }));
-    } else if ((missingPre.length > 0 || missingPost.length > 0) && simSource !== "offline-fixture") {
+    } else if (missingPost.length > 0 || (missingPre.length > 0 && simSource !== "offline-fixture")) {
       findings.push(normalizeFinding({
         id: "DRN-008",
         code: "SIMULATION_COVERAGE_INCOMPLETE",
@@ -4288,8 +4717,19 @@ export function analyzeRawTransactionBase64Sync(base64Tx, { simulationFixture = 
   }
 
   // Apply resolved ALT keys (if provided) before decoding instructions
+  const altProgramIndices = decoded.instructions.filter((ix) => ix.programIdIndex >= decoded.accountKeys.length).map((ix) => ix.programIdIndex);
+  let duplicateLoadedKeyDetected = false;
   if (Array.isArray(resolvedAltKeys) && resolvedAltKeys.length > 0) {
-    const allKeys = [...decoded.accountKeys, ...resolvedAltKeys];
+    const totalExpectedAlt = (decoded.addressTableLookups || []).reduce((s, l) => s + (l.writableIndexes?.length || 0) + (l.readonlyIndexes?.length || 0), 0);
+    const boundedAlt = totalExpectedAlt > 0 ? resolvedAltKeys.slice(0, totalExpectedAlt) : resolvedAltKeys;
+    const seenLoaded = new Set(decoded.accountKeys);
+    for (const k of boundedAlt) {
+      if (typeof k === "string" && isValidSolanaAddress(k)) {
+        if (seenLoaded.has(k)) duplicateLoadedKeyDetected = true;
+        seenLoaded.add(k);
+      }
+    }
+    const allKeys = [...decoded.accountKeys, ...boundedAlt];
     for (const ix of decoded.instructions) {
       if (ix.programIdIndex >= decoded.accountKeys.length) {
         ix.programId = allKeys[ix.programIdIndex] || `ALT_INDEX_${ix.programIdIndex}`;
@@ -4302,9 +4742,29 @@ export function analyzeRawTransactionBase64Sync(base64Tx, { simulationFixture = 
   const decodedOutflow = extractDecodedOutflow(decoded, { tokenAccountMeta });
 
   const findings = [];
+  if (altProgramIndices.length > 0) {
+    findings.push(normalizeFinding({
+      id: "DRN-007",
+      code: "ALT_PROGRAM_ID_FORBIDDEN",
+      severity: "CRITICAL",
+      points: 60,
+      title: "Agave Sanitize Violation: Instruction Invokes v0 ALT-Loaded Program ID",
+      detail: `Instruction programIdIndex (${altProgramIndices.join(", ")}) references a v0 Address Lookup Table account (>= staticKeys=${decoded.accountKeys.length}), which Solana Agave forbids.`
+    }));
+  }
+  if (duplicateLoadedKeyDetected) {
+    findings.push(normalizeFinding({
+      id: "DRN-007",
+      code: "ACCOUNT_LOADED_TWICE",
+      severity: "CRITICAL",
+      points: 60,
+      title: "Agave Sanitize Violation: Duplicate Account Key Across Static/ALT Keys",
+      detail: "Resolved v0 Address Lookup Table contains a duplicate pubkey (AccountLoadedTwice) — fail-closed."
+    }));
+  }
   if (decoded.addressTableLookups && decoded.addressTableLookups.length > 0) {
     const totalExpectedAltKeys = decoded.addressTableLookups.reduce((s, l) => s + (l.writableIndexes?.length || 0) + (l.readonlyIndexes?.length || 0), 0);
-    const validResolvedCount = (Array.isArray(resolvedAltKeys) ? resolvedAltKeys : []).filter((k) => typeof k === "string" && k.length >= 32 && !k.startsWith("ALT_INDEX_")).length;
+    const validResolvedCount = (Array.isArray(resolvedAltKeys) ? resolvedAltKeys.slice(0, totalExpectedAltKeys) : []).filter((k) => typeof k === "string" && isValidSolanaAddress(k)).length;
     const hasResolved = totalExpectedAltKeys > 0 && validResolvedCount >= totalExpectedAltKeys && decodedOutflow.unresolvedAltRefs === 0;
     findings.push(normalizeFinding({
       id: "DRN-007",
@@ -4317,6 +4777,9 @@ export function analyzeRawTransactionBase64Sync(base64Tx, { simulationFixture = 
     }));
   }
   const analyzedIxs = [];
+  if (decoded.instructions.length === 0) {
+    findings.push(normalizeFinding({ id: "DRN-007", code: "EMPTY_TRANSACTION", severity: "MEDIUM", points: 20, title: "Empty Transaction (0 Instructions)", detail: "Transaction contains zero instructions — fail-closed." }));
+  }
   for (const ix of decoded.instructions) {
     const res = analyzeCompiledInstruction(ix, decoded.feePayer, signers, { sameTxAtas: decodedOutflow.sameTxAtas, tokenAccountMeta });
     analyzedIxs.push(res);
@@ -4366,12 +4829,27 @@ export function analyzeRawTransactionBase64Sync(base64Tx, { simulationFixture = 
     }));
   }
 
-  // EV-28: Aggregate priced token outflow across ALL instructions in the transaction (>= $1,000 -> CRITICAL 60!)
+  // v2.3.1 V231-02: Cumulative third-party ATA rent escalation
+  const estTpAtaRent = safeParseBigInt(decodedOutflow.estimatedThirdPartyAtaRentLamports, 0n);
+  if (estTpAtaRent >= 500_000_000n || (decodedOutflow.accountCreations || []).filter((c) => c.payer && signers.has(c.payer) && c.walletOwner && c.walletOwner !== c.payer && !signers.has(c.walletOwner)).length >= 3) {
+    const isCritTp = estTpAtaRent >= 2_000_000_000n;
+    findings.push(normalizeFinding({
+      id: "DRN-006",
+      code: "EXCESSIVE_THIRD_PARTY_ATA_RENT",
+      severity: isCritTp ? "CRITICAL" : "HIGH",
+      points: isCritTp ? 60 : 35,
+      title: `Batched Third-Party ATA Rent Outflow (~${lamportsToSolNumber(estTpAtaRent).toFixed(4)} SOL)`,
+      detail: `Batched third-party ATA creations transfer ~${lamportsToSolNumber(estTpAtaRent).toFixed(4)} SOL in reclaimable rent to non-signer owners.`
+    }));
+  }
+
+  // EV-28 + v2.3.1 V231-09: Aggregate priced token outflow (including withheld feeRaw on same-owner TransferCheckedWithFee!)
   let totalPricedTokenUsd = 0;
   let pricedTokenTransferCount = 0;
   for (const tt of decodedOutflow.tokenTransfers) {
-    if (tt.isSelfTransfer) continue;
-    const rawBig = BigInt(tt.amountRaw || "0");
+    const rawBig = tt.isSelfTransfer
+      ? (tt.kind === "Token2022::TransferCheckedWithFee" && tt.source && tt.destination && tt.source !== tt.destination ? safeParseBigInt(tt.feeRaw, 0n) : 0n)
+      : BigInt(tt.amountRaw || "0");
     if (rawBig <= 0n) continue;
     const u = estimateKnownTokenUsd(tt.mint, rawBig, tt.decimals);
     if (u !== null) {
@@ -4452,7 +4930,7 @@ export function analyzeRawTransactionBase64Sync(base64Tx, { simulationFixture = 
       ? {
           ...watchPlan,
           watchList: preRows.map((r) => r.address),
-          requiredWritable: watchPlan.requiredWritable.filter((a) => preRows.some((r) => r.address === a) || a === decoded.feePayer)
+          requiredWritable: watchPlan.requiredWritable.filter((a) => preRows.some((r) => r.address === a) || (decoded.writableSigned || []).includes(a) || a === decoded.feePayer)
         }
       : watchPlan;
     simulation = applyCompiledSimulationResultCore({
@@ -4511,16 +4989,25 @@ export function buildSyntheticTransactionBase64(kind = "drainer") {
   chunks.push(writeCompactU16(1), zeroSig);
 
   if (kind === "safe") {
-    // Legacy safe Memo + tiny 0.01 SOL transfer
+    // v2.3.0 F-01: Truly zero-outflow signed Memo (no arbitrary external SOL transfer!)
+    const keys = [victim, memoProg];
+    const header = Uint8Array.from([1, 0, 1]);
+    const memoBytes = utf8Encode("SolScope verified zero-outflow demo");
+    const ix1 = Uint8Array.from([1, 1, 0, memoBytes.length, ...memoBytes]);
+    chunks.push(header, writeCompactU16(keys.length), ...keys, blockhash, writeCompactU16(1), ix1);
+    return encodeBase64(concatBytes(chunks.map((c) => (c instanceof Uint8Array ? c : new Uint8Array(c)))));
+  }
+
+  if (kind === "allowlisted-transfer" || kind === "safe-transfer-0.01") {
+    // Legacy Memo + tiny 0.01 SOL transfer (requires explicit recipientAllowlist in Agent Policy Gate)
     const keys = [victim, attacker, sysProg, memoProg];
     const header = Uint8Array.from([1, 0, 2]);
-    // System transfer 0.01 SOL (10_000_000 lamports)
     const ix1Data = new Uint8Array(12);
     ix1Data[0] = 2; // Transfer
     const dv = new DataView(ix1Data.buffer);
     dv.setBigUint64(4, 10_000_000n, true);
     const ix1 = Uint8Array.from([2, 2, 0, 1, ix1Data.length, ...ix1Data]);
-    const memoBytes = utf8Encode("SolScope verified safe demo");
+    const memoBytes = utf8Encode("SolScope verified allowlisted transfer demo");
     const ix2 = Uint8Array.from([3, 1, 0, memoBytes.length, ...memoBytes]);
     chunks.push(header, writeCompactU16(keys.length), ...keys, blockhash, writeCompactU16(2), ix1, ix2);
     return encodeBase64(concatBytes(chunks.map((c) => (c instanceof Uint8Array ? c : new Uint8Array(c)))));

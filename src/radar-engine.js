@@ -3,7 +3,8 @@
 // Strictly fail-closed when SOLSCAN_API_KEY is unset (never fabricates live mainnet radar hits).
 
 import { VERSION } from "./version.js";
-import { fetchSolscanTrendingTokens } from "./solscan-client.js";
+import { fetchSolscanTrendingTokens, hasSolscanApiKey } from "./solscan-client.js";
+import { fetchBirdeyeTrendingTokens, hasBirdeyeApiKey } from "./birdeye-client.js";
 import { inspectToken } from "./inspector.js";
 import { buildTradeTicket } from "./trade-ticket.js";
 import { canonicalJson, sha256Hex } from "./canonical.js";
@@ -110,6 +111,9 @@ function summarizeReportForRadar(trendItem, report) {
     price24hChangePct: round2(trendItem.price24hChangePct),
     quoteMode: (report?.slippage?.rows || []).some((r) => r.jupiterLive?.available) ? "live-jupiter" : "x*y=k-model",
     creatorFundedPdaCount: (clu.creatorLink?.creatorFundedPdas || []).length,
+    birdeyeWashBotCount: report?.birdeye?.washMetrics?.washBotCount ?? null,
+    birdeyeTop5VolPct: report?.birdeye?.washMetrics?.top5VolumeSharePct ?? null,
+    liquidityDivergenceRatio: report?.crossCheck?.liquidityDivergenceRatio ?? null,
     topProofTx: topProofTx ? sanitizeUntrustedText(String(topProofTx), 128) : null,
     headline: sanitizeUntrustedText(clu.headline || report?.marketInsights?.plainSummary || verdict.verdict, 240)
   };
@@ -171,7 +175,10 @@ export async function runTrendingRadar({
     };
   }
 
-  const trending = await fetchTrending({ limit: safeLimit });
+  let trending = await fetchTrending({ limit: safeLimit });
+  if ((!trending || !trending.ok) && fetchTrending === fetchSolscanTrendingTokens && !hasSolscanApiKey() && hasBirdeyeApiKey()) {
+    trending = await fetchBirdeyeTrendingTokens({ limit: safeLimit });
+  }
   if (!trending || !trending.ok) {
     return {
       ok: false,

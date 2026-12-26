@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deterministic zero-dependency bundler for SolScope v2.0.0 Single Shared Pure Core.
+// Deterministic zero-dependency bundler for SolScope v2.3.1 Single Shared Pure Core.
 // Compiles src/core/*.js into:
 //   1. docs/live-core.js (classic IIFE attaching frozen globalThis.SolScopeCore)
 //   2. Byte-synchronized inline fallback block inside docs/live-app.js (between BEGIN/END GENERATED SOLSCOPE LIVE-CORE)
@@ -18,6 +18,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, "..");
 const CORE_DIR = path.join(REPO, "src", "core");
 const OUT_CORE_JS = path.join(REPO, "docs", "live-core.js");
+const EXT_CORE_JS = path.join(REPO, "extensions", "solscope-chrome", "lib", "live-core.js");
 const LIVE_APP_JS = path.join(REPO, "docs", "live-app.js");
 
 const BEGIN_MARKER = "// === BEGIN GENERATED SOLSCOPE LIVE-CORE ===";
@@ -329,6 +330,16 @@ if (checkOnly) {
       ok = false;
     }
   }
+  if (!fs.existsSync(EXT_CORE_JS)) {
+    console.error("DRIFT: extensions/solscope-chrome/lib/live-core.js does not exist!");
+    ok = false;
+  } else {
+    const extCur = fs.readFileSync(EXT_CORE_JS, "utf8").replace(/\r\n/g, "\n");
+    if (extCur !== liveCoreJs) {
+      console.error("DRIFT: extensions/solscope-chrome/lib/live-core.js is out of sync with src/core/*.js! Run: node scripts/build-live-core.mjs");
+      ok = false;
+    }
+  }
   if (!fs.existsSync(LIVE_APP_JS)) {
     console.error("DRIFT: docs/live-app.js does not exist!");
     ok = false;
@@ -353,7 +364,9 @@ if (checkOnly) {
   console.log(`CHECK_CORE_OK: ${exportCount} exports, CORE_SOURCE_SHA256=${sourceSha.slice(0, 16)}...`);
 } else {
   fs.writeFileSync(OUT_CORE_JS, liveCoreJs, "utf8");
-  console.log(`BUILT docs/live-core.js (${liveCoreJs.length} bytes, ${exportCount} exports, sha=${sourceSha.slice(0, 16)}...)`);
+  fs.mkdirSync(path.dirname(EXT_CORE_JS), { recursive: true });
+  fs.writeFileSync(EXT_CORE_JS, liveCoreJs, "utf8");
+  console.log(`BUILT docs/live-core.js + extensions/solscope-chrome/lib/live-core.js (${liveCoreJs.length} bytes, ${exportCount} exports, sha=${sourceSha.slice(0, 16)}...)`);
   if (!fs.existsSync(LIVE_APP_JS)) {
     throw new Error("Missing docs/live-app.js — cannot sync inline core block (fail-closed)");
   }
