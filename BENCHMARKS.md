@@ -132,3 +132,56 @@ Executed from a clean `git archive` snapshot with **no `.env` file and zero paid
 | **Solscan** *(Pro API v2.0)* | 7 Pro v2.0 endpoints (`/token/meta`, `/token/statistic`, `/token/holders`, `/token/defi/activities`, `/account/metadata/multi`, `/token/historical-data`, `/token/price-ohlcv` + `/token/trending` Radar); `ACTIVITY_TOKEN_SWAP` + `ACTIVITY_AGG_TOKEN_SWAP` `trans_id` deduplication; exact `amount*_str` BigInt parsing; 2-hop `funded_by` CEX/bridge ancestor exclusion. | Level 2 list price **`$199/mo`** (`150M CU/mo` allowance, `1,000 req/min` — plan quota, NOT a usage claim). Without key: degrades fail-closed; never silently overwrites live RPC (`LP-02`). |
 | **FluxRPC** *(Head-Slot RPC)* | **"HEAD Data not Dead Data"** — eliminates 20–50 slot lag for active Token-2022 epoch transitions (`TransferFeeConfig`), fast `getTokenLargestAccounts` & `simulateTransaction` hidden-CPI delta checks; automatic provider detection (`detectRpcProvider -> "FluxRPC"`) and strict secret URL redaction (`redactRpcUrl`). | Bandwidth-only billing: Developer **`$38/mo`** (`250 GB/mo`, `100 RPS`, Yellowstone gRPC + WebSockets + Webhooks + Lantern; Free tier `10 GB / 15 RPS`). Falls back to public RPC when unset. |
 | **LazorKit** *(Smart-Wallet Sessions)* | Working reference integration in `examples/lazorkit-guarded-agent/` distinguishing **Protocol v1** (`@lazorkit/sdk-legacy@0.3.2`, slot `expiresAt`/`window`, `LazorjRF…`) vs **Protocol v2** (`@lazorkit/sdk@1.0.0-rc.6` / `@lazorkit/sdk-legacy@2.1.0`, Unix-sec `windowSeconds`, D13 default-deny errors `3037 ActionUnlistedSolOutflow` / `3038 ActionUnlistedTokenOutflow`). | **Division of responsibility:** LazorKit enforces *how much & which program* on-chain; SolScope enforces *whether the target mint & wire are toxic* off-chain before signing. |
+---
+
+## 6. Head-to-Head Comparison: SolScope v2.3.2 vs Blockaid, Blowfish & RugCheck
+![SolScope v2.3.2 vs Blockaid, Blowfish & RugCheck — Reproducible Head-to-Head Benchmark](docs/benchmark-comparison.png)
+
+
+> **Primary User Wedge:** Solana **AI Agent & Smart-Wallet Developers** who need an open-source, auditable, zero-dependency pre-execution security boundary before an autonomous session key signs. (SolScope Web & Chrome Side Panel run the exact same byte-identical engine as a zero-install visual inspector.)
+
+### 6.1 Architecture & Ecosystem Positioning (Verified Dec 2026)
+
+| Dimension | **SolScope `v2.3.2`** | **Blockaid** | **Blowfish** | **RugCheck** |
+|---|---|---|---|---|
+| **Availability (Dec 2026)** | **Live & Open-Source (MIT)** — `0` npm runtime deps | Live **Commercial B2B SaaS** (`docs.blockaid.io`, sales-gated API keys) | **Standalone API Sunset** (acquired by Phantom Nov 2024; Phantom-internal only) | **Live Public REST API** (`api.rugcheck.xyz`) |
+| **Core Engine Auditable?** | **Yes** — byte-identical core across Node/CLI/MCP/Web/Chrome MV3 | **No** — closed-source proprietary engine & threat-intel backend | **No** — closed-source, internal to Phantom | **Partial** — closed backend scoring API |
+| **Pre-Sign Unsigned Tx Wire Firewall** | **Yes (`6.3–8.1 ms p50`, `0` network RTT)** — local Legacy/v0 decode, `DRN-001..014`, `LIVE-01`, SHA-256 receipt | **Yes (Cloud HTTP API)** — server-side simulation & drainer detection | Phantom-only | **No** (token-mint scorer only; cannot decode unsigned transactions) |
+| **Raw Token-2022 Offset-166 TLV + Pinned Issuers** | **Yes** — live binary decode (`TransferFeeConfig` epoch-aware, `PermanentDelegate`, `Pausable`, `ScaledUiAmount`) + pinned Paxos/Backed authorities | Proprietary heuristic coverage | Phantom-only | **Gaps measured live** (missed `WHOOPZEE` `300 bps` & `BERN` `269 bps` fees; flagged `USDG`/`NVDAx` `81/100 DANGER`) |
+| **AI-Agent Context Footprint (MCP)** | **`987–1,378 B`** compact `brief` (`~247–345` est. tokens) | Large REST simulation JSON | N/A | **`12.8 KB – 2.56 MB`** (`/report` JSON; `BONK` = `2,558,779 B`, ~640K tokens) |
+| **Smart-Wallet Session Pairing** | **Native LazorKit v1 + v2 middleware** (`6/6` runnable scenarios) | Generic wallet API integration | Phantom-only | None |
+| **Where the Incumbent Clearly Wins (Honest Scope)** | Narrowly focused on Solana pre-execution wire + Token-2022 + MCP | **Wins on** internet-wide dApp phishing domain crawlers, multi-chain EVM+Solana coverage, validator state-diff simulation clusters, and 24/7 enterprise SOC SLAs | Native distribution inside Phantom Wallet | **Wins on** pre-indexed cached token summary speed (`206–243 ms` vs `2.26–2.97s` uncached zero-key public RPC) |
+
+**Takeaway (Defense-in-Depth):** Following Phantom's acquisition and sunset of Blowfish's standalone API, independent Solana AI-agent and smart-wallet builders lost their main open third-party transaction guardrail. SolScope fills the **local, auditable, zero-vendor-lock-in** layer (and pairs cleanly alongside LazorKit on-chain session caps — or enterprise Blockaid domain feeds when a wallet team wants both).
+
+### 6.2 Reproducible Local Pre-Sign Firewall Latency (`0` Network RTT, 500 Runs Each)
+
+- **Command:** `node scripts/benchmark-head-to-head.mjs` (or `--offline` for CI)
+- **Captured:** `2026-12-27T11:45:12.041Z` · Node `v22.20.0` · Windows 11 (`x64`) · `0` network calls, `0` npm deps:
+
+| Scenario | Firewall Verdict | Rules Fired | Policy Gate | `allowSign` | Firewall `p50` | Firewall + Policy `p50` | Firewall + Policy `p95` |
+|---|---|---|---|---|---:|---:|---:|
+| Clean Zero-Outflow Tx (`SAFE_SELF_MEMO`) | `SAFE` | `[]` | `ALLOW` | `true` | **`6.27 ms`** | **`14.84 ms`** | `16.46 ms` |
+| Allowlisted `0.05 SOL` Transfer (`SAFE_ALLOWLISTED`) | `WARN` | `DRN-006` | `ALLOW` | `true` | **`8.02 ms`** | **`18.77 ms`** | `20.80 ms` |
+| Arbitrary `0.90 SOL` EOA (`LIVE_01_UNLISTED`) | `WARN` | `DRN-006` | `DENY` | `false` | **`8.13 ms`** | **`19.03 ms`** | `22.26 ms` |
+| SPL `SetAuthority` Hijack (`DRN_001_SETAUTH`) | `DRAINER_BLOCK` | `DRN-001` | `DENY` | `false` | **`7.77 ms`** | **`9.08 ms`** | `10.27 ms` |
+| `System::Assign` Hijack (`DRN_002_ASSIGN`) | `DRAINER_BLOCK` | `DRN-002` | `DENY` | `false` | **`7.42 ms`** | **`8.66 ms`** | `9.64 ms` |
+| SPL `CloseAccount` Sweep (`DRN_004_CLOSE`) | `WARN` | `DRN-004` | `DENY` | `false` | **`8.04 ms`** | **`19.09 ms`** | `20.88 ms` |
+
+*Pure-local wire decoding + Ed25519 curve validation + SHA-256 verification digest runs in **`6.27–8.13 ms p50`** (**`8.66–19.09 ms p50`** with full Agent Policy Gate) — **25x–90x faster** than external cloud HTTP RTT (`206–1,750 ms` measured below) with zero third-party outage or API-key dependency.*
+
+### 6.3 Live Mainnet Token Inspection: SolScope (Zero-Key) vs RugCheck Public API
+
+- **Command:** `node scripts/benchmark-head-to-head.mjs` (same UTC run `2026-12-27T11:45:12.041Z`, zero paid keys)
+
+| Token | Category | SolScope Verdict & Score | SolScope Raw TLV Fee | RugCheck Norm. Score & Dangers | RugCheck `transferFee.pct` | SolScope MCP `brief` | RugCheck `/report` Full | Payload Cut vs RC Full | Key Empirical Finding |
+|---|---|---|---:|---|---:|---:|---:|---:|---|
+| **WHOOPZEE** | Wild T22 Fee (`300 bps` + ZEC) | **`BLOCK` (`100/100`)** | **`300 bps` (`3.00%`)** | `1/100` (`0` dangers) | **`0`** *(missed)* | `1,378 B` | `12,835 B` | **`-89.26%`** | **RugCheck False Negative:** returns `score=1, risks=[]` on active `3%` fee trap |
+| **BERN** | Epoch-Aware T22 (`269 bps`) | **`BLOCK` (`100/100`)** | **`269 bps` (`2.69%`)** | `12/100` (`0` dangers) | **`0`** *(missed)* | `1,318 B` | `188,637 B` | **`-99.30%`** | **RugCheck Fee Blind Spot:** `transferFee.pct=0` despite live `2.69%` epoch fee |
+| **USDG** | Regulated Paxos T22 Stablecoin | **`LIMIT` (`36/100`)** | `0 bps` | **`81/100` (`3` dangers)** | `0` | `1,209 B` | `146,110 B` | **`-99.17%`** | **RugCheck False Positive:** flags regulated Paxos stablecoin as `81/100 DANGER` |
+| **NVDAx** | Regulated Backed T22 RWA | **`LIMIT` (`29/100`)** | `0 bps` | **`81/100` (`3` dangers)** | `0` | `1,169 B` | `141,412 B` | **`-99.17%`** | **RugCheck False Positive:** flags regulated xStock (`ScaledUiAmount`) as `81/100 DANGER` |
+| **PYUSD** | Regulated Paxos T22 Stablecoin | **`LIMIT` (`42/100`)** | `0 bps` | `1/100` (`0` dangers) | `0` | `1,209 B` | `4,855 B` | **`-75.10%`** | Manual exception on PYUSD only (breaks on Paxos's own `USDG`) |
+| **BONK** | Blue-Chip SPL Control | **`LIMIT` (`37/100`)** | `0 bps` | `7/100` (`0` dangers) | `0` | **`987 B`** | **`2,558,779 B`** | **`-99.96%`** | **Context-Window Blowup:** RC full JSON is `2.56 MB` (`~640K` LLM tokens; `1,750 ms`) |
+
+*Honest Latency Trade-off:* RugCheck serves pre-indexed cached `/report/summary` responses in `206–243 ms` (`215–1,750 ms` for full `/report`), whereas SolScope performs fresh live uncached public-RPC inspection in `2,258–2,967 ms` (`<1s` with dedicated head-slot RPC like FluxRPC) specifically so active Token-2022 epoch transitions (`WHOOPZEE`, `BERN`) are never missed by stale indexer caches.
+

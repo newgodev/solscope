@@ -104,6 +104,7 @@ node examples/lazorkit-guarded-agent/index.mjs
 # 6. Export 5-layer SHA-256 hash-linked auditBundle & run deterministic MCP benchmark
 node bin/solscope.js bundle SOLC --mock --tx drainer --partner-fixtures --json
 node bin/solscope.js benchmark --json
+node scripts/benchmark-head-to-head.mjs   # Live head-to-head vs RugCheck + local wire p50/p95
 
 # 7. Launch local hardened API server + v2.3.2 Live Firewall UI at http://127.0.0.1:8797/live/
 npm start
