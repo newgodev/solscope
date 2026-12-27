@@ -1,0 +1,48 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.newgodev/solscope",
+  "title": "SolScope — Solana Pre-Execution Firewall & Token-2022 X-Ray",
+  "description": "Zero-dependency Solana pre-execution firewall, raw Offset-166 Token-2022 TLV decoder, wallet-cluster graph, and compact (~1 KB) MCP tools for AI agents and smart wallets.",
+  "websiteUrl": "https://solanasolscope.com",
+  "repository": {
+    "url": "https://github.com/newgodev/solscope",
+    "source": "github"
+  },
+  "version": "2.3.2",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "solscope",
+      "version": "2.3.2",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "SOLANA_RPC_URL",
+          "description": "Optional dedicated Solana mainnet RPC URL (defaults to public zero-key RPC)",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "SOLSCAN_API_KEY",
+          "description": "Optional Solscan Pro v2 API key for 2-hop holder funding & CEX filtering",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "BIRDEYE_API_KEY",
+          "description": "Optional Birdeye API key for ScaledUiAmount holders & wash-bot detection",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

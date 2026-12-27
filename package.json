@@ -42,5 +42,34 @@
     "guardrail",
     "wallet-cluster",
     "tx-firewall"
+  ],
+  "mcpName": "io.github.newgodev/solscope",
+  "homepage": "https://solanasolscope.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/newgodev/solscope.git"
+  },
+  "bugs": {
+    "url": "https://github.com/newgodev/solscope/issues"
+  },
+  "main": "./src/core/index.js",
+  "exports": {
+    ".": "./src/core/index.js",
+    "./inspector": "./src/inspector.js",
+    "./tx-firewall": "./src/core/tx-firewall.js",
+    "./agent-policy-gate": "./src/core/agent-policy-gate.js",
+    "./lazorkit-guard": "./src/lazorkit-guard.js",
+    "./lazorkit-middleware": "./src/lazorkit-middleware.js",
+    "./mcp": "./src/mcp-server.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE",
+    "SKILL.md",
+    "BENCHMARKS.md",
+    "SECURITY_FIXES.md",
+    "server.json"
   ]
 }
