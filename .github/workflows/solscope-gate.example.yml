@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Inspect PYUSD with Regulated Stablecoin Gate
         # Consumer repos: uses: newgodev/solscope@v2.3.2
