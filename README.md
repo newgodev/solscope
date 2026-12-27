@@ -53,6 +53,35 @@ Built for **Superteam Vietnam Build Station: Winter Challenge** (`Dec 2026 – J
 
 ---
 
+
+### 1-Line Install (npm & Official MCP Registry)
+
+- **npm package (0 runtime deps):** [`solscope@2.3.2`](https://www.npmjs.com/package/solscope)
+- **Official MCP Registry:** [`io.github.newgodev/solscope`](https://registry.modelcontextprotocol.io/v0.1/servers?search=solscope)
+
+```bash
+# Run immediately with zero clone (Node >= 20)
+npx -y solscope WHOOPZEE
+
+# Add 10-tool MCP server to Claude Code in 1 line
+claude mcp add solscope -- npx -y solscope mcp
+
+# Embed directly in any Node/TS Solana AI agent or smart wallet
+npm install solscope
+```
+
+For **Manus, Cursor, Windsurf, Claude Desktop, or Codex** (`stdio`):
+```json
+{
+  "mcpServers": {
+    "solscope": {
+      "command": "npx",
+      "args": ["-y", "solscope", "mcp"]
+    }
+  }
+}
+```
+
 ## Visual Captures (`v2.3.2`)
 
 > *Note on Live vs Offline & Browser = CLI Parity:* Captures #1–#2 are live Solana Mainnet runs (`?mint=USDG`). Capture #3 is the live browser Transaction Firewall + Policy Gate + 12/12 Replay Workbench. Capture #4 is an offline deterministic cabal fixture (`SOLC`, 7 wallets -> 3 effective groups). Browser, Chrome MV3 Side Panel, and CLI execute the exact same single-source frozen core (`src/core/` === `docs/live-core.js` === `extensions/solscope-chrome/lib/live-core.js`).
