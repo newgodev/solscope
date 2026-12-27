@@ -58,6 +58,9 @@ Built for **Superteam Vietnam Build Station: Winter Challenge** (`Dec 2026 – J
 
 - **npm package (0 runtime deps):** [`solscope@2.3.2`](https://www.npmjs.com/package/solscope)
 - **Official MCP Registry:** [`io.github.newgodev/solscope`](https://registry.modelcontextprotocol.io/v0.1/servers?search=solscope)
+- **Glama MCP Directory:** [`newgodev/solscope`](https://glama.ai/mcp/servers/newgodev/solscope) — browse all 10 tools, inspect quality scores, or test the server live in your browser with [Glama MCP Inspector](https://glama.ai/mcp/inspector) before installing.
+
+[![newgodev/solscope MCP server](https://glama.ai/mcp/servers/newgodev/solscope/badges/score.svg)](https://glama.ai/mcp/servers/newgodev/solscope)
 
 ```bash
 # Run immediately with zero clone (Node >= 20)
