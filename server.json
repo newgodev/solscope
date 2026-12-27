@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.newgodev/solscope",
   "title": "SolScope — Solana Pre-Execution Firewall & Token-2022 X-Ray",
-  "description": "Zero-dependency Solana pre-execution firewall, raw Offset-166 Token-2022 TLV decoder, wallet-cluster graph, and compact (~1 KB) MCP tools for AI agents and smart wallets.",
+  "description": "Zero-dep Solana pre-execution firewall, Token-2022 TLV decoder & ~1KB MCP tools for AI agents.",
   "websiteUrl": "https://solanasolscope.com",
   "repository": {
     "url": "https://github.com/newgodev/solscope",
