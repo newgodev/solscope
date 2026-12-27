@@ -6,6 +6,7 @@ SolScope decodes raw Solana Token-2022 account bytes, holder funding clusters, e
 [![30s Judge Tour](https://img.shields.io/badge/30s_Judge_Tour-Interactive-1D4ED8?style=for-the-badge)](https://solanasolscope.com/?tour=judge)
 [![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-MV3_v2.3.2-111318?style=for-the-badge)](https://chromewebstore.google.com/detail/idfmdafgdnbmnagbhghlmehmkilnifpp)
 [![36s 3D Demo](https://img.shields.io/badge/3D_Demo-36s_1080p-111318?style=for-the-badge)](https://solanasolscope.com/demo.mp4)
+[![Live Walkthrough](https://img.shields.io/badge/Live_Walkthrough-60s_Real_Clicks-1D4ED8?style=for-the-badge)](https://solanasolscope.com/walkthrough.mp4)
 [![Pitch Deck](https://img.shields.io/badge/Pitch_Deck-6_Slides_PDF-334155?style=for-the-badge)](https://solanasolscope.com/deck.pdf)
 [![Tests](https://img.shields.io/badge/Tests-700%2F700_PASS-15803D?style=for-the-badge)](#verification--security-hardening)
 [![Dependencies](https://img.shields.io/badge/npm_deps-0-111318?style=for-the-badge)](#architecture)
