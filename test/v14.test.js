@@ -611,10 +611,10 @@ test("v1.4 [30/30]: Collateral-Freeze Gate — package.json, version.js, docs/in
   assert.equal(pkg.version, VERSION);
   assert.doesNotMatch(idxHtml, /__TESTCOUNT__/);
   assert.ok(idxHtml.includes(`v${VERSION}`));
-  assert.match(idxHtml, /\b6[0-9]{2} \/ 6[0-9]{2} PASS/);
+  assert.match(idxHtml, /\b[67][0-9]{2} \/ [67][0-9]{2} PASS/);
   assert.match(idxHtml, /10-Tool AI Agent MCP Server/);
   assert.ok(readme.includes(`SolScope v${VERSION}`));
-  assert.match(readme, /6[0-9]{2}%2F6[0-9]{2}_PASS|6[0-9]{2} \/ 6[0-9]{2}/);
+  assert.match(readme, /[67][0-9]{2}%2F[67][0-9]{2}_PASS|[67][0-9]{2} \/ [67][0-9]{2}/);
   assert.match(readme, /solscope_audit_bundle/);
   assert.ok(casebook.includes(`SolScope v${VERSION}`));
   for (const doc of [idxHtml, readme, casebook]) {
@@ -1416,5 +1416,5 @@ test("v1.4.4 [80/80] Full v1.4.4 Freeze across package.json, src/version.js, doc
   assert.equal(VERSION, pkg.version);
   assert.ok(fs.readFileSync(path.resolve("docs/live-app.js"), "utf8").includes(`v${VERSION}`));
   assert.ok(fs.readFileSync(path.resolve("docs/index.html"), "utf8").includes(`v${VERSION}`));
-  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /\b6[0-9]{2} \/ 6[0-9]{2} PASS/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /\b[67][0-9]{2} \/ [67][0-9]{2} PASS/);
 });

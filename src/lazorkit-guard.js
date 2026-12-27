@@ -61,7 +61,7 @@ export function evaluateLazorKitGuard(report, opts = {}) {
 
   const policyEval = evaluatePolicy(report, policy);
   const callerWash = report?.marketInsights?.washVolume && typeof report.marketInsights.washVolume === "object" ? report.marketInsights.washVolume : null;
-  const recomputedWash = analyzeWashVolume(report?.pools, report?.solscan?.statistic || null);
+  const recomputedWash = analyzeWashVolume(report?.pools, report?.solscan?.statistic || null, report?.birdeye || null);
   const washRank = (s) => (s === "NO_LIQUIDITY" ? 5 : s === "UNPROVEN" ? 4 : s === "SUSPECT_WASH" ? 3 : s === "ELEVATED" ? 2 : s === "CLEAN" ? 1 : 4);
   const chosenWash = callerWash && washRank(callerWash.status) > washRank(recomputedWash.status) ? callerWash : recomputedWash;
   const wash = {
@@ -102,7 +102,8 @@ export function evaluateLazorKitGuard(report, opts = {}) {
     pools: report?.pools,
     holders: report?.holders,
     slippage: report?.slippage,
-    jupiterMeta
+    jupiterMeta,
+    birdeye: report?.birdeye || null
   });
 
   const extNames = getExtensionNames(report);
@@ -141,6 +142,8 @@ export function evaluateLazorKitGuard(report, opts = {}) {
     "freeze-authority-active": "Active unexempted FreezeAuthority can freeze agent token accounts.",
     "mint-authority-active": "Active unexempted MintAuthority can inflate supply arbitrarily.",
     "lp-concentrated-withdrawable": "Concentrated withdrawable LP creates rug-pull exit risk.",
+    "lp-safety-unverified": "LP lock/burn safety could not be verified (fail-closed).",
+    "wash-volume-sybil": "Birdeye wash-bot volume ring combined with Sybil holder concentration blocks autonomous execution.",
     "invalid-risk-score": "Missing or non-finite execution risk score (fail-closed)."
   };
   for (const hb of execVerdict.hardBlocks || []) {
@@ -239,7 +242,9 @@ export function evaluateLazorKitGuard(report, opts = {}) {
   } else if (wash.suspicious || wash.status === "SUSPECT_WASH") {
     const vtlNum = Number(wash?.volToLiqRatio);
     const vtlLabel = Number.isFinite(vtlNum) ? `${vtlNum}x` : "n/a";
-    warnings.push(`Suspect wash volume detected (${vtlLabel} 24h vol/liq); ${hcLabel} safe cap haircut applied.`);
+    const botSuffix = Number(wash?.washBotCount || 0) > 0 ? `, ${wash.washBotCount} Birdeye wash-bot(s)` : "";
+    const top5Suffix = typeof wash?.traderTop5VolumePct24h === "number" && wash.traderTop5VolumePct24h >= 50 ? `, top-5 ${wash.traderTop5VolumePct24h}%` : "";
+    warnings.push(`Suspect wash volume detected (${vtlLabel} 24h vol/liq${botSuffix}${top5Suffix}); ${hcLabel} safe cap haircut applied.`);
   } else if (wash.status === "ELEVATED") {
     const vtlNum = Number(wash?.volToLiqRatio);
     const vtlLabel = Number.isFinite(vtlNum) ? `${vtlNum}x` : "n/a";

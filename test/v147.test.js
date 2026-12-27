@@ -575,7 +575,7 @@ test("v1.4.7 [18/20] W146-07 & W146-08 Non-canonical compact-u16 (81 00) rejecte
 
 test("v1.4.7 [19/20] Collateral truth gate: README 1D/BERN/330, Deck Slide 3 KOLMAS parity, orphan PNG removed", () => {
   const rm = readFileSync("README.md", "utf8");
-  assert.match(rm, /Tests-6[0-9]{2}%2F6[0-9]{2}_PASS/);
+  assert.match(rm, /Tests-[67][0-9]{2}%2F[67][0-9]{2}_PASS/);
   assert.ok(rm.includes("-31.33%` 1D drawdown"));
   assert.ok(!rm.includes("-31.33%` 30D drawdown"));
   assert.ok(rm.includes("BLOCK 72–84/100") && rm.includes("269 bps"));

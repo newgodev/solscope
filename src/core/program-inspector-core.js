@@ -3,7 +3,7 @@
 
 import { decodeBase58, encodeBase58, isValidSolanaAddress } from "./base58.js";
 import { decodeBase64Strict, readU32LE, readU64LE } from "./bytes.js";
-import { findProgramAddressSync, isOnEd25519Curve } from "./ed25519-curve.js";
+import { findProgramAddressSync, isOnEd25519CurveSolana } from "./ed25519-curve.js";
 import { BPF_LOADER_UPGRADEABLE_PROGRAM_ID } from "./program-ids.js";
 
 export { BPF_LOADER_UPGRADEABLE_PROGRAM_ID };
@@ -203,7 +203,7 @@ export function verifyCanonicalProgramDataPda(programId, programDataAddress) {
 
 export function classifyAuthorityKind(authority) {
   if (!authority || typeof authority !== "string" || !isValidSolanaAddress(authority)) return null;
-  return isOnEd25519Curve(authority) ? "eoa" : "pda";
+  return isOnEd25519CurveSolana(authority) ? "eoa" : "pda";
 }
 
 export async function inspectProgramCore(programId, { fetchAccount, rpcUrl, verifyProgramDataPda = false, includeAuthorityKind = false } = {}) {
@@ -254,7 +254,7 @@ export async function inspectProgramCore(programId, { fetchAccount, rpcUrl, veri
     }
     result.lastDeploySlot = v4.lastDeploySlot;
     result.upgradeAuthority = v4.immutable ? null : v4.authority;
-    result.upgradeAuthorityKind = result.upgradeAuthority ? (isOnEd25519Curve(result.upgradeAuthority) ? "eoa" : "pda") : null;
+    result.upgradeAuthorityKind = result.upgradeAuthority ? (isOnEd25519CurveSolana(result.upgradeAuthority) ? "eoa" : "pda") : null;
     result.immutable = v4.immutable;
     result.isUpgradeable = v4.isUpgradeable;
     result.loaderV4Status = v4.status;

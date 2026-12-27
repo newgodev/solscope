@@ -7,10 +7,13 @@ import {
   BPF_LOADER_UPGRADEABLE_PROGRAM_ID,
   LOADER_V4_PROGRAM_ID,
   NATIVE_LOADER_PROGRAM_ID,
+  classifyAuthorityKind,
   classifyLoader,
+  decodeLoaderV4Account,
   decodeProgramDataAccount,
   decodeUpgradeableProgramAccount,
-  inspectProgramCore
+  inspectProgramCore,
+  verifyCanonicalProgramDataPda
 } from "./core/program-inspector-core.js";
 
 export {
@@ -19,15 +22,24 @@ export {
   BPF_LOADER_1_PROGRAM_ID,
   LOADER_V4_PROGRAM_ID,
   NATIVE_LOADER_PROGRAM_ID,
+  classifyAuthorityKind,
   classifyLoader,
+  decodeLoaderV4Account,
   decodeUpgradeableProgramAccount,
-  decodeProgramDataAccount
+  decodeProgramDataAccount,
+  verifyCanonicalProgramDataPda
 };
 
 export async function inspectProgram(programId, opts = {}) {
   const baseFetch = opts.fetchAccount || ((addr, callOpts = {}) => fetchAccountRaw(addr, { ...opts, ...callOpts }));
+  // TR-05: Always forward verifyProgramDataPda & includeAuthorityKind; default verifyProgramDataPda=true on live RPC paths.
+  const verifyProgramDataPda = opts.verifyProgramDataPda !== undefined
+    ? Boolean(opts.verifyProgramDataPda)
+    : !opts.fetchAccount;
   return inspectProgramCore(programId, {
     rpcUrl: opts.rpcUrl,
-    fetchAccount: baseFetch
+    fetchAccount: baseFetch,
+    verifyProgramDataPda,
+    includeAuthorityKind: opts.includeAuthorityKind === true
   });
 }

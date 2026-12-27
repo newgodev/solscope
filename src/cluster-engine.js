@@ -9,7 +9,7 @@
 import { fetchParsedTransactionRpc, fetchSignaturesForAddressRpc } from "./rpc-client.js";
 import { classifyHolderExclusionTags, IGNORED_FUNDER_ADDRESSES, isPublicInfrastructureFunder } from "./signal-engine.js";
 import { isValidSolanaAddress } from "./core/base58.js";
-import { isOnEd25519Curve } from "./ed25519-curve.js";
+import { isOnEd25519CurveSolana } from "./ed25519-curve.js";
 import { isCancelableOrRevocableHolder, VERIFIED_PROTOCOL_REGISTRY, isRegistryVerifiedProtocolPda } from "./token-account-decoder.js";
 import {
   CSV_AUDIT_LIMITS,
@@ -46,7 +46,8 @@ export const UNRESOLVED_REASONS = Object.freeze([
   "invalid_timestamp",
   "no_funder_or_timing_telemetry",
   "only_post_signal_trades",
-  "no_trade_history"
+  "no_trade_history",
+  "relay_upstream_unresolved"
 ]);
 
 function actorBoundStatement(n, unresolvedCount, fullCoverage) {
@@ -60,7 +61,7 @@ const PDA_OWNER_TYPES = new Set(["verified-protocol-pda", "multisig-pda", "unver
 function isOffCurvePdaWallet(wallet, meta) {
   // Cryptographic Ed25519 curve check is unconditionally authoritative for EVERY valid 32-byte Solana pubkey
   if (wallet && typeof wallet === "string" && isValidSolanaAddress(wallet)) {
-    return !isOnEd25519Curve(wallet);
+    return !isOnEd25519CurveSolana(wallet);
   }
   if (meta?.ownerOnCurve === false) return true;
   if (meta?.ownerOnCurve === true) return false;
@@ -181,6 +182,9 @@ export async function enrichHoldersViaRpc(topHolders, opts = {}) {
   const maxWallets = Math.max(1, Math.min(12, Number(opts.maxWallets) || CLUSTER_THRESHOLDS.maxRpcWallets));
   const budgetMs = Math.max(1000, Number(opts.budgetMs) || CLUSTER_THRESHOLDS.rpcTimeBudgetMs);
   const concurrency = Math.max(1, Math.min(4, Number(opts.concurrency) || CLUSTER_THRESHOLDS.rpcConcurrency));
+  const relayOnly = opts.relayOnly === true;
+  const enableTwoHop = opts.enableTwoHop !== false;
+  const maxRelayProbes = Math.max(0, Math.min(8, Number(opts.maxRelayProbes ?? 6)));
   const rpcUrl = opts.rpcUrl;
   const sigFetcher = opts.fetchSignatures || fetchSignaturesForAddressRpc;
   const txFetcher = opts.fetchTransaction || fetchParsedTransactionRpc;
@@ -188,6 +192,7 @@ export async function enrichHoldersViaRpc(topHolders, opts = {}) {
   const t0 = Date.now();
   const candidates = [];
   const seenOwners = new Set();
+  const posNum = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
   for (const h of topHolders || []) {
     if (!h || typeof h !== "object") continue;
@@ -203,10 +208,14 @@ export async function enrichHoldersViaRpc(topHolders, opts = {}) {
   }
 
   const enrichedByOwner = new Map();
+  const relayFunders = new Map();
   let walletsProbed = 0;
   let fundersResolved = 0;
   let timingResolved = 0;
   let skippedDeepHistory = 0;
+  let relaysProbed = 0;
+  let mastersResolved = 0;
+  let unresolvedRelays = 0;
   const errors = [];
 
   let cursor = 0;
@@ -217,17 +226,18 @@ export async function enrichHoldersViaRpc(topHolders, opts = {}) {
       const { holder, owner } = candidates[idx];
       // If Solscan already provided fundedBy AND we already have timing, skip RPC probe
       const existingFunder = holder.fundedBy || null;
-      const posNum = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
       const existingSlot = posNum(holder.firstSeenSlot);
       const existingTime = posNum(holder.firstSeenTime);
-      if (existingFunder && (existingSlot !== null || existingTime !== null)) {
-        enrichedByOwner.set(owner, {
-          owner,
-          fundedBy: existingFunder,
-          firstSeenSlot: existingSlot,
-          firstSeenTime: existingTime,
-          source: "solscan"
-        });
+      if (relayOnly || (existingFunder && (existingSlot !== null || existingTime !== null))) {
+        if (existingFunder || existingSlot !== null || existingTime !== null) {
+          enrichedByOwner.set(owner, {
+            owner,
+            fundedBy: existingFunder,
+            firstSeenSlot: existingSlot,
+            firstSeenTime: existingTime,
+            source: "solscan"
+          });
+        }
         continue;
       }
 
@@ -319,15 +329,130 @@ export async function enrichHoldersViaRpc(topHolders, opts = {}) {
 
   await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, candidates.length)) }, () => worker()));
 
+  // LP-05: 2-hop relay-to-master funding resolution through non-holder on-curve relays (excluding public CEX/bridge).
+  if (enableTwoHop && maxRelayProbes > 0 && Date.now() - t0 < budgetMs - 250) {
+    const relayCandidates = [];
+    const relaySeen = new Set();
+    const holderMetaByAddr = new Map();
+    for (const h of topHolders || []) {
+      if (!h || typeof h !== "object") continue;
+      if (h.fundedBy && h.fundedByMeta && !holderMetaByAddr.has(h.fundedBy)) { holderMetaByAddr.set(h.fundedBy, h.fundedByMeta); }
+    }
+    const collectRelay = (funderAddr, meta) => {
+      if (!funderAddr || typeof funderAddr !== "string" || !isValidSolanaAddress(funderAddr)) return;
+      if (relaySeen.has(funderAddr) || seenOwners.has(funderAddr)) return;
+      if (IGNORED_FUNDER_ADDRESSES.has(funderAddr)) return;
+      if (isPublicInfrastructureFunder(funderAddr, meta || null).excluded) return;
+      if (isOffCurvePdaWallet(funderAddr, meta || null)) return;
+      relaySeen.add(funderAddr);
+      relayCandidates.push(funderAddr);
+    };
+    for (const entry of enrichedByOwner.values()) {
+      if (entry?.fundedBy) collectRelay(entry.fundedBy, holderMetaByAddr.get(entry.fundedBy));
+    }
+    for (const { holder } of candidates) {
+      if (holder?.fundedBy) collectRelay(holder.fundedBy, holder.fundedByMeta || holderMetaByAddr.get(holder.fundedBy));
+    }
+    const targetRelays = relayCandidates.slice(0, maxRelayProbes);
+    let relayCursor = 0;
+    async function relayWorker() {
+      while (relayCursor < targetRelays.length) {
+        if (Date.now() - t0 >= budgetMs - 150) break;
+        const rIdx = relayCursor++;
+        const relay = targetRelays[rIdx];
+        relaysProbed += 1;
+        let sigRes;
+        try {
+          sigRes = await sigFetcher(relay, { limit: 25, rpcUrl, timeoutMs: 2800 });
+        } catch (err) {
+          errors.push(`relay ${shortAddr(relay)}: ${err?.message || "rpc error"}`);
+          relayFunders.set(relay, { relay, fundedBy: null, resolved: false, reason: "public_rpc_throttled" });
+          unresolvedRelays += 1;
+          continue;
+        }
+        if (!sigRes || !sigRes.ok || !Array.isArray(sigRes.signatures) || sigRes.signatures.length === 0) {
+          if (sigRes?.error) errors.push(`relay ${shortAddr(relay)}: ${sigRes.error}`);
+          relayFunders.set(relay, { relay, fundedBy: null, resolved: false, reason: sigRes?.error ? "public_rpc_throttled" : "no_funder_or_timing_telemetry" });
+          unresolvedRelays += 1;
+          continue;
+        }
+        const sigs = sigRes.signatures;
+        const okSigs = sigs.filter((s) => s && s.err == null);
+        const oldest = okSigs.length > 0 ? okSigs[okSigs.length - 1] : null;
+        const isGenesisWindow = sigs.length < 25;
+        if (isGenesisWindow && oldest?.signature && Date.now() - t0 < budgetMs - 100) {
+          let txRes = null;
+          try {
+            txRes = await txFetcher(oldest.signature, { rpcUrl, timeoutMs: 2800 });
+          } catch (err) {
+            errors.push(`relay ${shortAddr(relay)} tx: ${err?.message || "rpc error"}`);
+            txRes = null;
+          }
+          if (txRes && txRes.ok && txRes.transaction) {
+            const extracted = extractFunderFromParsedTx(txRes.transaction, relay);
+            if (extracted?.funder) {
+              const pubMaster = isPublicInfrastructureFunder(extracted.funder, holderMetaByAddr.get(extracted.funder) || null);
+              const masterIgnored = Boolean(IGNORED_FUNDER_ADDRESSES.has(extracted.funder) || pubMaster.excluded);
+              if (masterIgnored) {
+                relayFunders.set(relay, {
+                  relay,
+                  fundedBy: null,
+                  ignoredPublicMaster: extracted.funder,
+                  ignoredPublicMasterLabel: pubMaster.label || "Known CEX/Bridge Hot Wallet",
+                  fundedByTx: oldest.signature,
+                  isGenesisWindow: true,
+                  resolved: true
+                });
+              } else {
+                relayFunders.set(relay, {
+                  relay,
+                  fundedBy: extracted.funder,
+                  fundedByTx: oldest.signature,
+                  lamports: extracted.lamports,
+                  instructionType: extracted.instructionType,
+                  isGenesisWindow: true,
+                  resolved: true
+                });
+                mastersResolved += 1;
+              }
+              continue;
+            }
+          } else if (txRes?.error) {
+            errors.push(`relay ${shortAddr(relay)} tx: ${txRes.error}`);
+          }
+          relayFunders.set(relay, { relay, fundedBy: null, resolved: false, isGenesisWindow: true, reason: "relay_upstream_unresolved" });
+          unresolvedRelays += 1;
+        } else {
+          relayFunders.set(relay, { relay, fundedBy: null, resolved: false, isGenesisWindow: false, reason: "deep_history_skipped" });
+          unresolvedRelays += 1;
+        }
+      }
+    }
+    if (targetRelays.length > 0) {
+      await Promise.all(Array.from({ length: Math.min(concurrency, targetRelays.length) }, () => relayWorker()));
+      for (const entry of enrichedByOwner.values()) {
+        const rf = entry?.fundedBy ? relayFunders.get(entry.fundedBy) : null;
+        if (rf?.fundedBy) {
+          entry.funderFundedBy = rf.fundedBy;
+          entry.funderFundedByTx = rf.fundedByTx || null;
+        }
+      }
+    }
+  }
+
   return {
     enrichedByOwner,
+    relayFunders,
     telemetry: {
-      source: fundersResolved > 0 || timingResolved > 0 ? "solana-rpc" : "none",
+      source: fundersResolved > 0 || timingResolved > 0 || mastersResolved > 0 ? "solana-rpc" : "none",
       walletsTargeted: candidates.length,
       walletsProbed,
       fundersResolved,
       timingResolved,
       skippedDeepHistory,
+      relaysProbed,
+      mastersResolved,
+      unresolvedRelays,
       elapsedMs: Date.now() - t0,
       errors: errors.slice(0, 5)
     }
@@ -348,9 +473,62 @@ export function buildWalletClusterGraph({
   slotWindow = CLUSTER_THRESHOLDS.slotWindow,
   timeWindowSec = CLUSTER_THRESHOLDS.timeWindowSec,
   excludePools = true,
-  excludeCex = true
+  excludeCex = true,
+  funderLineage = null,
+  relayFunders = null
 } = {}) {
   const enrichedMap = rpcEnrichment?.enrichedByOwner instanceof Map ? rpcEnrichment.enrichedByOwner : new Map();
+  const relayParentMap = new Map();
+  const unresolvedRelaySet = new Set();
+  const ingestRelayEntry = (relayAddr, val) => {
+    if (!relayAddr || typeof relayAddr !== "string" || !val) return;
+    if (typeof val === "string") {
+      if (val !== relayAddr) relayParentMap.set(relayAddr, { parent: val, parentMeta: null, tx: null, ignoredPublic: null, ignoredPublicLabel: null });
+      return;
+    }
+    if (typeof val !== "object") return;
+    if (val.resolved === false && !val.fundedBy && !val.ignoredPublicMaster) {
+      unresolvedRelaySet.add(relayAddr);
+      return;
+    }
+    if (val.ignoredPublicMaster) {
+      relayParentMap.set(relayAddr, {
+        parent: null,
+        parentMeta: null,
+        tx: val.fundedByTx || null,
+        ignoredPublic: String(val.ignoredPublicMaster),
+        ignoredPublicLabel: val.ignoredPublicMasterLabel || "Known CEX/Bridge Hot Wallet"
+      });
+      return;
+    }
+    const parent = val.fundedBy || val.master || val.parent || null;
+    if (parent && typeof parent === "string" && parent !== relayAddr) {
+      relayParentMap.set(relayAddr, {
+        parent,
+        parentMeta: val.fundedByMeta || val.parentMeta || null,
+        tx: val.fundedByTx || val.tx || null,
+        ignoredPublic: null,
+        ignoredPublicLabel: null
+      });
+    }
+  };
+  const ingestRelaySource = (src) => {
+    if (!src) return;
+    if (src instanceof Map) {
+      for (const [k, v] of src.entries()) ingestRelayEntry(k, v);
+    } else if (Array.isArray(src)) {
+      for (const item of src) {
+        if (item && typeof item === "object" && (item.relay || item.wallet || item.address)) {
+          ingestRelayEntry(item.relay || item.wallet || item.address, item);
+        }
+      }
+    } else if (typeof src === "object") {
+      for (const [k, v] of Object.entries(src)) ingestRelayEntry(k, v);
+    }
+  };
+  ingestRelaySource(rpcEnrichment?.relayFunders);
+  ingestRelaySource(relayFunders);
+  ingestRelaySource(funderLineage);
 
   // Map earliest swap time per wallet from Solscan DeFi activities (if available)
   const swapEarliestByWallet = new Map();
@@ -378,6 +556,22 @@ export function buildWalletClusterGraph({
     if (w && !knownMetaByAddr.has(w)) knownMetaByAddr.set(w, h);
     if (h?.fundedBy && h?.fundedByMeta && !knownMetaByAddr.has(h.fundedBy)) {
       knownMetaByAddr.set(h.fundedBy, h.fundedByMeta);
+    }
+    const hop2 = h?.funderFundedBy || h?.fundedByFunder || h?.fundedByMeta?.fundedBy || null;
+    if (h?.fundedBy && hop2) {
+      ingestRelayEntry(h.fundedBy, { fundedBy: hop2, fundedByMeta: h.funderFundedByMeta || h.fundedByMeta?.fundedByMeta || null, fundedByTx: h.funderFundedByTx || h.fundedByMeta?.fundedByTx || null });
+    }
+    if (Array.isArray(h?.fundingChain) && h.fundingChain.length >= 2) {
+      for (let ci = 0; ci < h.fundingChain.length - 1; ci++) {
+        const cur = h.fundingChain[ci];
+        const par = h.fundingChain[ci + 1];
+        if (typeof cur === "string" && typeof par === "string") ingestRelayEntry(cur, par);
+      }
+    }
+  }
+  for (const extra of enrichedMap.values()) {
+    if (extra?.fundedBy && extra?.funderFundedBy) {
+      ingestRelayEntry(extra.fundedBy, { fundedBy: extra.funderFundedBy, fundedByTx: extra.funderFundedByTx || null });
     }
   }
   if (creatorProfile?.address) knownMetaByAddr.set(String(creatorProfile.address), creatorProfile);
@@ -411,8 +605,8 @@ export function buildWalletClusterGraph({
           prevPda.pct = round2(Number(prevPda.pct || 0) + clampPosPct(h.pct));
           prevPda.cancelable = Boolean(prevPda.cancelable || isCancelOrRevoke);
           prevPda.revocable = Boolean(prevPda.revocable || h.revocable);
-          prevPda.cancelableBySender = Boolean(prevPda.cancelableBySender || h.cancelableBySender);
-          prevPda.cancelableByRecipient = Boolean(prevPda.cancelableByRecipient || h.cancelableByRecipient);
+          prevPda.cancelableBySender = (prevPda.cancelableBySender === true || h.cancelableBySender === true) ? true : (prevPda.cancelableBySender === false && h.cancelableBySender === false ? false : null);
+          prevPda.cancelableByRecipient = (prevPda.cancelableByRecipient === true || h.cancelableByRecipient === true) ? true : (prevPda.cancelableByRecipient === false && h.cancelableByRecipient === false ? false : null);
           prevPda.fundedByTx = prevPda.fundedByTx || h.fundedByTx || null;
         } else {
           excludedPdaByWallet.set(wAddr, {
@@ -425,8 +619,8 @@ export function buildWalletClusterGraph({
             ownerOnCurve: false,
             cancelable: Boolean(isCancelOrRevoke),
             revocable: Boolean(h.revocable),
-            cancelableBySender: Boolean(h.cancelableBySender),
-            cancelableByRecipient: Boolean(h.cancelableByRecipient),
+            cancelableBySender: h.cancelableBySender === true ? true : (h.cancelableBySender === false ? false : null),
+            cancelableByRecipient: h.cancelableByRecipient === true ? true : (h.cancelableByRecipient === false ? false : null),
             pdaKind: h.pdaKind || "self-owned-token-escrow",
             pdaControllerProgram: h.pdaControllerProgram || null,
             pdaControllerLabel: h.pdaControllerLabel || null,
@@ -467,8 +661,10 @@ export function buildWalletClusterGraph({
       prev.isInsider = Boolean(prev.isInsider || h.isInsider || h.insider);
       prev.cancelable = Boolean(prev.cancelable || isCancelOrRevoke);
       prev.revocable = Boolean(prev.revocable || h.revocable);
-      prev.cancelableBySender = Boolean(prev.cancelableBySender || h.cancelableBySender);
-      prev.cancelableByRecipient = Boolean(prev.cancelableByRecipient || h.cancelableByRecipient);
+      prev.cancelableBySender = (prev.cancelableBySender === true || h.cancelableBySender === true) ? true : (prev.cancelableBySender === false && h.cancelableBySender === false ? false : null);
+      prev.cancelableByRecipient = (prev.cancelableByRecipient === true || h.cancelableByRecipient === true) ? true : (prev.cancelableByRecipient === false && h.cancelableByRecipient === false ? false : null);
+      if (h.lockTermsVerified === false) prev.lockTermsVerified = false;
+      else if (prev.lockTermsVerified !== false && h.lockTermsVerified === true) prev.lockTermsVerified = true;
       prev.withdrawable = Boolean(prev.withdrawable || h.withdrawable);
       prev.mutable = Boolean(prev.mutable || h.mutable);
       prev.label = prev.label || h.label || h.accountLabel || h.knownLabel || null;
@@ -478,8 +674,8 @@ export function buildWalletClusterGraph({
         pct: clampPosPct(h.pct),
         cancelable: Boolean(isCancelOrRevoke),
         revocable: Boolean(h.revocable),
-        cancelableBySender: Boolean(h.cancelableBySender),
-        cancelableByRecipient: Boolean(h.cancelableByRecipient),
+        cancelableBySender: h.cancelableBySender === true ? true : (h.cancelableBySender === false ? false : null),
+        cancelableByRecipient: h.cancelableByRecipient === true ? true : (h.cancelableByRecipient === false ? false : null),
         withdrawable: Boolean(h.withdrawable),
         mutable: Boolean(h.mutable)
       });
@@ -506,21 +702,62 @@ export function buildWalletClusterGraph({
           ? "verified-protocol-pda"
           : (h.ownerType === "multisig-pda" ? "multisig-pda" : "unverified-pda"))
       : "eoa-wallet";
+    // LP-05: Walk 2..3-hop funding lineage through non-holder relays (stopping at public CEX/bridge or off-curve PDAs)
+    const fundingAncestors = [];
+    let ignoredPublicAncestor = null;
+    let ignoredPublicAncestorLabel = null;
+    if (fundedBy && !offCurvePda) {
+      let curAddr = fundedBy;
+      const visited = new Set([wallet, fundedBy]);
+      for (let hop = 2; hop <= 3; hop++) {
+        const rel = relayParentMap.get(curAddr);
+        if (!rel) break;
+        if (rel.ignoredPublic) {
+          ignoredPublicAncestor = rel.ignoredPublic;
+          ignoredPublicAncestorLabel = rel.ignoredPublicLabel || "Known CEX/Bridge Hot Wallet";
+          break;
+        }
+        const nextAddr = rel.parent;
+        if (!nextAddr || visited.has(nextAddr)) break;
+        visited.add(nextAddr);
+        const nextMeta = rel.parentMeta || knownMetaByAddr.get(nextAddr) || null;
+        const nextPub = isPublicInfrastructureFunder(nextAddr, nextMeta);
+        if (IGNORED_FUNDER_ADDRESSES.has(nextAddr) || nextPub.excluded) {
+          ignoredPublicAncestor = nextAddr;
+          ignoredPublicAncestorLabel = nextPub.label || "Known CEX/Bridge Hot Wallet";
+          break;
+        }
+        if (isOffCurvePdaWallet(nextAddr, nextMeta)) break;
+        fundingAncestors.push({ addr: nextAddr, hop, relay: curAddr, tx: rel.tx || null });
+        curAddr = nextAddr;
+      }
+    }
+    const masterFunder = fundingAncestors.length > 0 ? fundingAncestors[0].addr : null;
+    const hasUnresolvedRelay = Boolean(fundedBy && unresolvedRelaySet.has(fundedBy));
+
     nodes.push({
       wallet,
       short: shortAddr(wallet),
       pct: clampPosPct(h.pct),
       fundedBy,
       fundedByTx: h.fundedByTx || null,
+      masterFunder,
+      fundingAncestors,
+      hasUnresolvedRelay,
       ignoredFunder,
       ignoredFunderLabel,
+      ignoredPublicAncestor,
+      ignoredPublicAncestorLabel,
       firstSeenSlot,
       firstSeenTime,
       isInsider: Boolean(h.isInsider),
       cancelable: Boolean(h.cancelable || isCancelableOrRevocableHolder(h)),
       revocable: Boolean(h.revocable),
-      cancelableBySender: Boolean(h.cancelableBySender),
-      cancelableByRecipient: Boolean(h.cancelableByRecipient),
+      cancelableBySender: h.cancelableBySender === true ? true : (h.cancelableBySender === false ? false : null),
+      cancelableByRecipient: h.cancelableByRecipient === true ? true : (h.cancelableByRecipient === false ? false : null),
+      requiresLockTermsVerification: Boolean(h.requiresLockTermsVerification),
+      lockTermsVerified: h.lockTermsVerified === true ? true : (h.lockTermsVerified === false ? false : null),
+      lockTerms: h.lockTerms || null,
       label: h.label || null,
       ownerType: safeOwnerType,
       ownerOnCurve: !offCurvePda,
@@ -533,13 +770,15 @@ export function buildWalletClusterGraph({
   }
 
   const walletsWithFunder = nodes.filter((n) => n.fundedBy !== null).length;
-  const walletsWithPublicFunder = nodes.filter((n) => n.ignoredFunder !== null).length;
+  const walletsWithPublicFunder = nodes.filter((n) => n.ignoredFunder !== null || n.ignoredPublicAncestor !== null).length;
   const excludedPublicFundersMap = new Map();
   for (const n of nodes) {
-    if (!n.ignoredFunder) continue;
-    const cur = excludedPublicFundersMap.get(n.ignoredFunder) || { funder: n.ignoredFunder, label: n.ignoredFunderLabel || "Public CEX/Bridge", walletCount: 0 };
+    const pubAddr = n.ignoredFunder || n.ignoredPublicAncestor;
+    if (!pubAddr) continue;
+    const pubLbl = n.ignoredFunder ? (n.ignoredFunderLabel || "Public CEX/Bridge") : (n.ignoredPublicAncestorLabel || "Public CEX/Bridge (2-hop master)");
+    const cur = excludedPublicFundersMap.get(pubAddr) || { funder: pubAddr, label: pubLbl, walletCount: 0 };
     cur.walletCount += 1;
-    excludedPublicFundersMap.set(n.ignoredFunder, cur);
+    excludedPublicFundersMap.set(pubAddr, cur);
   }
   const excludedPublicFunders = [...excludedPublicFundersMap.values()].sort((a, b) => b.walletCount - a.walletCount);
   const walletsWithTiming = nodes.filter((n) => n.firstSeenSlot !== null || n.firstSeenTime !== null).length;
@@ -547,8 +786,13 @@ export function buildWalletClusterGraph({
   const hasAnyTelemetry = walletsWithFunder >= 2 || walletsWithTiming >= minTimeCov;
 
   // v1.4.0: every analyzed wallet with NO usable funder AND NO usable timing is listed with a reason code.
+  // LP-05: also flag wallets whose 2-hop relay probe explicitly failed/timed out so partial relay coverage never certifies INDEPENDENT_PASS.
   const rpcErrors = Array.isArray(rpcEnrichment?.telemetry?.errors) ? rpcEnrichment.telemetry.errors : [];
   for (const n of nodes) {
+    if (n.hasUnresolvedRelay) {
+      markUnresolved(n.wallet, "relay_upstream_unresolved");
+      continue;
+    }
     if (n.fundedBy !== null || n.firstSeenSlot !== null || n.firstSeenTime !== null) continue;
     const extra = enrichedMap.get(n.wallet);
     const errLine = rpcErrors.find((e) => String(e).startsWith(`${n.short}`));
@@ -599,6 +843,56 @@ export function buildWalletClusterGraph({
         funderShort: shortAddr(parent.wallet),
         fundedByTx: n.fundedByTx || null
       });
+    }
+  }
+
+  // 1c. LP-05 — 2-hop / multi-hop shared-master-funder edges through non-holder relays (strictly on-curve EOAs; public CEX/bridge excluded)
+  let sharedMasterEdgeCount = 0;
+  let indirectFunderEdgeCount = 0;
+  const byMaster = new Map();
+  for (const n of nodes) {
+    if (!n.ownerOnCurve || !Array.isArray(n.fundingAncestors) || n.fundingAncestors.length === 0) continue;
+    for (const anc of n.fundingAncestors) {
+      if (!byMaster.has(anc.addr)) byMaster.set(anc.addr, []);
+      byMaster.get(anc.addr).push({ node: n, hop: anc.hop, relay: anc.relay, tx: anc.tx || null });
+    }
+  }
+  for (const [master, group] of byMaster.entries()) {
+    const uniqByWallet = new Map();
+    for (const item of group) {
+      if (!uniqByWallet.has(item.node.wallet)) uniqByWallet.set(item.node.wallet, item);
+    }
+    const uniq = [...uniqByWallet.values()];
+    if (uniq.length < 2) continue;
+    for (let i = 0; i < uniq.length - 1; i++) {
+      const before = edges.length;
+      addEdge(uniq[i].node.wallet, uniq[i + 1].node.wallet, "shared-master-funder", {
+        master,
+        masterShort: shortAddr(master),
+        hops: Math.max(uniq[i].hop, uniq[i + 1].hop),
+        relays: [...new Set([uniq[i].relay, uniq[i + 1].relay].filter(Boolean))]
+      });
+      if (edges.length > before) sharedMasterEdgeCount += 1;
+    }
+  }
+
+  // 1d. LP-05 — Indirect holder-to-holder funding via non-holder relay (holder A -> relay -> holder B)
+  for (const n of nodes) {
+    if (!n.ownerOnCurve || !Array.isArray(n.fundingAncestors) || n.fundingAncestors.length === 0) continue;
+    for (const anc of n.fundingAncestors) {
+      const ancNode = nodeByWallet.get(anc.addr);
+      if (ancNode && ancNode.wallet !== n.wallet && ancNode.ownerOnCurve) {
+        const before = edges.length;
+        addEdge(ancNode.wallet, n.wallet, "indirect-funder-holder", {
+          funder: ancNode.wallet,
+          funderShort: shortAddr(ancNode.wallet),
+          relay: anc.relay,
+          relayShort: shortAddr(anc.relay),
+          hops: anc.hop,
+          fundedByTx: anc.tx || null
+        });
+        if (edges.length > before) indirectFunderEdgeCount += 1;
+      }
     }
   }
 
@@ -700,17 +994,32 @@ export function buildWalletClusterGraph({
           .filter((n) => n.wallet !== cAddr && n.fundedBy === cAddr && n.ownerOnCurve)
           .map((n) => ({ wallet: n.wallet, short: n.short, pct: n.pct, fundedByTx: n.fundedByTx || null }));
 
+    const creatorRelayMasters = new Set();
+    if (!creatorIsPublicInfra) {
+      const cHop2 = creatorProfile.funderFundedBy || (creatorPrivateFunder ? relayParentMap.get(creatorPrivateFunder)?.parent : null) || null;
+      if (cHop2 && !IGNORED_FUNDER_ADDRESSES.has(cHop2) && !isPublicInfrastructureFunder(cHop2, null).excluded && !isOffCurvePdaWallet(cHop2, null)) {
+        creatorRelayMasters.add(cHop2);
+      }
+    }
     const sharedFunderHolders =
-      creatorIsPublicInfra || !creatorPrivateFunder
+      creatorIsPublicInfra || (!creatorPrivateFunder && creatorRelayMasters.size === 0)
         ? []
         : nodes
-            .filter((n) => n.wallet !== cAddr && n.ownerOnCurve && (n.fundedBy === creatorPrivateFunder || n.wallet === creatorPrivateFunder))
+            .filter((n) => {
+              if (n.wallet === cAddr || !n.ownerOnCurve) return false;
+              if (creatorPrivateFunder && (n.fundedBy === creatorPrivateFunder || n.wallet === creatorPrivateFunder)) return true;
+              const ancAddrs = Array.isArray(n.fundingAncestors) ? n.fundingAncestors.map((a) => a.addr) : [];
+              if (ancAddrs.includes(cAddr)) return true;
+              if (creatorPrivateFunder && ancAddrs.includes(creatorPrivateFunder)) return true;
+              if (creatorRelayMasters.size > 0 && (creatorRelayMasters.has(n.fundedBy) || ancAddrs.some((a) => creatorRelayMasters.has(a)))) return true;
+              return false;
+            })
             .map((n) => ({
               wallet: n.wallet,
               short: n.short,
               pct: n.pct,
-              role: n.wallet === creatorPrivateFunder ? "creator-funder-holder" : "shared-funder-sibling",
-              fundedBy: creatorPrivateFunder,
+              role: n.wallet === creatorPrivateFunder ? "creator-funder-holder" : ((Array.isArray(n.fundingAncestors) && n.fundingAncestors.some((a) => a.addr === cAddr)) ? "creator-relay-funded" : "shared-funder-sibling"),
+              fundedBy: creatorPrivateFunder || n.masterFunder || n.fundedBy,
               fundedByTx: n.wallet === creatorPrivateFunder ? creatorProfile.fundedByTx || null : n.fundedByTx || null
             }));
 
@@ -864,7 +1173,7 @@ export function buildWalletClusterGraph({
   const hhiDelta = Math.max(0, effectiveHhi - rawHhi);
 
   const largestCluster = multiWalletClusters[0] || null;
-  const hasFundingEdge = (c) => Boolean(c && Array.isArray(c.edgeTypes) && (c.edgeTypes.includes("shared-funder") || c.edgeTypes.includes("direct-funder-holder")));
+  const hasFundingEdge = (c) => Boolean(c && Array.isArray(c.edgeTypes) && (c.edgeTypes.includes("shared-funder") || c.edgeTypes.includes("direct-funder-holder") || c.edgeTypes.includes("shared-master-funder") || c.edgeTypes.includes("indirect-funder-holder")));
   const sharedFunderClusters = multiWalletClusters.filter((c) => hasFundingEdge(c));
   const synchronizedBuyClusters = multiWalletClusters.filter(
     (c) => c.edgeTypes.includes("co-buy-slot") || c.edgeTypes.includes("co-buy-time")
@@ -994,6 +1303,13 @@ export function buildWalletClusterGraph({
     clusters: multiWalletClusters,
     edges: edges.slice(0, 60),
     nodes,
+    twoHopSummary: {
+      relaysInspected: relayParentMap.size + unresolvedRelaySet.size,
+      mastersResolved: nodes.filter((n) => n.masterFunder !== null).length,
+      sharedMasterEdgeCount,
+      indirectFunderEdgeCount,
+      unresolvedRelayCount: unresolvedRelaySet.size
+    },
     telemetry: rpcEnrichment?.telemetry || null
   };
 }

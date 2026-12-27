@@ -113,9 +113,18 @@ const ALLOWLIST_WAIVABLE_LOW_CODES = new Set([
   "UNVERIFIED_CREATE_ACCOUNT_SOL",
   "UNVERIFIED_THIRD_PARTY_ATA_RENT"
 ]);
+// TX-09: Explicitly allowlisted MEDIUM outflows (plain fee-payer <10 SOL or top-level priced <$1k SPL TransferChecked)
+// may also auto-approve when every recipient is on recipientAllowlist and all SOL/USD caps pass. Never waives HIGH/CRITICAL or non-DRN-006!
+const ALLOWLIST_WAIVABLE_MEDIUM_CODES = new Set([
+  "LARGE_SOL_OUTFLOW",
+  "VERIFIED_MINT_TOKEN_OUTFLOW"
+]);
 function isAllowlistSolWaivableFindings(findings) {
   return Array.isArray(findings) && findings.length > 0 && findings.every(
-    (f) => f && f.severity === "LOW" && ALLOWLIST_WAIVABLE_LOW_CODES.has(f.code)
+    (f) => f && f.id === "DRN-006" && (
+      (f.severity === "LOW" && ALLOWLIST_WAIVABLE_LOW_CODES.has(f.code)) ||
+      (f.severity === "MEDIUM" && ALLOWLIST_WAIVABLE_MEDIUM_CODES.has(f.code))
+    )
   );
 }
 
@@ -2016,15 +2025,67 @@ export function applyGateToSession(sessionState = {}, gate, nowIso = null) {
 /**
  * GUARD-4: In-memory atomic multi-tx reservation coordinator (defeats concurrent Promise.all double-spend races).
  */
-export function createSessionReservationManager(initialSession = {}) {
+export function createSessionReservationManager(initialSession = {}, managerOpts = {}) {
   let state = isPlainObj(initialSession) ? deepCloneSessionMaps(initialSession) : initialSession;
   const pending = new Map();
   const seenTxHashes = new Set();
   const committedTxHashes = new Set();
+  const mOpts = isPlainObj(managerOpts) ? managerOpts : {};
+  const clockFn = typeof mOpts.clockFn === "function" ? mOpts.clockFn : () => Date.now();
+  const useTrustedClock = mOpts.useTrustedClock === true;
+  const trustCallerNowIso = mOpts.trustCallerNowIso === true;
+  const maxForwardSkewMs = typeof mOpts.maxForwardSkewMs === "number" && Number.isFinite(mOpts.maxForwardSkewMs) && mOpts.maxForwardSkewMs >= 0
+    ? mOpts.maxForwardSkewMs
+    : 5 * 60 * 1000;
   let lastNowMs = 0;
   let nextReservationSeq = 0;
+  let anchorWallMs = null;
+  let anchorCallerTsMs = null;
+  let killSwitchReason = null;
   let maxSeenUtcDay = isPlainObj(initialSession) && isValidCalendarUtcDay(initialSession.utcDay) ? initialSession.utcDay : null;
   let lockChain = Promise.resolve();
+
+  const latchKillSwitchState = (active, reason = null) => {
+    const nextKs = Boolean(active);
+    killSwitchReason = nextKs ? (typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 200) : "operator_kill_switch") : null;
+    if (!isPlainObj(state)) return;
+    if (typeof state.sessionDigest === "string" && /^[0-9a-f]{64}$/.test(state.sessionDigest)) {
+      const todayUtc = isValidCalendarUtcDay(state.utcDay) ? state.utcDay : new Date(clockFn()).toISOString().slice(0, 10);
+      const integrity = validateBaseState(state, todayUtc);
+      if (integrity.ok) {
+        const prevDigest = state.sessionDigest;
+        const nextSeq = (isSafeSeq(state.sessionSeq) ? state.sessionSeq : 0) + 1;
+        const pm = normalizePriceMap(state.prices, "session.prices", { throwOnError: false }).map;
+        const tam = normalizeTokenAccountsMap(state.tokenAccounts, "session.tokenAccounts", { throwOnError: false }).map;
+        const nextState = {
+          ...deepCloneSessionMaps(state),
+          utcDay: state.utcDay || todayUtc,
+          sessionSeq: nextSeq,
+          killSwitchActive: nextKs,
+          prevSessionDigest: prevDigest,
+          lastPolicyDigest: null
+        };
+        nextState.sessionDigest = sha256Hex(canonicalJson(agentSessionDigestInput({
+          prevDigest,
+          utcDay: nextState.utcDay,
+          spentTodayLamports: integrity.storedLam.toString(),
+          spentTodaySol: lamportsToSol(integrity.storedLam),
+          spentTodayUsd: microToUsd(integrity.storedUsdMicro),
+          spentTodayUsdMicro: integrity.storedUsdMicro.toString(),
+          walletSolBalance: integrity.balLam === null ? null : lamportsToSol(integrity.balLam),
+          solUsdPrice: integrity.normSolUsd,
+          prices: pm,
+          tokenAccounts: tam,
+          sessionSeq: nextSeq,
+          killSwitchActive: nextKs,
+          policyDigest: null
+        })));
+        state = deepCloneSessionMaps(nextState);
+        return;
+      }
+    }
+    state = { ...deepCloneSessionMaps(state), killSwitchActive: nextKs };
+  };
 
   const withLock = (fn) => {
     const run = lockChain.then(fn, fn);
@@ -2036,7 +2097,9 @@ export function createSessionReservationManager(initialSession = {}) {
     for (const [id, r] of pending.entries()) {
       if (nowMs > r.expiresAtMs) {
         pending.delete(id);
-        if (r.txHash && !committedTxHashes.has(r.txHash)) seenTxHashes.delete(r.txHash);
+        for (const rk of (r.replayKeys || (r.txHash ? [r.txHash] : []))) {
+          if (!committedTxHashes.has(rk)) seenTxHashes.delete(rk);
+        }
       }
     }
   };
@@ -2166,9 +2229,24 @@ export function createSessionReservationManager(initialSession = {}) {
   };
 
   return {
-    getState: () => ({ ...(isPlainObj(state) ? deepCloneSessionMaps(state) : {}), pendingReservationCount: pending.size }),
+    getState: () => ({
+      ...(isPlainObj(state) ? deepCloneSessionMaps(state) : {}),
+      ...(killSwitchReason ? { killSwitchReason } : {}),
+      pendingReservationCount: pending.size
+    }),
     evaluateAndReserve(txReport, policyConfig = {}, reserveOpts = {}) {
-      const { nowMs = Date.now(), ttlMs = 60_000, nowIso = null, options = {} } = isPlainObj(reserveOpts) ? reserveOpts : {};
+      const ro = isPlainObj(reserveOpts) ? reserveOpts : {};
+      const baseOptions = isPlainObj(ro.options) ? ro.options : {};
+      const { nowMs = clockFn(), ttlMs = 60_000, nowIso = null } = ro;
+      // TX-01: Forward rawTxBase64 / resolvedAltKeys / tokenAccountMeta / expected hash bindings from top-level reserveOpts!
+      const forwardedGateOpts = {
+        ...baseOptions,
+        ...(ro.rawTxBase64 !== undefined ? { rawTxBase64: ro.rawTxBase64 } : {}),
+        ...(ro.resolvedAltKeys !== undefined ? { resolvedAltKeys: ro.resolvedAltKeys } : {}),
+        ...(ro.tokenAccountMeta !== undefined ? { tokenAccountMeta: ro.tokenAccountMeta } : {}),
+        ...(ro.expectedRawTxSha256 !== undefined ? { expectedRawTxSha256: ro.expectedRawTxSha256 } : {}),
+        ...(ro.expectedMessageSha256 !== undefined ? { expectedMessageSha256: ro.expectedMessageSha256 } : {})
+      };
       return withLock(() => {
         if (typeof nowMs !== "number" || !Number.isFinite(nowMs) || nowMs < 0 || nowMs > MAX_SAFE_NOW_MS) {
           throw new AgentPolicyInputError(`Invalid reservation nowMs "${safeValStr(nowMs)}" (expected finite number in [0, ${MAX_SAFE_NOW_MS}])`);
@@ -2178,7 +2256,20 @@ export function createSessionReservationManager(initialSession = {}) {
         }
         if (nowMs > lastNowMs) lastNowMs = nowMs;
         expireStale(nowMs);
-        const effNowIso = nowIso ?? options?.nowIso ?? null;
+        // TX-08: Latch kill switch onto persistent session state before any early-deny check so an emergency halt never fails to persist.
+        const policyKillSwitchRequested = isPlainObj(policyConfig) && policyConfig.killSwitchActive === true;
+        if (policyKillSwitchRequested && isPlainObj(state) && state.killSwitchActive !== true) {
+          latchKillSwitchState(true, "policy_kill_switch_latched");
+        }
+        const killSwitchViolationIfActive = () =>
+          (policyKillSwitchRequested || (isPlainObj(state) && state.killSwitchActive === true))
+            ? [{ code: "KILL_SWITCH_ACTIVE", rule: "killSwitchActive", message: "Emergency kill switch is active — all autonomous signing is halted.", limit: false, actual: true }]
+            : [];
+        const wallMs = clockFn();
+        const trustedTodayUtc = new Date(wallMs).toISOString().slice(0, 10);
+        // TX-02 + Stage-1A BLOCKER 3: Trusted monotonic clock defense blocking forward, backward, midnight-straddle & backdate-then-omit daily-cap resets.
+        const callerNowIso = useTrustedClock ? null : (nowIso ?? baseOptions?.nowIso ?? null);
+        const effNowIso = callerNowIso !== null ? callerNowIso : new Date(wallMs).toISOString();
         const todayUtc = parseTodayUtcFromIso(effNowIso);
         if (maxSeenUtcDay && todayUtc < maxSeenUtcDay) {
           return {
@@ -2186,8 +2277,69 @@ export function createSessionReservationManager(initialSession = {}) {
             decisionLabel: "POLICY_DENY",
             allowSign: false,
             reservationId: null,
-            violations: [{ code: "MALFORMED_SESSION", rule: "session", message: `Pre-commit UTC clock rollback rejected (${todayUtc} < ${maxSeenUtcDay}).`, limit: `>= ${maxSeenUtcDay}`, actual: todayUtc }]
+            violations: [
+              ...killSwitchViolationIfActive(),
+              { code: "MALFORMED_SESSION", rule: "session", message: `Pre-commit UTC clock rollback rejected (${todayUtc} < ${maxSeenUtcDay}).`, limit: `>= ${maxSeenUtcDay}`, actual: todayUtc }
+            ]
           };
+        }
+        if (callerNowIso !== null && !trustCallerNowIso) {
+          if (todayUtc > trustedTodayUtc) {
+            return {
+              decision: "DENY",
+              decisionLabel: "POLICY_DENY",
+              allowSign: false,
+              reservationId: null,
+              violations: [
+                ...killSwitchViolationIfActive(),
+                { code: "CLOCK_FORWARD_SKEW_REJECTED", rule: "session", message: `Caller-supplied future UTC day (${todayUtc} > trusted ${trustedTodayUtc}) rejected fail-closed.`, limit: `<= ${trustedTodayUtc}`, actual: todayUtc }
+              ]
+            };
+          }
+          if (todayUtc < trustedTodayUtc) {
+            return {
+              decision: "DENY",
+              decisionLabel: "POLICY_DENY",
+              allowSign: false,
+              reservationId: null,
+              violations: [
+                ...killSwitchViolationIfActive(),
+                { code: "CLOCK_SKEW_REJECTED", rule: "session", message: `Caller-supplied past UTC day (${todayUtc} < trusted ${trustedTodayUtc}) rejected fail-closed to prevent backdate-then-rollover daily-cap reset.`, limit: `== ${trustedTodayUtc}`, actual: todayUtc }
+              ]
+            };
+          }
+          const callerTsMs = Date.parse(effNowIso);
+          if (Math.abs(callerTsMs - wallMs) > maxForwardSkewMs) {
+            const skewCode = callerTsMs > wallMs ? "CLOCK_FORWARD_SKEW_REJECTED" : "CLOCK_SKEW_REJECTED";
+            return {
+              decision: "DENY",
+              decisionLabel: "POLICY_DENY",
+              allowSign: false,
+              reservationId: null,
+              violations: [
+                ...killSwitchViolationIfActive(),
+                { code: skewCode, rule: "session", message: `Caller-supplied nowIso skewed ${Math.round(Math.abs(callerTsMs - wallMs) / 1000)}s from trusted wall clock — rejected fail-closed.`, limit: `<= ${Math.round(maxForwardSkewMs / 1000)}s skew`, actual: effNowIso }
+              ]
+            };
+          }
+          if (anchorCallerTsMs !== null && anchorWallMs !== null) {
+            const elapsedWall = Math.max(0, wallMs - anchorWallMs);
+            if (callerTsMs > anchorCallerTsMs + elapsedWall + maxForwardSkewMs) {
+              return {
+                decision: "DENY",
+                decisionLabel: "POLICY_DENY",
+                allowSign: false,
+                reservationId: null,
+                violations: [
+                  ...killSwitchViolationIfActive(),
+                  { code: "CLOCK_FORWARD_SKEW_REJECTED", rule: "session", message: `Caller-supplied nowIso jumped ${Math.round((callerTsMs - (anchorCallerTsMs + elapsedWall)) / 1000)}s ahead of elapsed monotonic wall time — daily cap rollover manipulation rejected fail-closed.`, limit: `<= ${Math.round(maxForwardSkewMs / 1000)}s skew`, actual: effNowIso }
+                ]
+              };
+            }
+          } else {
+            anchorWallMs = wallMs;
+            anchorCallerTsMs = callerTsMs;
+          }
         }
         const integrity = validateBaseState(state, todayUtc);
         if (!integrity.ok) {
@@ -2200,15 +2352,21 @@ export function createSessionReservationManager(initialSession = {}) {
           };
         }
         const rawTxH = typeof txReport?.rawTxSha256 === "string" && txReport.rawTxSha256 ? txReport.rawTxSha256 : null;
+        const rawMsgH = typeof txReport?.messageSha256 === "string" && txReport.messageSha256 ? txReport.messageSha256 : null;
         const rawFwD = typeof txReport?.firewallDigest === "string" && txReport.firewallDigest ? txReport.firewallDigest : null;
-        const txHash = rawTxH || rawFwD || null;
-        if (txHash && seenTxHashes.has(txHash)) {
+        const txHash = rawTxH || rawMsgH || rawFwD || null;
+        const preReplayKeys = [];
+        if (rawTxH) preReplayKeys.push(`raw:${rawTxH}`);
+        if (rawMsgH) preReplayKeys.push(`msg:${rawMsgH}`);
+        if (rawFwD) preReplayKeys.push(`fw:${rawFwD}`);
+        const hitPreReplay = preReplayKeys.find((k) => seenTxHashes.has(k));
+        if (hitPreReplay) {
           return {
             decision: "DENY",
             decisionLabel: "POLICY_DENY",
             allowSign: false,
             reservationId: null,
-            violations: [{ code: "TX_REPLAY_DETECTED", rule: "session", message: "Identical transaction hash was already committed or reserved.", limit: "unique txHash", actual: txHash.slice(0, 16) }]
+            violations: [{ code: "TX_REPLAY_DETECTED", rule: "session", message: "Identical transaction or signed message hash was already committed or reserved.", limit: "unique txHash/messageSha256", actual: hitPreReplay.slice(0, 20) }]
           };
         }
         let reservedLam = 0n;
@@ -2222,9 +2380,13 @@ export function createSessionReservationManager(initialSession = {}) {
           reservedWalletDebitLam += r.walletDebitLamports;
         }
         const normPolForFloor = normalizeAgentPolicy(policyConfig);
+        // TX-08: Latch kill switch onto persistent session state when triggered via policyConfig.
+        if (normPolForFloor.killSwitchActive && state.killSwitchActive !== true) {
+          latchKillSwitchState(true, "policy_kill_switch_latched");
+        }
         const { effectiveSolUsdPrice: floorSolUsd } = resolveEffectiveSolUsdPrice(normPolForFloor, integrity.normSolUsd, {
-          allowCallerPrices: options?.allowCallerPrices !== false,
-          trustedPrices: isPlainObj(options?.trustedPrices) ? options.trustedPrices : null
+          allowCallerPrices: baseOptions?.allowCallerPrices !== false,
+          trustedPrices: isPlainObj(baseOptions?.trustedPrices) ? baseOptions.trustedPrices : null
         });
         const stateRolledOver = Boolean(state.utcDay && state.utcDay < todayUtc);
         const baseSpentLam = stateRolledOver ? 0n : integrity.storedLam;
@@ -2248,16 +2410,33 @@ export function createSessionReservationManager(initialSession = {}) {
           prevSessionDigest: undefined,
           lastPolicyDigest: undefined
         };
-        const gate = evaluateAgentPolicyGate(txReport, policyConfig, effSession, { ...options, nowIso: effNowIso });
+        const gate = evaluateAgentPolicyGate(txReport, policyConfig, effSession, { ...forwardedGateOpts, nowIso: effNowIso });
         if (!gate.allowSign) return { ...gate, reservationId: null };
-        if (!txHash) {
+        const replayKeySet = new Set(preReplayKeys);
+        if (typeof gate.boundRawTxSha256 === "string" && gate.boundRawTxSha256) replayKeySet.add(`raw:${gate.boundRawTxSha256}`);
+        if (typeof gate.boundMessageSha256 === "string" && gate.boundMessageSha256) replayKeySet.add(`msg:${gate.boundMessageSha256}`);
+        if (typeof gate.boundFirewallDigest === "string" && gate.boundFirewallDigest) replayKeySet.add(`fw:${gate.boundFirewallDigest}`);
+        const replayKeys = [...replayKeySet];
+        const effTxHash = txHash || gate.boundRawTxSha256 || gate.boundMessageSha256 || gate.boundFirewallDigest || null;
+        if (!effTxHash || replayKeys.length === 0) {
           return {
             ...gate,
             decision: "DENY",
             decisionLabel: "POLICY_DENY",
             allowSign: false,
             reservationId: null,
-            violations: [...(gate.violations || []), { code: "TX_HASH_MISSING", rule: "session", message: "Approved reservation requires rawTxSha256 or firewallDigest for replay protection (fail-closed).", limit: "64-hex hash", actual: "null" }]
+            violations: [...(gate.violations || []), { code: "TX_HASH_MISSING", rule: "session", message: "Approved reservation requires rawTxSha256, messageSha256, or firewallDigest for replay protection (fail-closed).", limit: "64-hex hash", actual: "null" }]
+          };
+        }
+        const hitPostReplay = replayKeys.find((k) => seenTxHashes.has(k));
+        if (hitPostReplay) {
+          return {
+            ...gate,
+            decision: "DENY",
+            decisionLabel: "POLICY_DENY",
+            allowSign: false,
+            reservationId: null,
+            violations: [...(gate.violations || []), { code: "TX_REPLAY_DETECTED", rule: "session", message: "Identical transaction or signed message hash was already committed or reserved.", limit: "unique txHash/messageSha256", actual: hitPostReplay.slice(0, 20) }]
           };
         }
 
@@ -2273,7 +2452,7 @@ export function createSessionReservationManager(initialSession = {}) {
           ? BigInt(gate.txTotalUsdMicro)
           : usdToMicro(Number(gate.txTotalUsd || 0));
         const walletDebitLamports = addOutLam + addTotalFeeLam + addUncountedJitoLam + addOwnRentLam;
-        const reservationId = sha256Hex(`${nowMs}|${txHash}|${++nextReservationSeq}|${state.sessionSeq || 0}`).slice(0, 20);
+        const reservationId = sha256Hex(`${nowMs}|${effTxHash}|${++nextReservationSeq}|${state.sessionSeq || 0}`).slice(0, 20);
         if (pending.has(reservationId)) {
           return {
             ...gate,
@@ -2287,7 +2466,8 @@ export function createSessionReservationManager(initialSession = {}) {
         if (!maxSeenUtcDay || todayUtc > maxSeenUtcDay) maxSeenUtcDay = todayUtc;
         pending.set(reservationId, {
           id: reservationId,
-          txHash,
+          txHash: effTxHash,
+          replayKeys,
           utcDay: todayUtc,
           nowIso: effNowIso ?? `${todayUtc}T00:00:00.000Z`,
           lamports: addLam,
@@ -2297,7 +2477,7 @@ export function createSessionReservationManager(initialSession = {}) {
           createdAtMs: nowMs,
           expiresAtMs: nowMs + ttlMs
         });
-        if (txHash) seenTxHashes.add(txHash);
+        for (const rk of replayKeys) seenTxHashes.add(rk);
         return { ...gate, reservationId };
       });
     },
@@ -2311,16 +2491,30 @@ export function createSessionReservationManager(initialSession = {}) {
           expireStale(nowMs);
         } else {
           const preR = pending.get(reservationId);
-          const effCheckMs = preR && preR.createdAtMs > 1_000_000_000_000 ? Math.max(lastNowMs, Date.now()) : lastNowMs;
+          const effCheckMs = preR && preR.createdAtMs > 1_000_000_000_000 ? Math.max(lastNowMs, clockFn()) : lastNowMs;
           expireStale(effCheckMs);
         }
         const r = pending.get(reservationId);
         if (!r) throw new AgentPolicyInputError(`Unknown or expired reservation "${safeValStr(reservationId)}"`);
-        const commitIso = nowIso !== undefined && nowIso !== null ? nowIso : r.nowIso;
+        if (isPlainObj(state) && state.killSwitchActive === true) {
+          throw new AgentPolicyInputError("Emergency kill switch is active — cannot commit reservation");
+        }
+        const commitWallMs = clockFn();
+        const commitIso = useTrustedClock ? new Date(commitWallMs).toISOString() : (nowIso !== undefined && nowIso !== null ? nowIso : r.nowIso);
         const commitUtcDay = parseTodayUtcFromIso(commitIso);
         // W5-05: Reject stale pre-reservation timestamps that would erase same-day spend
         if (commitUtcDay < r.utcDay) {
           throw new AgentPolicyInputError(`Cannot commit reservation "${safeValStr(reservationId)}" from ${r.utcDay} with earlier timestamp ${commitUtcDay}`);
+        }
+        if (!trustCallerNowIso && !useTrustedClock && nowIso !== undefined && nowIso !== null) {
+          const trustedCommitToday = new Date(commitWallMs).toISOString().slice(0, 10);
+          if (commitUtcDay !== trustedCommitToday) {
+            throw new AgentPolicyInputError(`Cannot commit reservation "${safeValStr(reservationId)}" with skewed UTC day ${commitUtcDay} !== trusted ${trustedCommitToday}`);
+          }
+          const commitTsMs = Date.parse(commitIso);
+          if (Math.abs(commitTsMs - commitWallMs) > maxForwardSkewMs) {
+            throw new AgentPolicyInputError(`Cannot commit reservation "${safeValStr(reservationId)}" with skewed timestamp ${commitIso}`);
+          }
         }
         let nextState;
         if (state.utcDay && r.utcDay < state.utcDay) {
@@ -2336,9 +2530,9 @@ export function createSessionReservationManager(initialSession = {}) {
         }
         state = deepCloneSessionMaps(nextState);
         pending.delete(reservationId);
-        if (r.txHash) {
-          seenTxHashes.add(r.txHash);
-          committedTxHashes.add(r.txHash);
+        for (const rk of (r.replayKeys || (r.txHash ? [r.txHash] : []))) {
+          seenTxHashes.add(rk);
+          committedTxHashes.add(rk);
         }
         return deepCloneSessionMaps(state);
       });
@@ -2348,8 +2542,32 @@ export function createSessionReservationManager(initialSession = {}) {
         const r = pending.get(reservationId);
         if (!r) return false;
         pending.delete(reservationId);
-        if (r.txHash && !committedTxHashes.has(r.txHash)) seenTxHashes.delete(r.txHash);
+        for (const rk of (r.replayKeys || (r.txHash ? [r.txHash] : []))) {
+          if (!committedTxHashes.has(rk)) seenTxHashes.delete(rk);
+        }
         return true;
+      });
+    },
+    // TX-08: Stateful latchable Emergency Kill Switch controls (re-chains sessionDigest when hash-chained)
+    setKillSwitch(active, reason = null) {
+      return withLock(() => {
+        if (typeof active !== "boolean") {
+          throw new AgentPolicyInputError("setKillSwitch(active) requires a boolean");
+        }
+        latchKillSwitchState(active, reason);
+        return deepCloneSessionMaps(state);
+      });
+    },
+    activateKillSwitch(reason = "operator_kill_switch") {
+      return withLock(() => {
+        latchKillSwitchState(true, reason);
+        return deepCloneSessionMaps(state);
+      });
+    },
+    deactivateKillSwitch() {
+      return withLock(() => {
+        latchKillSwitchState(false, null);
+        return deepCloneSessionMaps(state);
       });
     }
   };

@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self';" />
+  <meta name="theme-color" content="#FFFFFF" />
+  <title>About SolScope | Engineering Notes &amp; Public Changelog</title>
+  <meta name="description" content="Engineering notes, version history, public security fixes, and scope boundaries for SolScope, an MIT-licensed Solana pre-execution risk inspector." />
+  <link rel="canonical" href="https://solanasolscope.com/about.html" />
+  <link rel="preload" href="./fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./fonts/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./fonts/IBMPlexMono-Regular.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%275%27 fill=%27%23111318%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%277.5%27 stroke=%27%23FFFFFF%27 stroke-width=%271.6%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%272.8%27 stroke=%27%23FFFFFF%27 stroke-width=%271.5%27/%3E%3Cpath d=%27M12 2.5V6.5M12 17.5V21.5M2.5 12H6.5M17.5 12H21.5%27 stroke=%27%23FFFFFF%27 stroke-width=%271.6%27 stroke-linecap=%27square%27/%3E%3C/svg%3E" />
+  <style>
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("./fonts/IBMPlexSans-Regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("./fonts/IBMPlexSans-Medium.woff2") format("woff2");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("./fonts/IBMPlexSans-SemiBold.woff2") format("woff2");
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("./fonts/IBMPlexSans-Bold.woff2") format("woff2");
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: url("./fonts/IBMPlexMono-Regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: url("./fonts/IBMPlexMono-Medium.woff2") format("woff2");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: url("./fonts/IBMPlexMono-SemiBold.woff2") format("woff2");
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+    :root {
+      color-scheme: light;
+      --bg: #FFFFFF;
+      --surface: #F6F7F9;
+      --border: #E2E6ED;
+      --border-strong: #C9D1DE;
+      --ink: #0E1116;
+      --ink-2: #475467;
+      --ink-3: #5A6475;
+      --link: #1D4ED8;
+      --link-hover: #1E40AF;
+      --danger-ink: #B91C1C;
+      --danger-bg: #FEF2F2;
+      --danger-border: #FECACA;
+      --warn-ink: #92400E;
+      --warn-bg: #FEFCE8;
+      --warn-border: #FDE68A;
+      --ok-ink: #15803D;
+      --ok-bg: #F0FDF4;
+      --ok-border: #BBF7D0;
+      --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      max-width: 100%;
+      overflow-x: clip;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--link); text-decoration: none; }
+    a:hover { color: var(--link-hover); text-decoration: underline; }
+    .mono, .tag { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .mono { overflow-wrap: anywhere; word-break: break-word; }
+
+    .topbar-wrap {
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .topbar {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+      min-height: 52px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 15.5px;
+      letter-spacing: -0.02em;
+    }
+    .brand:hover { text-decoration: none; color: var(--ink); }
+    .ver { font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--ink-3); }
+    .nav-links {
+      display: inline-flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+    .nav-links a {
+      color: var(--ink-2);
+      display: inline-flex;
+      align-items: center;
+      min-height: 52px;
+      border-bottom: 2px solid transparent;
+    }
+    .nav-links a:hover { color: var(--ink); text-decoration: none; }
+    .nav-links a.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+
+    .doc {
+      max-width: 740px;
+      margin: 0 auto;
+      padding: 36px 24px 64px;
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: 30px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+      color: var(--ink);
+    }
+    .lead {
+      margin: 0 0 20px;
+      font-size: 15.5px;
+      line-height: 1.65;
+      color: var(--ink-2);
+    }
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 20px;
+      padding: 12px 0;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 32px;
+      font-size: 13px;
+      color: var(--ink-3);
+    }
+    .meta-strip strong { color: var(--ink); font-weight: 600; }
+
+    section { margin-bottom: 34px; }
+    h2 {
+      margin: 0 0 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+    p { margin: 0 0 12px; color: var(--ink-2); }
+    p:last-child { margin-bottom: 0; }
+    ul { margin: 0 0 12px; padding-left: 20px; color: var(--ink-2); }
+    li { margin-bottom: 7px; }
+    li strong { color: var(--ink); font-weight: 600; }
+
+    .table-wrap { width: 100%; overflow-x: auto; margin-top: 8px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      color: var(--ink-2);
+    }
+    th {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-3);
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+    }
+    td strong { color: var(--ink); font-weight: 600; }
+    td.nowrap-col, th.nowrap-col { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
+
+    .tag {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-2);
+    }
+    .tag-block { color: var(--danger-ink); background: var(--danger-bg); border-color: var(--danger-border); }
+    .tag-limit { color: var(--warn-ink); background: var(--warn-bg); border-color: var(--warn-border); }
+    .tag-ok { color: var(--ok-ink); background: var(--ok-bg); border-color: var(--ok-border); }
+
+    .callout-danger {
+      margin-top: 16px;
+      padding: 13px 15px;
+      border-radius: 6px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      border-left: 3px solid var(--danger-ink);
+      color: var(--danger-ink);
+      font-size: 13.5px;
+    }
+    .callout-danger strong { color: var(--danger-ink); font-weight: 600; }
+
+    .foot {
+      margin-top: 40px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+    .foot-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+    .foot-links a { color: var(--ink-2); display: inline-flex; align-items: center; min-height: 36px; }
+    .foot-links a:hover { color: var(--ink); }
+
+    @media (max-width: 640px) {
+      .topbar { padding: 6px 14px; }
+      .nav-links { gap: 12px; }
+      .nav-links a { min-height: 38px; }
+      .doc { padding: 24px 14px 48px; }
+      h1 { font-size: 24px; }
+      th, td { padding: 8px 7px; font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar-wrap">
+    <header class="topbar">
+      <a class="brand" href="./">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.7"/>
+          <circle cx="12" cy="12" r="3.2" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M12 2V6.5M12 17.5V22M2 12H6.5M17.5 12H22" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/>
+        </svg>
+        <span>SolScope</span>
+        <span class="ver">v2.3.2</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="./">Scanner</a>
+        <a href="./about.html" class="active" aria-current="page">About</a>
+        <a href="./press.html">Press</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="https://github.com/newgodev/solscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </header>
+  </div>
+
+  <main class="doc">
+    <h1>About SolScope</h1>
+    <p class="lead">SolScope is an open-source, read-only pre-execution risk inspector for Solana maintained by <strong>Ben (<a href="https://github.com/newgodev" target="_blank" rel="noopener noreferrer">@newgodev</a>)</strong>. It decodes raw SPL and Token-2022 mint buffers, verifies protocol vault PDAs on Ed25519, measures real round-trip exit depth, and inspects unsigned Base64 Solana transactions before signature.</p>
+    <div class="meta-strip">
+      <span><strong>Maintainer:</strong> Ben (@newgodev)</span>
+      <span><strong>License:</strong> MIT Open Source</span>
+      <span><strong>Release:</strong> <span class="mono">v2.3.2</span></span>
+      <span><strong>Suite:</strong> <span class="mono">700 / 700 PASS</span></span>
+      <span><strong>Updates:</strong> <a href="https://x.com/Solana_SolScope" target="_blank" rel="noopener noreferrer">@Solana_SolScope</a></span>
+    </div>
+
+    <section>
+      <h2>Why SolScope reads raw bytes directly</h2>
+      <p>Most token checkers collapse complex contract mechanics into an opaque single number. On Solana Token-2022, a regulated stablecoin with a 0 bps configured transfer fee and a live meme token charging a 300 bps transfer tax can trigger the same coarse warning if the parser does not inspect active vs. pending epoch fields inside the raw account buffer.</p>
+      <p>SolScope parses the exact mint account bytes, verifies off-curve Ed25519 PDA addresses so AMM vaults are not misclassified as deployer wallets, and runs the same deterministic engine across its browser app, MV3 Chrome Side Panel, Node.js CLI, and 10-tool MCP server with zero runtime npm dependencies.</p>
+      <p>Reference documentation and reproducible benchmarks live directly in the repository: <a href="https://github.com/newgodev/solscope/blob/main/SECURITY_FIXES.md" target="_blank" rel="noopener noreferrer">SECURITY_FIXES.md</a>, <a href="https://github.com/newgodev/solscope/blob/main/BENCHMARKS.md" target="_blank" rel="noopener noreferrer">BENCHMARKS.md</a>, and the client-side agent guard example at <a href="https://github.com/newgodev/solscope/tree/main/examples/lazorkit-guarded-agent" target="_blank" rel="noopener noreferrer">examples/lazorkit-guarded-agent/</a>.</p>
+    </section>
+
+    <section>
+      <h2>Version History</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Version</th>
+              <th>Surface</th>
+              <th>Engineering Milestone</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono nowrap-col"><strong>v0.1 - v1.0</strong></td>
+              <td class="nowrap-col">Core TLV Parser</td>
+              <td>Zero-dependency SPL and Token-2022 raw byte decoder separating configured extensions from active transfer taxes, scheduled fee hikes, permanent delegates, transfer hooks, and freeze authorities.</td>
+            </tr>
+            <tr>
+              <td class="mono nowrap-col"><strong>v1.4 - v2.0</strong></td>
+              <td class="nowrap-col">PDA, Exit &amp; Wire Guard</td>
+              <td>Added Ed25519 curve checks for Raydium, Meteora, and Jupiter vaults, live $1k / $10k exit quotes, offline Legacy/v0 Base64 transaction drainer rules (DRN-001..014), SHA-256 audit bundles, and a 10-tool MCP server.</td>
+            </tr>
+            <tr>
+              <td class="mono nowrap-col"><strong>v2.1 - v2.3.1</strong></td>
+              <td class="nowrap-col">Chrome MV3 Sidebar</td>
+              <td>Published minimal-permission (<span class="mono">sidePanel</span> only) Chrome Side Panel with 3-way core parity (Node CLI, web app, extension) and multi-address decoy protection.</td>
+            </tr>
+            <tr>
+              <td class="mono nowrap-col"><strong>v2.3.2</strong></td>
+              <td class="nowrap-col">Red-Team Hardening</td>
+              <td>Closed deep-link boot order bug, enforced <span class="mono">(tabId, requestSeq)</span> cross-tab isolation, tightened single-URL decoy extraction, separated live RPC failures from offline snapshots, and sanitized untrusted DEX metadata in MCP output.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Public Security Fixes</h2>
+      <p>Every bug surfaced during adversarial reviews is documented with reproduction tests in <a href="https://github.com/newgodev/solscope/blob/main/SECURITY_FIXES.md" target="_blank" rel="noopener noreferrer">SECURITY_FIXES.md</a>:</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Finding</th>
+              <th>Fix Summary</th>
+              <th>Release</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Deep-link boot crash on <span class="mono">?mint=SOLC</span></strong></td>
+              <td>Hoisted tour state initialization and moved URL parameter boot strictly after DOM handler wiring.</td>
+              <td><span class="tag tag-ok">v2.3.2</span></td>
+            </tr>
+            <tr>
+              <td><strong>Chrome Sidebar cross-tab race</strong></td>
+              <td>Tagged every tab scan with <span class="mono">(tabId, requestSeq)</span> so slow responses from background tabs cannot overwrite the active tab or linger on unsupported hosts.</td>
+              <td><span class="tag tag-ok">v2.3.2</span></td>
+            </tr>
+            <tr>
+              <td><strong>Trailing quote-mint URL decoy bypass</strong></td>
+              <td>Prioritized non-quote target mints over trailing USDC/WSOL addresses and opened an explicit candidate picker whenever multiple target mints appear.</td>
+              <td><span class="tag tag-ok">v2.3.2</span></td>
+            </tr>
+            <tr>
+              <td><strong>Live RPC outage vs. cached snapshot</strong></td>
+              <td>Stopped silent fallback to cached offline captures during live RPC errors; unavailable scans stay explicitly marked unavailable.</td>
+              <td><span class="tag tag-ok">v2.3.2</span></td>
+            </tr>
+            <tr>
+              <td><strong>MCP metadata prompt-injection hygiene</strong></td>
+              <td>Sanitized untrusted DEX pool names and symbols inside agent-facing full reports and tightened JSON-RPC parameter validation.</td>
+              <td><span class="tag tag-ok">v2.3.2</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Mainnet Calibration Specimens</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Token</th>
+              <th>Observed Mechanism</th>
+              <th>Verdict</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono nowrap-col"><strong>WHOOPZEE</strong></td>
+              <td>Token-2022 mint with active 300 bps transfer fee, mutable fee authority, and non-major ZEC-quoted exit liquidity.</td>
+              <td><span class="tag tag-block">BLOCK</span></td>
+              <td class="nowrap-col"><a href="./?mint=68ZWJjjnxdnLD7p9A2qrGtSjUdNQJFW29B9haqZdTXKa">Inspect</a></td>
+            </tr>
+            <tr>
+              <td class="mono nowrap-col"><strong>USDG</strong></td>
+              <td>Paxos regulated stablecoin with <span class="mono">PermanentDelegate</span> enabled and 0 bps active fee, classified as issuer-controlled rather than a fee trap.</td>
+              <td><span class="tag tag-limit">LIMIT</span></td>
+              <td class="nowrap-col"><a href="./?mint=2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH">Inspect</a></td>
+            </tr>
+            <tr>
+              <td class="mono nowrap-col"><strong>BERN</strong></td>
+              <td>Live mainnet Token-2022 transfer fee specimen (269 bps active) used to validate epoch-aware fee decoding from raw account bytes.</td>
+              <td><span class="tag tag-block">BLOCK</span></td>
+              <td class="nowrap-col"><a href="./?mint=CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo">Inspect</a></td>
+            </tr>
+            <tr>
+              <td class="mono nowrap-col"><strong>KOLMAS</strong></td>
+              <td>Shared-funder EOA holder cluster demonstrating non-PDA top holder links back to common funding origins.</td>
+              <td><span class="tag tag-block">BLOCK</span></td>
+              <td><a href="./?mint=3hZDcUFZLUUj6wyUmharAmySu5X7NhhXdddbCXvdpump">Inspect</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="live-vs-unbuilt">
+      <h2>Scope Boundaries</h2>
+      <p><strong>Shipped and live today:</strong></p>
+      <ul>
+        <li>Zero-key static web app (<span class="mono">solanasolscope.com</span>), MV3 Chrome Side Panel, Node.js CLI, and 10-tool MCP server sharing one deterministic engine.</li>
+        <li>Raw SPL and Token-2022 account decoding, Ed25519 PDA checks, multi-pool liquidity accounting, live Jupiter exit quotes, offline Base64 transaction decoding, and SHA-256 verifiable audit bundles.</li>
+      </ul>
+      <p><strong>Explicitly out of scope (not built):</strong></p>
+      <ul>
+        <li><strong>No on-chain enforcement contract:</strong> Policy gating is client-side advisory only; SolScope never signs transactions or holds custody.</li>
+        <li><strong>No hosted tracking or alerting backend:</strong> There is no user account database, telemetry server, or subscription paywall.</li>
+        <li><strong>Limits of static on-chain inspection:</strong> SolScope flags live mint or upgrade authorities, but cannot predict future off-chain governance decisions or freshly funded unlinked wallets.</li>
+      </ul>
+    </section>
+
+    <section id="official-links">
+      <h2>Official Verification Registry</h2>
+      <div class="table-wrap">
+        <table>
+          <tbody>
+            <tr>
+              <th>Canonical Web App</th>
+              <td><a class="mono" href="https://solanasolscope.com/">https://solanasolscope.com/</a></td>
+            </tr>
+            <tr>
+              <th>Source Repository</th>
+              <td><a class="mono" href="https://github.com/newgodev/solscope" target="_blank" rel="noopener noreferrer">https://github.com/newgodev/solscope</a> (MIT License)</td>
+            </tr>
+            <tr>
+              <th>Chrome Web Store ID</th>
+              <td><a class="mono" href="https://chromewebstore.google.com/detail/idfmdafgdnbmnagbhghlmehmkilnifpp" target="_blank" rel="noopener noreferrer">idfmdafgdnbmnagbhghlmehmkilnifpp</a> (<a href="https://github.com/newgodev/solscope/releases" target="_blank" rel="noopener noreferrer">GitHub Releases ZIP</a>)</td>
+            </tr>
+            <tr>
+              <th>Official X Account</th>
+              <td><a class="mono" href="https://x.com/Solana_SolScope" target="_blank" rel="noopener noreferrer">@Solana_SolScope</a></td>
+            </tr>
+            <tr>
+              <th>Security &amp; Benchmarks</th>
+              <td><a class="mono" href="./.well-known/security.txt">/.well-known/security.txt</a>, <a class="mono" href="https://github.com/newgodev/solscope/blob/main/SECURITY_FIXES.md" target="_blank" rel="noopener noreferrer">SECURITY_FIXES.md</a>, <a class="mono" href="https://github.com/newgodev/solscope/blob/main/BENCHMARKS.md" target="_blank" rel="noopener noreferrer">BENCHMARKS.md</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout-danger" role="alert">
+        <strong>Anti-Impersonation Notice:</strong> SolScope never requests wallet connections, seed phrases, or private keys, and has no token, presale, or airdrop. Only trust the exact domain (<span class="mono">solanasolscope.com</span>) and Chrome Web Store ID (<span class="mono">idfmdafgdnbmnagbhghlmehmkilnifpp</span>) listed above.
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span>SolScope v2.3.2 (MIT License). Maintained by Ben (@newgodev).</span>
+      <div class="foot-links">
+        <a href="./">Scanner</a>
+        <a href="./press.html">Press &amp; Registry</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="https://github.com/newgodev/solscope/blob/main/SECURITY_FIXES.md" target="_blank" rel="noopener noreferrer">Security Fixes</a>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

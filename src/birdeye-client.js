@@ -187,6 +187,7 @@ export async function fetchBirdeyeTokenBundle(mint, opts = {}) {
       security: null,
       holders: [],
       topTraders24h: [],
+      washMetrics: null,
       provenance: [],
       endpointsCalled: []
     };
@@ -332,6 +333,10 @@ export function buildMockBirdeyeBundle(mint = "So1MockBirdeye1111111111111111111
     topTraders24h: [
       { owner: "TraderOne11111111111111111111111111111111111", volumeUsd: 92_000, buyVolumeUsd: 21_000, sellVolumeUsd: 71_000, trades: 14 }
     ],
+    washMetrics: computeBirdeyeWashMetrics(
+      { vol24hUsd: 380_000, uniqueWallet24h: 420, vBuy24hUsd: 180_000, vSell24hUsd: 200_000 },
+      [{ owner: "TraderOne11111111111111111111111111111111111", volumeUsd: 92_000, buyVolumeUsd: 21_000, sellVolumeUsd: 71_000, trades: 14 }]
+    ),
     provenance: [
       { source: "birdeye", tool: "birdeye:/defi/token_overview", fetchedAt, ok: true, latencyMs: 42, reason: null },
       { source: "birdeye", tool: "birdeye:/defi/token_security", fetchedAt, ok: true, latencyMs: 38, reason: null }

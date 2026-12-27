@@ -290,7 +290,7 @@ test("v1.4.6 [11/14] 30D Trend Chart strictly filters mid-series 0-holder API gl
 
 test("v1.4.6 [12/14] README.md truth parity: 310/310 badge, 7 endpoints, KolMas 9w->3a, WHOOPZEE 4.67%/-31.33%, MCP row | 10 |", () => {
   const rm = readFileSync("README.md", "utf8");
-  assert.match(rm, /Tests-6[0-9]{2}%2F6[0-9]{2}_PASS/, "Top README badge must match test count");
+  assert.match(rm, /Tests-[67][0-9]{2}%2F[67][0-9]{2}_PASS/, "Top README badge must match test count");
   assert.ok(!rm.includes("260%2F260_PASS"), "No stale 260/260 badge");
   assert.ok(rm.includes("All 7 Solscan Pro v2 endpoints"), "Must cite all 7 Solscan Pro v2 endpoints");
   assert.ok(rm.includes("9w -> 3a"), "KolMas must match 9w -> 3a");

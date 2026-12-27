@@ -74,7 +74,7 @@ export function isValidSolanaAddress(address) {
   if (/\s/.test(address)) return false;
   try {
     const decoded = decodeBase58(address);
-    return decoded.length === 32;
+    return decoded.length === 32 && encodeBase58(decoded) === address;
   } catch {
     return false;
   }

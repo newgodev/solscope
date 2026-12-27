@@ -28,7 +28,7 @@ function formatUsdInt(n) {
   return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 import { isValidSolanaAddress } from "./base58.js";
-import { isOnEd25519Curve } from "./ed25519-curve.js";
+import { isOnEd25519CurveSolana } from "./ed25519-curve.js";
 import { TOKEN_2022_PROGRAM_ID, VERIFIED_PROTOCOL_REGISTRY, WSOL_MINT } from "./program-ids.js";
 import { normalizeLpMetrics } from "./lp-verifier.js";
 import { computeSlippageScorePoints, evaluateSlippageMetrics } from "./slippage-core.js";
@@ -135,20 +135,77 @@ export function isCleanNativeWsol(mintInfo) {
   );
 }
 
-export function isRegistryVerifiedProtocolPdaCore(h) {
+const LOCK_TERMS_REQUIRED_PROGRAMS_CORE = new Set([
+  "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m",
+  "LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn"
+]);
+
+function hasCancelablePdaFlagCore(obj) {
+  if (!obj || typeof obj !== "object") return false;
+  if (
+    obj.cancelable === true || obj.cancellable === true || obj.is_cancelable === true ||
+    obj.isCancelable === true || obj.can_cancel === true || obj.pausable === true ||
+    obj.revocable === true || obj.withdrawable === true || obj.mutable === true ||
+    obj.cancelableBySender === true || obj.cancelable_by_sender === true ||
+    obj.cancelableByRecipient === true || obj.cancelable_by_recipient === true
+  ) {
+    return true;
+  }
+  for (const cand of [
+    obj.cancelAuthority, obj.cancel_authority,
+    obj.withdrawAuthority, obj.withdraw_authority,
+    obj.lockAuthority, obj.lock_authority
+  ]) {
+    if (typeof cand === "string") {
+      const t = cand.trim();
+      if (t && t !== "11111111111111111111111111111111" && t !== "1nc1nerator11111111111111111111111111111111") return true;
+    }
+  }
+  return false;
+}
+
+function isExpiredPdaLockCore(obj, nowSec) {
+  if (!obj || typeof obj !== "object") return false;
+  const raw = obj.unlockTs ?? obj.unlock_ts ?? obj.unlockTime ?? obj.unlock_time ?? obj.unlockDate ?? obj.unlock_date ?? obj.endTime ?? obj.end_time ?? obj.expiresAt ?? obj.expires_at ?? null;
+  if (raw === null || raw === undefined || raw === "") return false;
+  if (typeof raw === "boolean") return true;
+  const n = typeof raw === "number" ? raw : (/^\d+(?:\.\d+)?$/.test(String(raw).trim()) ? Number(String(raw).trim()) : Date.parse(String(raw).trim()));
+  if (!Number.isFinite(n) || n <= 0) return true;
+  const sec = n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+  return sec <= nowSec;
+}
+
+export function isRegistryVerifiedProtocolPdaCore(h, nowUnixSec = null) {
   if (!h || typeof h !== "object") return false;
   if (h.ownerType !== "verified-protocol-pda") return false;
   if (h.ownerOnCurve === true) return false;
-  if (h.cancelable === true || h.cancellable === true || h.revocable === true || h.withdrawable === true || h.mutable === true || h.cancelableBySender === true || h.cancelable_by_sender === true) {
-    return false;
-  }
+  if (hasCancelablePdaFlagCore(h)) return false;
   const ownerAddr = nonEmptyStr(h.owner, h.address);
   if (ownerAddr) {
     if (!isValidSolanaAddress(ownerAddr)) return false;
-    if (isOnEd25519Curve(ownerAddr)) return false;
+    if (isOnEd25519CurveSolana(ownerAddr)) return false;
   }
   const ctrlProg = nonEmptyStr(h.pdaControllerProgram, h.ownerProgram);
   if (ctrlProg && VERIFIED_PROTOCOL_REGISTRY.defiPrograms && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, ctrlProg)) {
+    if (LOCK_TERMS_REQUIRED_PROGRAMS_CORE.has(ctrlProg)) {
+      if (h.lockTermsVerified === false) return false;
+      const lt = h.lockTerms && typeof h.lockTerms === "object" ? h.lockTerms : h;
+      if (lt.lockTermsVerified === false) return false;
+      if (hasCancelablePdaFlagCore(lt)) return false;
+      const proofObj = (lt.lockProof && typeof lt.lockProof === "object" && !Array.isArray(lt.lockProof))
+        ? lt.lockProof
+        : ((h.lockProof && typeof h.lockProof === "object" && !Array.isArray(h.lockProof)) ? h.lockProof : lt);
+      if (hasCancelablePdaFlagCore(proofObj)) return false;
+      const nowSec = typeof nowUnixSec === "number" && Number.isFinite(nowUnixSec) && nowUnixSec > 0 ? Math.floor(nowUnixSec) : Math.floor(Date.now() / 1000);
+      if (isExpiredPdaLockCore(h, nowSec) || isExpiredPdaLockCore(lt, nowSec) || isExpiredPdaLockCore(proofObj, nowSec)) return false;
+      const proofPid = nonEmptyStr(proofObj?.programId, proofObj?.lockerProgram, lt.programId, ctrlProg);
+      const escrow = nonEmptyStr(proofObj?.escrowAccount, proofObj?.streamAccount, proofObj?.vaultAccount, lt.escrowAccount, lt.streamAccount);
+      const hasEscrow = Boolean(escrow && escrow !== "11111111111111111111111111111111" && isValidSolanaAddress(escrow));
+      const nonCancelBoth = (proofObj?.cancelableBySender === false || proofObj?.cancelable_by_sender === false || lt.cancelableBySender === false || lt.cancelable_by_sender === false) &&
+        (proofObj?.cancelableByRecipient === false || proofObj?.cancelable_by_recipient === false || lt.cancelableByRecipient === false || lt.cancelable_by_recipient === false);
+      const verifiedStream = Boolean(proofPid === ctrlProg && hasEscrow && (proofObj?.nonCancelable === true || nonCancelBoth));
+      if (!verifiedStream) return false;
+    }
     return true;
   }
   if (ownerAddr && VERIFIED_PROTOCOL_REGISTRY.signerPdas && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, ownerAddr)) {
@@ -203,7 +260,8 @@ function isPinnedLstMintClean(mintInfo) {
   if (!KNOWN_LST_MINTS.has(mint)) return false;
   if (isToken2022Mint(mintInfo) || mintInfo.freezeAuthority) return false;
   const prof = Object.hasOwn(PINNED_LST_MINT_PROFILES, mint) ? PINNED_LST_MINT_PROFILES[mint] : null;
-  if (prof && mintInfo.mintAuthority) {
+  if (!prof) return !mintInfo.mintAuthority;
+  if (mintInfo.mintAuthority) {
     return prof.mintAuthorities.includes(mintInfo.mintAuthority);
   }
   return true;
@@ -342,6 +400,7 @@ export function evaluateLatentControl(mintInfo, { jupiterMeta = null } = {}) {
   const tokenGroupExts = findAll("TokenGroup", 21);
   const tokenGroupMemberExts = findAll("TokenGroupMember", 23);
   const metaPtrExts = findAll("MetadataPointer", 18);
+  const tokenMetaExts = findAll("TokenMetadata", 19);
 
   const metaPtrExternal = Boolean(
     ext.metadataPointer?.isExternal ||
@@ -376,10 +435,11 @@ export function evaluateLatentControl(mintInfo, { jupiterMeta = null } = {}) {
     groupPtr: Boolean(isToken2022 && (nonEmptyStr(ext.groupPointer?.authority, ...groupPtrExts.map((e) => e?.data?.authority)) || groupPtrExternal)),
     groupMemberPtr: Boolean(isToken2022 && (nonEmptyStr(ext.groupMemberPointer?.authority, ...groupMemberPtrExts.map((e) => e?.data?.authority)) || groupMemberPtrExternal || ext.tokenGroupMember || tokenGroupMemberExts.length > 0)),
     groupUpdate: Boolean(isToken2022 && nonEmptyStr(ext.tokenGroup?.updateAuthority, ...tokenGroupExts.map((e) => e?.data?.updateAuthority))),
-    metadataPtr: Boolean(isToken2022 && metaPtrExternal && nonEmptyStr(ext.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority)))
+    metadataPtr: Boolean(isToken2022 && (metaPtrExternal || nonEmptyStr(ext.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority)))),
+    metadataUpdate: Boolean(isToken2022 && nonEmptyStr(ext.inlineMetadata?.updateAuthority, ext.tokenMetadata?.updateAuthority, ...tokenMetaExts.map((e) => e?.data?.updateAuthority)))
   };
 
-  const T22_LATENT_KEYS = ["fee", "pause", "scale", "hookAuth", "close", "permBurn", "interest", "confAuth", "groupPtr", "groupMemberPtr", "groupUpdate", "metadataPtr"];
+  const T22_LATENT_KEYS = ["fee", "pause", "scale", "hookAuth", "close", "permBurn", "interest", "confAuth", "groupPtr", "groupMemberPtr", "groupUpdate", "metadataPtr", "metadataUpdate"];
   const HIGH_CONTROL_KEYS = ["permDel", "freeze", "pause", "hookProgram", "hookAuth", "permBurn", "confAuth", "mint", "fee", "scale", "interest"];
 
   const activeKeys = Object.keys(bits).filter((k) => bits[k]);
@@ -424,7 +484,7 @@ export function evaluateLatentControl(mintInfo, { jupiterMeta = null } = {}) {
   // Weighted score strictly for Token-2022 dormant extension authorities (avoids double-counting mint/freeze/permDel)
   const t22Weights = {
     fee: 4, pause: 5, scale: 3, hookAuth: 4, permBurn: 4,
-    interest: 2, confAuth: 3, close: 2, groupPtr: 3, groupMemberPtr: 3, groupUpdate: 3, metadataPtr: 3
+    interest: 2, confAuth: 3, close: 2, groupPtr: 3, groupMemberPtr: 3, groupUpdate: 3, metadataPtr: 3, metadataUpdate: 3
   };
   let weighted = 0;
   for (const k of effectiveT22Keys) weighted += (t22Weights[k] || 2);
@@ -529,8 +589,12 @@ function isLpSafetyExempt({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm
   if (isCanonicalBlueChipClean(mintInfo, issuer, latent)) {
     return true;
   }
+  // LP-01: Missing or unknown LP safety on non-canonical mints is NEVER exempted!
+  if (!lpNorm || lpNorm.status === "unknown") {
+    return false;
+  }
   // Proven fungible unlocked LP (>20% unlocked) OR unverified CLMM position-NFT custody on non-canonical mints is NEVER exempted by age/multi-pool!
-  if (lpNorm && (lpNorm.unlockedPct > 20 || lpNorm.status === "clmm-nft-unverified")) {
+  if (lpNorm.unlockedPct > 20 || lpNorm.status === "clmm-nft-unverified") {
     return false;
   }
   const rawAge = pools?.deepPoolAgeDays !== undefined ? pools.deepPoolAgeDays : pools?.tokenAgeDays;
@@ -631,6 +695,31 @@ export function evaluateSybilSplit({ holders, effTop10 = null, mintInfo, issuer,
     pct >= 12
   );
 
+  // 5) LP-04: Cumulative non-uniform split detection (catches skewed whale-head + uniform-tail splits like 4x8.5% + 30x1.0% = 64%)
+  const totalNonProtoSum = nonProtoPcts.reduce((s, p) => s + p, 0);
+  const midTailWallets = nonProtoPcts.filter((p) => p >= 0.5 && p <= 10.0);
+  const midTailSum = midTailWallets.reduce((s, p) => s + p, 0);
+  let uniformTailHit = false;
+  if (sortedTop.length >= 15 && totalNonProtoSum >= 45) {
+    for (let i = 0; i <= sortedTop.length - 15; i++) {
+      const win = sortedTop.slice(i, i + 15);
+      const wMin = win[win.length - 1];
+      const wMax = win[0];
+      if (wMin >= 0.5 && wMax <= 6.0 && (wMax - wMin) / Math.max(wMin, 0.01) <= 0.35) {
+        uniformTailHit = true;
+        break;
+      }
+    }
+  }
+  const nonUniformSplitHit = Boolean(
+    (midTailWallets.length >= 20 && midTailSum >= 50) ||
+    uniformTailHit
+  );
+  const broadTailHit = Boolean(
+    (extTop25 !== null && extTop25 >= 55 && inspectedCount >= 25) ||
+    (extTop50 !== null && extTop50 >= 60 && inspectedCount >= 30)
+  );
+
   const detected = Boolean(
     (extTop20 !== null && extTop20 >= 55) ||
     (extTop25 !== null && extTop25 >= 60) ||
@@ -638,20 +727,73 @@ export function evaluateSybilSplit({ holders, effTop10 = null, mintInfo, issuer,
     midBandHit ||
     slidingClusterHit ||
     boxcarTop20 ||
-    flatTop10Plateau
+    flatTop10Plateau ||
+    nonUniformSplitHit ||
+    broadTailHit
   );
-  const splitPct = Math.max(extTop25 ?? 0, extTop20 ?? 0, extTop50 ?? 0, flatMidSum, slidingClusterSum, pct);
+  const splitPct = Math.max(extTop25 ?? 0, extTop20 ?? 0, extTop50 ?? 0, flatMidSum, slidingClusterSum, midTailSum, totalNonProtoSum, pct);
   return {
     detected,
+    nonUniformSplitHit,
+    broadTailHit,
     extTop20,
     extTop25,
     extTop50,
     splitPct,
-    walletCount: Math.max(inspectedCount, flatMidWallets.length, 10)
+    walletCount: Math.max(inspectedCount, flatMidWallets.length, midTailWallets.length, 10)
   };
 }
 
-export function isEstablishedOrganicMarket({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters }) {
+function evaluateBirdeyeWashSignal(birdeye = null, washMetrics = null) {
+  const wm = (washMetrics && typeof washMetrics === "object")
+    ? washMetrics
+    : (birdeye?.washMetrics && typeof birdeye.washMetrics === "object" ? birdeye.washMetrics : null);
+  if (!wm) {
+    return { available: false, suspectWash: false, elevatedWash: false, washBotCount: null, top5VolumeSharePct: null, buySellVolumeSkewPct: null, volPerUniqueWalletUsd: null, uniqueWallet24h: null, reasons: [] };
+  }
+  const finNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const washBotCount = finNum(wm.washBotCount);
+  const top5Share = finNum(wm.top5VolumeSharePct);
+  const skew = finNum(wm.buySellVolumeSkewPct);
+  const volPerWallet = finNum(wm.volPerUniqueWalletUsd);
+  const uniqWallets = finNum(wm.uniqueWallet24h);
+  const reasons = [];
+  let suspectWash = false;
+  let elevatedWash = false;
+  if (washBotCount !== null && washBotCount >= 1) {
+    reasons.push(`${washBotCount} Birdeye wash-churn bot(s)`);
+    elevatedWash = true;
+    if (washBotCount >= 2 || (top5Share !== null && top5Share >= 80)) suspectWash = true;
+  }
+  if (top5Share !== null && top5Share >= 80) {
+    reasons.push(`top-5 traders = ${top5Share}% of 24h volume`);
+    suspectWash = true;
+  } else if (top5Share !== null && top5Share > 50) {
+    reasons.push(`top-5 traders = ${top5Share}% of 24h volume`);
+    elevatedWash = true;
+  }
+  if (volPerWallet !== null && volPerWallet >= 100_000 && uniqWallets !== null && uniqWallets > 0 && uniqWallets <= 25) {
+    reasons.push(`$${Math.round(volPerWallet)}/unique wallet across ${uniqWallets} wallets`);
+    suspectWash = true;
+  }
+  if (skew !== null && skew >= 90) {
+    reasons.push(`${skew}% one-sided 24h volume skew`);
+    elevatedWash = true;
+  }
+  return {
+    available: true,
+    suspectWash,
+    elevatedWash,
+    washBotCount,
+    top5VolumeSharePct: top5Share,
+    buySellVolumeSkewPct: skew,
+    volPerUniqueWalletUsd: volPerWallet,
+    uniqueWallet24h: uniqWallets,
+    reasons
+  };
+}
+
+export function isEstablishedOrganicMarket({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters, birdeye = null, washMetrics = null }) {
   if (isCleanNativeWsol(mintInfo)) return true;
 
   // Hard structural disqualifiers apply even to canonical mints
@@ -665,9 +807,10 @@ export function isEstablishedOrganicMarket({ mintInfo, pools, jupiterMeta, issue
     return true;
   }
 
-  // W6: Non-canonical markets MUST be Jupiter-verified, have proven organic major-quote volume, and have no >20% unlocked LP!
+  // W6 + LP-01 + LP-08: Non-canonical markets MUST be Jupiter-verified, have verified LP (not unknown / >20% unlocked), and no Birdeye suspect wash ring!
   if (jupiterMeta?.isVerified !== true) return false;
-  if (lpNorm && lpNorm.unlockedPct > 20) return false;
+  if (lpNorm && (lpNorm.status === "unknown" || lpNorm.unlockedPct > 20)) return false;
+  if (evaluateBirdeyeWashSignal(birdeye, washMetrics).suspectWash) return false;
 
   const volProv = evaluateVolumeProvenance(pools, mintInfo);
   if (!volProv.hasVolumeTelemetry || volProv.isVolumeUnproven) return false;
@@ -762,6 +905,8 @@ export function computeExecutionRisk({
   transferHookProgram = null,
   lpSafety = null,
   walletClusters = null,
+  birdeye = null,
+  washMetrics = null,
   trustedHookPrograms = null,
   nowUnixSec = null
 }) {
@@ -1083,14 +1228,28 @@ export function computeExecutionRisk({
     }
 
     const interestExt = findExtensionByNameOrTypeId(extensions, "InterestBearingConfig", 10);
-    const interest = ext.interestBearing || (interestExt?.data && "currentRateBps" in interestExt.data ? interestExt.data : null);
-    if (interest && (interest.rateAuthority != null || Number(interest.currentRateBps || 0) !== 0)) {
+    const rawInterestData = interestExt?.data && typeof interestExt.data === "object" ? interestExt.data : null;
+    const interest = (ext.interestBearing || (rawInterestData && ("currentRateBps" in rawInterestData || "preUpdateAverageRateBps" in rawInterestData)))
+      ? { ...(rawInterestData || {}), ...(ext.interestBearing || {}) }
+      : null;
+    const interestCurBps = Number(interest?.currentRateBps || 0);
+    const interestPreBps = Number(interest?.preUpdateAverageRateBps || 0);
+    if (interest && (interest.rateAuthority != null || interestCurBps !== 0 || interestPreBps !== 0)) {
+      const initTs = Number(interest.initializationTimestamp ?? 0);
+      const lastTs = Number(interest.lastUpdateTimestamp ?? 0);
+      const preSec = Number.isFinite(initTs) && Number.isFinite(lastTs) && lastTs > initTs ? (lastTs - initTs) : 0;
+      const accruedScale = preSec > 0 && interestPreBps !== 0 ? Math.exp((interestPreBps / 10000) * (preSec / 31_556_736)) : 1;
+      const hasAccruedDistortion = Math.abs(accruedScale - 1) >= 0.01;
       addFactor(
         "t22-interest-bearing",
-        "low",
-        4,
-        `Token-2022 InterestBearingConfig (${interest.currentRateBps ?? 0} bps)`,
-        "UI balances continuously accrue interest independently of raw ledger balances."
+        hasAccruedDistortion && interestCurBps === 0 ? "medium" : "low",
+        hasAccruedDistortion && interestCurBps === 0 ? 6 : 4,
+        interestCurBps !== 0
+          ? `Token-2022 InterestBearingConfig (${interestCurBps} bps)`
+          : `Token-2022 InterestBearingConfig (0 bps current; pre-update ${interestPreBps} bps${hasAccruedDistortion ? `, ~${accruedScale.toFixed(2)}x UI scale` : ""})`,
+        interestCurBps === 0 && interestPreBps !== 0
+          ? `Pre-update average rate (${interestPreBps} bps) accrued a permanent UI display multiplier${hasAccruedDistortion ? ` (~${accruedScale.toFixed(2)}x raw balance)` : ""} even after current rate was set to 0 bps.`
+          : "UI balances continuously accrue interest independently of raw ledger balances."
       );
     }
 
@@ -1148,14 +1307,14 @@ export function computeExecutionRisk({
       );
     }
 
-    // GUARD-1: Token-2022 Group/Member mutable or external pointer
-    if (!isRegulatedIssuer && (latent.bits.groupPtr || latent.bits.groupMemberPtr || latent.bits.groupUpdate || latent.bits.metadataPtr)) {
+    // GUARD-1 + TR-01/TR-02: Token-2022 Group/Member or MetadataPointer/TokenMetadata mutable or external control
+    if (!isRegulatedIssuer && (latent.bits.groupPtr || latent.bits.groupMemberPtr || latent.bits.groupUpdate || latent.bits.metadataPtr || latent.bits.metadataUpdate)) {
       addFactor(
         "t22-group-mutable-or-external",
         "medium",
         8,
-        "Mutable or External Token-2022 Group/Metadata Pointer",
-        "Mint retains live Group/Member or external MetadataPointer authority."
+        "Mutable or External Token-2022 Group/Metadata Authority",
+        "Mint retains live Group/Member, MetadataPointer, or TokenMetadata update authority (or points externally)."
       );
     }
 
@@ -1328,7 +1487,7 @@ export function computeExecutionRisk({
   }
 
   // 5b. LP Safety (EV-03 / EV-06 / EV-25 + v2.3.0 F-03 unverified CLMM position-NFT guard)
-  const lpNorm = normalizeLpMetrics(lpSafety, topLiq);
+  const lpNorm = normalizeLpMetrics(lpSafety, topLiq, nowUnixSec);
   const lpExempt = isLpSafetyExempt({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm });
   if (!lpExempt && lpNorm && lpNorm.status === "clmm-nft-unverified") {
     const singleDom = !lpNorm.isAggregateOnly && typeof lpNorm.top1LpPct === "number" && lpNorm.top1LpPct >= 50;
@@ -1355,9 +1514,21 @@ export function computeExecutionRisk({
     );
   }
 
-  // 5c. Volume Provenance (EV-18: 0-pt LIMIT floor when 24h DEX volume is zero or dust)
+  // 5c. Volume Provenance + LP-08 Birdeye Wash-Bot Forensics
   const volProv = evaluateVolumeProvenance(pools, mintInfo);
-  if (volProv.isVolumeUnproven) {
+  const birdeyeWash = evaluateBirdeyeWashSignal(birdeye, washMetrics);
+  if (birdeyeWash.suspectWash || birdeyeWash.elevatedWash) {
+    const washPts = birdeyeWash.suspectWash ? 12 : 6;
+    const washSev = birdeyeWash.suspectWash ? "high" : "medium";
+    const extraVolNote = volProv.isVolumeUnproven ? `; 24h DEX volume $${Math.round(volProv.totalVolume24hUsd)} also below organic floor` : "";
+    addFactor(
+      "volume-unproven",
+      washSev,
+      washPts,
+      birdeyeWash.suspectWash ? "Birdeye Wash-Bot / Concentrated Volume Ring Detected" : "Birdeye Elevated Wash-Volume Concentration",
+      `Birdeye top-trader forensics flagged non-organic volume (${birdeyeWash.reasons.join("; ")}${extraVolNote}) — organic liquidity unproven.`
+    );
+  } else if (volProv.isVolumeUnproven) {
     addFactor(
       "volume-unproven",
       "medium",
@@ -1501,16 +1672,16 @@ export function computeExecutionRisk({
   if (isT22Core && (ext.transferHookProgram || resolveHookProgramId(mintInfo)) && (!transferHookProgram || transferHookProgram.error)) {
     missingTelemetry.push("transfer-hook-program");
   }
-  const hasClmmOrBlueChipLp = Boolean(lpExempt || lpNorm?.status === "clmm-nft-verified" || lpNorm?.status === "clmm-nft-unverified" || lpNorm?.status === "clmm-nft-liquidity" || lpNorm?.status === "concentrated-lp");
-  if (!isWsol && !hasClmmOrBlueChipLp && totalLiq > 0 && lpSafety && lpSafety.status === "unknown") {
-    degradedOptional.push("lp-safety");
+  // LP-01: Unknown LP safety on any non-exempt token with liquidity MUST be mandatory missingTelemetry (never optional or silent ALLOW)!
+  if (!isWsol && !lpExempt && !poolsUnfetched && totalLiq > 0 && lpNorm && lpNorm.status === "unknown") {
+    missingTelemetry.push("lp-safety");
   }
 
   const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
   const tier = tierFromScore(clampedScore);
 
   const established = isEstablishedOrganicMarket({
-    mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters
+    mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters, birdeye, washMetrics
   });
   const isYoungOrMutable = Boolean(!established && !isWsol);
 
@@ -1538,7 +1709,9 @@ export function computeExecutionRisk({
     hookUntrusted: hookTrust.untrusted,
     feeCeiling: feeCeilingBps(mintInfo),
     lpSafety: lpNorm || null,
-    volumeUnproven: volProv.isVolumeUnproven,
+    volumeUnproven: Boolean(volProv.isVolumeUnproven || birdeyeWash.suspectWash),
+    washBotDetected: Boolean(birdeyeWash.suspectWash || birdeyeWash.elevatedWash),
+    birdeyeWashMetrics: birdeyeWash.available ? (washMetrics || birdeye?.washMetrics || null) : null,
     liquidityNone: !isWsol && !poolsUnfetched && (pools.poolCount === 0 || totalLiq === 0 || zeroRealMajorLiq),
     effective10kRoundTripBps: eff10k,
     routeMismatch: slipMetrics.routeMismatch,
@@ -1567,6 +1740,8 @@ export function deriveExecutionVerdict({
   holders = null,
   slippage = null,
   jupiterMeta = null,
+  birdeye = null,
+  washMetrics = null,
   trustedHookPrograms = null,
   nowUnixSec = null
 }) {
@@ -1595,10 +1770,11 @@ export function deriveExecutionVerdict({
   const effTop10 = resolveEffectiveTop10Pct(holders) ?? (typeof risk?.effectiveConcentrationPct === "number" && Number.isFinite(risk.effectiveConcentrationPct) && risk.effectiveConcentrationPct >= 0 && risk.effectiveConcentrationPct <= 105 ? Math.min(100, risk.effectiveConcentrationPct) : null);
 
   const effLp = lpSafety ?? risk?.lpSafety ?? null;
-  const lpNorm = normalizeLpMetrics(effLp, posFinOrZero(pools?.topPoolLiquidityUsd) || null);
+  const lpNorm = normalizeLpMetrics(effLp, posFinOrZero(pools?.topPoolLiquidityUsd) || null, nowUnixSec);
   // W7: Always recompute lpExempt & established from primary inputs — never trust forged risk.isLpExempt / risk.isEstablishedMarket!
   const lpExempt = isLpSafetyExempt({ mintInfo, pools, jupiterMeta: effJupiterMeta, issuer, latent, lpNorm });
 
+  const effBirdeyeWash = evaluateBirdeyeWashSignal(birdeye, washMetrics || risk?.birdeyeWashMetrics || null);
   const established = isEstablishedOrganicMarket({
     mintInfo,
     pools,
@@ -1612,7 +1788,9 @@ export function deriveExecutionVerdict({
       routeMismatch: Boolean(risk?.routeMismatch),
       quoteAnomaly: Boolean(risk?.quoteAnomaly || riskEffRtNeg)
     },
-    walletClusters
+    walletClusters,
+    birdeye,
+    washMetrics: washMetrics || risk?.birdeyeWashMetrics || null
   });
 
   const hardBlocks = [];
@@ -1708,7 +1886,10 @@ export function deriveExecutionVerdict({
   }
 
   // EV-03 / EV-06 / R-23 + v2.3.0 F-03: Unconditional unlocked-LP & unverified-CLMM enforcement
-  if (!lpExempt && lpNorm && lpNorm.status === "clmm-nft-unverified") {
+  // LP-01: Unknown LP safety on any non-exempt token with liquidity fails closed (never ALLOW)!
+  if (!lpExempt && !isWsol && lpNorm && lpNorm.status === "unknown" && (!pools || (!vPoolsUnfetched && vTotalLiq > 0))) {
+    limitReasons.push("lp-safety-unverified");
+  } else if (!lpExempt && lpNorm && lpNorm.status === "clmm-nft-unverified") {
     const singleDominant = !lpNorm.isAggregateOnly && typeof lpNorm.top1LpPct === "number" && lpNorm.top1LpPct >= 50;
     if (singleDominant) hardBlocks.push("lp-deployer-withdrawable");
     else limitReasons.push("lp-clmm-unverified");
@@ -1738,14 +1919,17 @@ export function deriveExecutionVerdict({
     // Established non-canonical high concentration (e.g. GTR) stays LIMIT, never silent ALLOW
     limitReasons.push("concentration-high-established");
   }
-  // v2.3.1 F-04 + EX08 + EX20: Recompute Sybil split directly from holders (never rely solely on risk.factors) & close [11..14] dead zone!
+  // v2.3.2 LP-04 + F-04 + EX08 + EX20: Recompute Sybil split directly from holders (including non-uniform splits) & close [11..14] dead zone!
+  let sybilDetectedForWash = false;
   if (!isCanonicalNonMutable && !isWsol && !isRegulatedIssuer) {
     const sybilV = evaluateSybilSplit({ holders, effTop10, mintInfo, issuer, latent });
     const hasSybilFactor = sybilV.detected || (risk?.factors || []).some((f) => f && f.id === "concentration-sybil-split");
     if (hasSybilFactor) {
+      sybilDetectedForWash = true;
       const ext25 = sybilV.extTop25 ?? 0;
       const ext50 = sybilV.extTop50 ?? 0;
-      if (!established && (ext25 >= 65 || ext50 >= 75)) hardBlocks.push("concentration-sybil-split");
+      const splitPct = sybilV.splitPct ?? 0;
+      if ((!established && (ext25 >= 65 || ext50 >= 75)) || (sybilV.nonUniformSplitHit && splitPct >= 60)) hardBlocks.push("concentration-sybil-split");
       else limitReasons.push("concentration-sybil-split");
     } else if (holders && typeof effTop10 === "number" && effTop10 >= 10 && (100 - effTop10) >= 20) {
       const rawCount = Math.max(Number(holders.inspectedHolderCount || 0) || 0, Array.isArray(holders.topHolders) ? holders.topHolders.length : 0);
@@ -1758,6 +1942,13 @@ export function deriveExecutionVerdict({
         limitReasons.push("holder-coverage-top10-only");
       }
     }
+  }
+
+  // LP-08: Birdeye wash-bot / concentrated volume ring verdict enforcement
+  if (!isWsol && (effBirdeyeWash.suspectWash || effBirdeyeWash.elevatedWash || risk?.washBotDetected)) {
+    const combinedWithSybil = effBirdeyeWash.suspectWash && (sybilDetectedForWash || walletClusters?.verdict === "COORDINATED_OBSERVATION" || (!established && typeof effTop10 === "number" && effTop10 >= 45));
+    if (combinedWithSybil) hardBlocks.push("wash-volume-sybil");
+    else limitReasons.push("wash-volume-detected");
   }
 
   // EV-08 / R-25: Base SPL + Token-2022 ALM outside isToken2022 gate!
@@ -1811,6 +2002,22 @@ export function deriveExecutionVerdict({
       const effScaledMult = effectiveScaledMultiplier(scaledObj, nowUnixSec);
       if (Number.isFinite(effScaledMult) && (effScaledMult > 100 || effScaledMult < 0.01)) {
         limitReasons.push("t22-scaled-ui-extreme");
+      }
+    }
+    // TR-03: Accrued pre-update interest distortion stays LIMIT even when currentRateBps === 0 and authority is revoked!
+    if (!isRegulatedIssuer) {
+      const vIntExtData = findExtensionByNameOrTypeId(mintInfo?.extensions, "InterestBearingConfig", 10)?.data || null;
+      const vIntObj = (ext.interestBearing || vIntExtData) ? { ...(vIntExtData || {}), ...(ext.interestBearing || {}) } : null;
+      if (vIntObj && typeof vIntObj === "object") {
+        const vCur = Number(vIntObj.currentRateBps || 0);
+        const vPre = Number(vIntObj.preUpdateAverageRateBps || 0);
+        const vInit = Number(vIntObj.initializationTimestamp ?? 0);
+        const vLast = Number(vIntObj.lastUpdateTimestamp ?? 0);
+        const vSec = Number.isFinite(vInit) && Number.isFinite(vLast) && vLast > vInit ? (vLast - vInit) : 0;
+        const vScale = vSec > 0 && vPre !== 0 ? Math.exp((vPre / 10000) * (vSec / 31_556_736)) : 1;
+        if ((vCur === 0 && vPre !== 0 && Math.abs(vScale - 1) >= 0.01) || Math.abs(vScale - 1) >= 0.1) {
+          limitReasons.push("t22-interest-bearing-accrued");
+        }
       }
     }
     // v2.3.1 EX07: Active non-regulated confidential extensions stay LIMIT even after config authority is revoked!

@@ -4,7 +4,10 @@
 //
 // Exit codes: 0 = success / policy pass, 2 = policy or regression gate failed, 1 = usage or runtime error.
 
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { AgentPolicyInputError, evaluateAgentPolicyGate } from "../src/agent-policy-gate.js";
 import { canonicalJson, sha256Hex } from "../src/canonical.js";
 import { AuditBundleInputError } from "../src/audit-bundle.js";
@@ -476,7 +479,7 @@ async function runBatchCommand(opts) {
 }
 
 async function runProgram(opts) {
-  const result = await inspectProgram(opts.targets[0], { rpcUrl: opts.rpcUrl });
+  const result = await inspectProgram(opts.targets[0], { rpcUrl: opts.rpcUrl, verifyProgramDataPda: true });
   if (opts.format === "json") console.log(JSON.stringify(result, null, 2));
   else renderProgramPretty(result);
   return result?.error ? 1 : 0;
@@ -681,7 +684,8 @@ async function runTx(opts) {
     simulate: Boolean(opts.simulate),
     rpcUrl: opts.rpcUrl
   });
-  const txFail = report.verdict === "DRAINER_BLOCK" || (opts.strict && report.verdict !== "SAFE");
+  // TX-03: Fail closed with exit code 2 whenever allowSign === false (DRAINER_BLOCK, REJECTED, or WARN).
+  const txFail = report.allowSign === false || report.verdict === "DRAINER_BLOCK" || report.verdict === "REJECTED" || (opts.strict && report.verdict !== "SAFE");
   if (opts.format === "json") {
     console.log(JSON.stringify(report, null, 2));
     return txFail ? 2 : 0;
@@ -935,4 +939,39 @@ async function main() {
   }
 }
 
+/** SF-04: Safe zero-dependency .env autoloader (non-overwriting; silent if absent). */
+function loadLocalDotEnvCli() {
+  if (process.env.SOLSCOPE_DISABLE_DOTENV === "1") return;
+  const cliRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
+  const candidates = [...new Set([resolve(process.cwd(), ".env"), resolve(cliRoot, ".env")])];
+  for (const envPath of candidates) {
+    let raw;
+    try {
+      raw = readFileSync(envPath, "utf8");
+    } catch {
+      continue;
+    }
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const stripped = line.startsWith("export ") ? line.slice(7).trim() : line;
+      const eq = stripped.indexOf("=");
+      if (eq <= 0) continue;
+      const key = stripped.slice(0, eq).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+      if (Object.prototype.hasOwnProperty.call(process.env, key)) continue;
+      let val = stripped.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      } else {
+        const hashIdx = val.indexOf(" #");
+        if (hashIdx >= 0) val = val.slice(0, hashIdx).trim();
+      }
+      process.env[key] = val;
+    }
+    break;
+  }
+}
+
+loadLocalDotEnvCli();
 main();

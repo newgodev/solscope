@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://solanasolscope.com/sitemap.xml

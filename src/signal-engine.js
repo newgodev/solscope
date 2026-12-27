@@ -6,7 +6,7 @@
 //   - Pure, zero-dependency, deterministic functions shared across CLI, API, MCP, and Web UI.
 
 import { classifyRegulatedIssuer } from "./risk-constants.js";
-import { isOnEd25519Curve } from "./ed25519-curve.js";
+import { isOnEd25519CurveSolana } from "./ed25519-curve.js";
 import { isValidSolanaAddress } from "./base58.js";
 import { isCancelableOrRevocableHolder, isRegistryVerifiedProtocolPda } from "./token-account-decoder.js";
 import { KNOWN_LST_MINTS, REGULATED_STABLECOIN_MINTS, REGULATED_RWA_MINTS } from "./risk-constants.js";
@@ -145,7 +145,7 @@ export function classifyHolderExclusionTags(holder) {
   const targetAddr = ownerAddr || holder?.address || null;
   const hasValidOwnerAddr = typeof ownerAddr === "string" && isValidSolanaAddress(ownerAddr);
   const hasValidTargetAddr = typeof targetAddr === "string" && isValidSolanaAddress(targetAddr);
-  const addrOnCurve = hasValidTargetAddr && isOnEd25519Curve(targetAddr);
+  const addrOnCurve = hasValidTargetAddr && isOnEd25519CurveSolana(targetAddr);
   const verifiedPdaOk =
     ownerType === "verified-protocol-pda" &&
     holder?.ownerOnCurve !== true &&
@@ -158,7 +158,7 @@ export function classifyHolderExclusionTags(holder) {
     isCancelableOrRevocableHolder(holder) ||
     (ownerType === "verified-protocol-pda" && !verifiedPdaOk) ||
     (holder?.ownerOnCurve === false && !verifiedPdaOk);
-  const isOnCurveEoa = ownerType === "eoa-wallet" || holder?.ownerOnCurve === true || (hasValidOwnerAddr && isOnEd25519Curve(ownerAddr));
+  const isOnCurveEoa = ownerType === "eoa-wallet" || holder?.ownerOnCurve === true || (hasValidOwnerAddr && isOnEd25519CurveSolana(ownerAddr));
 
   const isCex =
     !isTeamTagged &&
@@ -195,7 +195,7 @@ export function recomputeHoldersWithFilters(topHolders, { excludePools = true, e
     const hTargetAddr = hOwnerAddr || h?.address || null;
     const hHasValidOwner = typeof hOwnerAddr === "string" && isValidSolanaAddress(hOwnerAddr);
     const hHasValidTarget = typeof hTargetAddr === "string" && isValidSolanaAddress(hTargetAddr);
-    const hAddrOnCurve = hHasValidTarget && isOnEd25519Curve(hTargetAddr);
+    const hAddrOnCurve = hHasValidTarget && isOnEd25519CurveSolana(hTargetAddr);
     const hLabel = String(h?.accountLabel || h?.knownLabel || "");
     const hTags = Array.isArray(h?.accountTags) ? h.accountTags.map((t) => String(t).toLowerCase()) : [];
     const hIsTeamTagged = TEAM_BLOCK_RE.test(hLabel) || hTags.some((t) => TEAM_BLOCK_RE.test(t));
@@ -213,7 +213,7 @@ export function recomputeHoldersWithFilters(topHolders, { excludePools = true, e
       (h?.ownerOnCurve === false && !hVerifiedPdaOk);
     const hKnownCex = Boolean(KNOWN_CEX_OWNERS.get(h?.owner) || KNOWN_CEX_OWNERS.get(h?.address));
     const hExplicitEoa = hOwnerType === "eoa-wallet" || h?.ownerOnCurve === true;
-    const hOnCurveEoa = hExplicitEoa || (hHasValidOwner && isOnEd25519Curve(hOwnerAddr));
+    const hOnCurveEoa = hExplicitEoa || (hHasValidOwner && isOnEd25519CurveSolana(hOwnerAddr));
     const isCex = hIsTeamTagged ? false : (hKnownCex ? true : (isBlockedPda ? false : (typeof h.isCex === "boolean" ? (h.isCex && (!hOnCurveEoa || recomputed.isCex)) : recomputed.isCex)));
     const isPoolOrDex = (hIsTeamTagged || isBlockedPda || hOnCurveEoa) ? false : (typeof h.isPoolOrDex === "boolean" ? h.isPoolOrDex : recomputed.isPoolOrDex);
     const pct = typeof h.pct === "number" && Number.isFinite(h.pct) ? h.pct : 0;
@@ -496,6 +496,7 @@ export function evaluateTokenSignals({
   holders,
   pools,
   solscan = null,
+  birdeye = null,
   walletClusters = null,
   nowMs = Date.now(),
   excludePools = true,
@@ -687,25 +688,30 @@ export function evaluateTokenSignals({
     }
   }
 
-  // 6. Top 5 Traders Share of 24h Volume (> 50%)
-  const top5Pct = typeof stat?.traderTop5VolumePct24h === "number" ? round2(stat.traderTop5VolumePct24h) : null;
-  if (top5Pct === null) {
+  // 6. Top 5 Traders Share of 24h Volume (> 50%) — Solscan Pro L2 or Birdeye topTraders24h washMetrics
+  const ssTop5Pct = typeof stat?.traderTop5VolumePct24h === "number" ? round2(stat.traderTop5VolumePct24h) : null;
+  const beTop5Pct = typeof birdeye?.washMetrics?.top5VolumeSharePct === "number" ? round2(birdeye.washMetrics.top5VolumeSharePct) : null;
+  const beWashBots = typeof birdeye?.washMetrics?.washBotCount === "number" ? birdeye.washMetrics.washBotCount : 0;
+  const top5Pct = ssTop5Pct !== null && beTop5Pct !== null ? Math.max(ssTop5Pct, beTop5Pct) : (ssTop5Pct ?? beTop5Pct);
+  const top5Source = ssTop5Pct !== null && beTop5Pct !== null ? "solscan+birdeye" : (beTop5Pct !== null ? "birdeye" : "solscan");
+  if (top5Pct === null && beWashBots <= 0) {
     push(
       "top-traders",
       "trading",
       "unavailable",
       "Top-5 trader share unavailable",
-      "Requires Solscan Pro API (/token/statistic trader_top_5_volume_pct_24h); never assumed safe when missing.",
+      "Requires Solscan Pro API or Birdeye API (top-5 trader volume share); never assumed safe when missing.",
       { window: "24h", threshold: `<=${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%`, source: "solscan-optional" }
     );
-  } else if (top5Pct > SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h) {
+  } else if ((top5Pct !== null && top5Pct > SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h) || beWashBots > 0) {
+    const botTag = beWashBots > 0 ? ` (${beWashBots} Birdeye wash-churn bot(s))` : "";
     push(
       "top-traders",
       "trading",
       "alert",
-      `24h volume concentrated in few wallets (${top5Pct}%)`,
-      `Top 5 traders generated ${top5Pct}% of 24h trading volume (threshold ${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%). Strong wash-trading or insider-bot signal.`,
-      { value: top5Pct, unit: "%", window: "24h", threshold: `<=${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%`, source: "solscan" }
+      `24h volume concentrated in few wallets (${top5Pct ?? "?"}%${botTag})`,
+      `Top 5 traders generated ${top5Pct ?? "?"}% of 24h trading volume (threshold ${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%)${botTag}. Strong wash-trading or insider-bot signal.`,
+      { value: top5Pct ?? beWashBots, unit: top5Pct !== null ? "%" : "bots", window: "24h", threshold: `<=${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%`, source: top5Source }
     );
   } else {
     push(
@@ -714,7 +720,7 @@ export function evaluateTokenSignals({
       "pass",
       `24h volume spread across traders (${top5Pct}%)`,
       `Top 5 traders accounted for ${top5Pct}% of 24h volume (below ${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}% alert threshold).`,
-      { value: top5Pct, unit: "%", window: "24h", threshold: `<=${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%`, source: "solscan" }
+      { value: top5Pct, unit: "%", window: "24h", threshold: `<=${SIGNAL_THRESHOLDS.maxTop5TradersVolumePct24h}%`, source: top5Source }
     );
   }
 

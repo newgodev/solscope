@@ -399,11 +399,12 @@ function decodeTlvExtension(typeId, payload, mintAddress = null) {
                 addMetaErr = `Trailing non-zero bytes after TokenMetadata additional_metadata (${payload.length - curOff}B)`;
               }
             }
-          } else if (!borshTruncated && u.nextOffset < payload.length && hasNonZeroByte(payload, u.nextOffset, payload.length)) {
+          } else if (!borshTruncated) {
             borshTruncated = true;
+            addMetaErr = `Truncated TokenMetadata payload: missing mandatory 4-byte additional_metadata Vec length (${payload.length - u.nextOffset}B remain after uri)`;
           }
           if (borshTruncated) {
-            base.decodeError = `Truncated Borsh string inside TokenMetadata (${payload.length}B)`;
+            base.decodeError = addMetaErr || `Truncated Borsh string inside TokenMetadata (${payload.length}B)`;
           } else if (addMetaErr) {
             base.decodeError = addMetaErr;
           } else if (mintAddress && mintAddress !== "UnknownMint11111111111111111111111111111111" && mint !== mintAddress) {
@@ -622,6 +623,13 @@ export function decodeMintBytes(mintAddress, bytesInput, ownerProgram, opts = {}
         name: "OversizedMintAccount",
         rawLength: totalBytes,
         decodeError: `Token-2022 mint account (${totalBytes}B) exceeds ${MAX_MINT_ACCOUNT_BYTES}B safety cap (DoS rejected fail-closed)`
+      });
+    } else if (hasNonZeroByte(u8, 82, 165)) {
+      extensions.push({
+        typeId: -8,
+        name: "NonZeroPadding",
+        rawLength: 83,
+        decodeError: "Invalid Token-2022 mint account: non-zero byte(s) in mandatory zero-padding region (bytes 82..164)"
       });
     } else {
       let offset = 166;
@@ -861,7 +869,8 @@ export function decodeMintBytes(mintAddress, bytesInput, ownerProgram, opts = {}
         ? {
             name: metaExt.data.name,
             symbol: metaExt.data.symbol,
-            uri: metaExt.data.uri
+            uri: metaExt.data.uri,
+            updateAuthority: metaExt.data.updateAuthority ?? null
           }
         : null
     }
@@ -876,7 +885,7 @@ export function decodeMintAccount(mintAddress, base64OrBytes, ownerProgram, opts
  * Pure TLV byte-offset table builder shared by Node audit-bundle and Browser X-Ray visualizer.
  * Checks zero-terminator BEFORE MAX_MINT_TLV_EXTENSIONS cap identically to decodeMintBytes.
  */
-export function buildTlvByteOffsetTable(rawBytes, ownerProgram) {
+export function buildTlvByteOffsetTable(rawBytes, ownerProgram, mintAddress = null) {
   let u8;
   let totalBytes;
   let decodeError = null;
@@ -962,12 +971,19 @@ export function buildTlvByteOffsetTable(rawBytes, ownerProgram) {
     decodeError = "Invalid Token-2022 mint length (355B matches Multisig::LEN, rejected by spl-token-2022)";
     regions.push({ name: "MultisigAccount", typeId: -7, startByte: 82, endByte: totalBytes, byteLength: totalBytes - 82, kind: "malformed", decodeError });
   } else if (isToken2022 && totalBytes > 165) {
-    regions.push({ name: "Padding", typeId: null, startByte: 82, endByte: 165, byteLength: 83, kind: "padding" });
+    const paddingNonZero = hasNonZeroByte(u8, 82, Math.min(165, u8.length));
+    if (paddingNonZero) {
+      const padErr = "Invalid Token-2022 mint account: non-zero byte(s) in mandatory zero-padding region (bytes 82..164)";
+      if (!decodeError) decodeError = padErr;
+      regions.push({ name: "NonZeroPadding", typeId: -8, startByte: 82, endByte: 165, byteLength: 83, kind: "malformed", decodeError: padErr });
+    } else {
+      regions.push({ name: "Padding", typeId: null, startByte: 82, endByte: 165, byteLength: 83, kind: "padding" });
+    }
     regions.push({ name: "AccountType", typeId: null, startByte: 165, endByte: 166, byteLength: 1, kind: "account-type", value: u8[165] });
     if (u8[165] !== 1) {
       decodeError = `Invalid Token-2022 mint accountType=${u8[165]} (expected 1 = Mint)`;
       regions.push({ name: "AccountType", typeId: -2, startByte: 165, endByte: 166, byteLength: 1, kind: "malformed", decodeError });
-    } else {
+    } else if (!paddingNonZero) {
       let off = 166;
       let extCount = 0;
       let terminalError = false;
@@ -999,6 +1015,12 @@ export function buildTlvByteOffsetTable(rawBytes, ownerProgram) {
         }
         if (!entryErr && seenTypes.has(typeId)) {
           entryErr = `Duplicate TLV extension typeId=${typeId} (${extName}) — shadowing rejected fail-closed`;
+        }
+        if (!entryErr) {
+          const decodedExt = decodeTlvExtension(typeId, u8.subarray(off, end), mintAddress);
+          if (decodedExt && decodedExt.decodeError) {
+            entryErr = decodedExt.decodeError;
+          }
         }
         seenTypes.add(typeId);
         if (entryErr && !decodeError) decodeError = entryErr;

@@ -8,7 +8,7 @@ import { decodeBase64Strict } from "./core/bytes.js";
 import { isValidSolanaAddress } from "./core/base58.js";
 import { decodeExtraAccountMetaList as decodeExtraAccountMetaListCore } from "./core/mint-decoder.js";
 import { VERIFIED_PROTOCOL_REGISTRY } from "./core/program-ids.js";
-import { isOnEd25519Curve } from "./ed25519-curve.js";
+import { isOnEd25519CurveSolana } from "./ed25519-curve.js";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "./presets.js";
 
 export { VERIFIED_PROTOCOL_REGISTRY };
@@ -52,31 +52,40 @@ function decodeAccountTlvExtension(typeId, payload) {
   const name = ACCOUNT_EXTENSION_NAMES[typeId] || `UnknownAccountExtension(${typeId})`;
   const ext = { typeId, name, byteLength: payload.length, data: {} };
   switch (typeId) {
-    case 2: // TransferFeeAmount (8B)
-      if (payload.length >= 8) ext.data = { withheldAmountRaw: payload.readBigUInt64LE(0).toString() };
+    case 2: // TransferFeeAmount (exact 8B)
+      if (payload.length !== 8) throw new Error(`Malformed Token-2022 account TLV: TransferFeeAmount payload (${payload.length}B != 8B)`);
+      ext.data = { withheldAmountRaw: payload.readBigUInt64LE(0).toString() };
       break;
-    case 5: // ConfidentialTransferAccount
+    case 5: // ConfidentialTransferAccount (>=64B)
+      if (payload.length < 64) throw new Error(`Malformed Token-2022 account TLV: ConfidentialTransferAccount payload too short (${payload.length}B)`);
       ext.data = { rawByteLength: payload.length };
       break;
-    case 7: // ImmutableOwner (0B)
+    case 7: // ImmutableOwner (exact 0B)
+      if (payload.length !== 0) throw new Error(`Malformed Token-2022 account TLV: ImmutableOwner payload (${payload.length}B != 0B)`);
       ext.data = { immutableOwner: true };
       break;
-    case 8: // MemoTransfer (1B)
-      if (payload.length >= 1) ext.data = { requireIncomingTransferMemos: payload.readUInt8(0) === 1 };
+    case 8: // MemoTransfer (exact 1B bool)
+      if (payload.length !== 1 || payload.readUInt8(0) > 1) throw new Error(`Malformed Token-2022 account TLV: MemoTransfer payload (${payload.length}B)`);
+      ext.data = { requireIncomingTransferMemos: payload.readUInt8(0) === 1 };
       break;
-    case 11: // CpiGuard (1B)
-      if (payload.length >= 1) ext.data = { lockCpi: payload.readUInt8(0) === 1 };
+    case 11: // CpiGuard (exact 1B bool)
+      if (payload.length !== 1 || payload.readUInt8(0) > 1) throw new Error(`Malformed Token-2022 account TLV: CpiGuard payload (${payload.length}B)`);
+      ext.data = { lockCpi: payload.readUInt8(0) === 1 };
       break;
-    case 13: // NonTransferableAccount (0B)
+    case 13: // NonTransferableAccount (exact 0B)
+      if (payload.length !== 0) throw new Error(`Malformed Token-2022 account TLV: NonTransferableAccount payload (${payload.length}B != 0B)`);
       ext.data = { nonTransferable: true };
       break;
-    case 15: // TransferHookAccount (1B)
-      if (payload.length >= 1) ext.data = { transferring: payload.readUInt8(0) === 1 };
+    case 15: // TransferHookAccount (exact 1B bool)
+      if (payload.length !== 1 || payload.readUInt8(0) > 1) throw new Error(`Malformed Token-2022 account TLV: TransferHookAccount payload (${payload.length}B)`);
+      ext.data = { transferring: payload.readUInt8(0) === 1 };
       break;
-    case 17: // ConfidentialTransferFeeAmount
+    case 17: // ConfidentialTransferFeeAmount (>=32B)
+      if (payload.length < 32) throw new Error(`Malformed Token-2022 account TLV: ConfidentialTransferFeeAmount payload too short (${payload.length}B)`);
       ext.data = { rawByteLength: payload.length };
       break;
-    case 27: // PausableAccount (0B)
+    case 27: // PausableAccount (exact 0B)
+      if (payload.length !== 0) throw new Error(`Malformed Token-2022 account TLV: PausableAccount payload (${payload.length}B != 0B)`);
       ext.data = { pausable: true };
       break;
     default:
@@ -144,6 +153,7 @@ export function decodeTokenAccount(address, base64Data, ownerProgram = TOKEN_PRO
     }
     let offset = 166;
     const MAX_ACCOUNT_TLVS = 32;
+    const seenTypes = new Set();
     while (offset + 4 <= buf.length) {
       const typeId = buf.readUInt16LE(offset);
       const length = buf.readUInt16LE(offset + 2);
@@ -159,6 +169,10 @@ export function decodeTokenAccount(address, base64Data, ownerProgram = TOKEN_PRO
         }
         break;
       }
+      if (seenTypes.has(typeId)) {
+        throw new Error(`Malformed Token-2022 account TLV: duplicate extension type ${typeId}`);
+      }
+      seenTypes.add(typeId);
       if (extensions.length >= MAX_ACCOUNT_TLVS) {
         throw new Error(`Token-2022 account TLV count exceeds ${MAX_ACCOUNT_TLVS}-extension safety cap`);
       }
@@ -211,19 +225,135 @@ export function decodeTokenAccount(address, base64Data, ownerProgram = TOKEN_PRO
 const DIRECT_PDA_CREATE_TYPES = new Set(["createAccount"]);
 const TOKEN_INIT_TYPES = new Set(["initializeAccount", "initializeAccount2", "initializeAccount3"]);
 
+// LP-03: Vesting/escrow programs that support cancelable streams require decoded/verified non-cancelable lock terms!
+export const LOCK_TERMS_REQUIRED_PROGRAMS = new Set([
+  "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m", // Streamflow
+  "LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn"  // Jupiter Lock
+]);
+
 export function isCancelableOrRevocableHolder(h) {
   if (!h || typeof h !== "object") return false;
-  return Boolean(
+  if (
     h.cancelable === true ||
     h.cancellable === true ||
+    h.is_cancelable === true ||
+    h.isCancelable === true ||
+    h.can_cancel === true ||
+    h.pausable === true ||
     h.revocable === true ||
     h.cancelableBySender === true ||
+    h.cancelable_by_sender === true ||
     h.cancelableByRecipient === true ||
+    h.cancelable_by_recipient === true ||
     h.withdrawable === true ||
-    h.mutable === true ||
-    Boolean(h.cancelAuthority) ||
-    Boolean(h.withdrawAuthority)
-  );
+    h.mutable === true
+  ) {
+    return true;
+  }
+  for (const cand of [
+    h.cancelAuthority, h.cancel_authority,
+    h.withdrawAuthority, h.withdraw_authority,
+    h.lockAuthority, h.lock_authority
+  ]) {
+    if (typeof cand === "string") {
+      const t = cand.trim();
+      if (t && t !== SYSTEM_PROGRAM_ID && t !== "1nc1nerator11111111111111111111111111111111") return true;
+    }
+  }
+  return false;
+}
+
+function isExpiredHolderLock(obj, nowSec) {
+  if (!obj || typeof obj !== "object") return false;
+  const raw = obj.unlockTs ?? obj.unlock_ts ?? obj.unlockTime ?? obj.unlock_time ?? obj.unlockDate ?? obj.unlock_date ?? obj.endTime ?? obj.end_time ?? obj.expiresAt ?? obj.expires_at ?? null;
+  if (raw === null || raw === undefined || raw === "") return false;
+  if (typeof raw === "boolean") return true;
+  const n = typeof raw === "number" ? raw : (/^\d+(?:\.\d+)?$/.test(String(raw).trim()) ? Number(String(raw).trim()) : Date.parse(String(raw).trim()));
+  if (!Number.isFinite(n) || n <= 0) return true;
+  const sec = n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+  return sec <= nowSec;
+}
+
+export function hasVerifiedNonCancelableLockTerms(h, nowUnixSec = null) {
+  if (!h || typeof h !== "object") return false;
+  if (h.lockTermsVerified === false) return false;
+  if (isCancelableOrRevocableHolder(h)) return false;
+  const lt = h.lockTerms && typeof h.lockTerms === "object" ? h.lockTerms : h;
+  if (lt.lockTermsVerified === false) return false;
+  if (isCancelableOrRevocableHolder(lt)) return false;
+  const proofObj = (lt.lockProof && typeof lt.lockProof === "object" && !Array.isArray(lt.lockProof))
+    ? lt.lockProof
+    : ((h.lockProof && typeof h.lockProof === "object" && !Array.isArray(h.lockProof)) ? h.lockProof : lt);
+  if (proofObj && isCancelableOrRevocableHolder(proofObj)) return false;
+  const nowSec = typeof nowUnixSec === "number" && Number.isFinite(nowUnixSec) && nowUnixSec > 0 ? Math.floor(nowUnixSec) : Math.floor(Date.now() / 1000);
+  if (isExpiredHolderLock(h, nowSec) || isExpiredHolderLock(lt, nowSec) || isExpiredHolderLock(proofObj, nowSec)) return false;
+  const pid = String(proofObj?.programId || proofObj?.lockerProgram || lt.programId || h.pdaControllerProgram || "").trim();
+  if (!pid || !LOCK_TERMS_REQUIRED_PROGRAMS.has(pid)) return false;
+  const escrow = String(proofObj?.escrowAccount || proofObj?.streamAccount || proofObj?.vaultAccount || lt.escrowAccount || lt.streamAccount || "").trim();
+  if (!escrow || escrow === SYSTEM_PROGRAM_ID || !isValidSolanaAddress(escrow)) return false;
+  const senderFalse = proofObj?.cancelableBySender === false || proofObj?.cancelable_by_sender === false || lt.cancelableBySender === false || lt.cancelable_by_sender === false;
+  const recipientFalse = proofObj?.cancelableByRecipient === false || proofObj?.cancelable_by_recipient === false || lt.cancelableByRecipient === false || lt.cancelable_by_recipient === false;
+  return Boolean(proofObj?.nonCancelable === true || (senderFalse && recipientFalse));
+}
+
+/**
+ * Decode Streamflow Timelock/Vesting on-chain Contract metadata account bytes.
+ * Verifies magic/version/layout and extracts cancelable_by_sender, cancelable_by_recipient, end_time, escrow_tokens, mint, and withdrawn_amount.
+ */
+export function decodeStreamflowStreamAccount(base64OrBuf) {
+  if (!base64OrBuf) return null;
+  let buf;
+  try {
+    buf = Buffer.isBuffer(base64OrBuf)
+      ? base64OrBuf
+      : (base64OrBuf instanceof Uint8Array ? Buffer.from(base64OrBuf.buffer, base64OrBuf.byteOffset, base64OrBuf.byteLength) : Buffer.from(decodeBase64Strict(String(base64OrBuf), { maxBytes: 16384 })));
+  } catch {
+    return null;
+  }
+  if (buf.length < 463) return null;
+  const magic = buf.readBigUInt64LE(0);
+  if (magic === 0n) return null;
+  const version = buf.readUInt8(8);
+  const createdAt = Number(buf.readBigUInt64LE(9));
+  const withdrawnAmountRaw = buf.readBigUInt64LE(17).toString();
+  const canceledAt = Number(buf.readBigUInt64LE(25));
+  const endTime = Number(buf.readBigUInt64LE(33));
+  const sender = encodeBase58(buf.subarray(49, 81));
+  const recipient = encodeBase58(buf.subarray(113, 145));
+  const mint = encodeBase58(buf.subarray(177, 209));
+  const escrowTokens = encodeBase58(buf.subarray(209, 241));
+  const startTime = Number(buf.readBigUInt64LE(409));
+  const netAmountDepositedRaw = buf.readBigUInt64LE(417).toString();
+  const cliff = Number(buf.readBigUInt64LE(441));
+  const cancelableBySenderByte = buf.readUInt8(457);
+  const cancelableByRecipientByte = buf.readUInt8(458);
+  const transferableBySenderByte = buf.readUInt8(460);
+  const transferableByRecipientByte = buf.readUInt8(461);
+  if (cancelableBySenderByte > 1 || cancelableByRecipientByte > 1 || transferableBySenderByte > 1 || transferableByRecipientByte > 1) {
+    return null;
+  }
+  const cancelableBySender = cancelableBySenderByte === 1;
+  const cancelableByRecipient = cancelableByRecipientByte === 1;
+  return {
+    magic: magic.toString(),
+    version,
+    createdAt,
+    startTime,
+    endTime,
+    cliff,
+    canceledAt,
+    sender,
+    recipient,
+    mint,
+    escrowTokens,
+    netAmountDepositedRaw,
+    withdrawnAmountRaw,
+    cancelableBySender,
+    cancelableByRecipient,
+    transferableBySender: transferableBySenderByte === 1,
+    transferableByRecipient: transferableByRecipientByte === 1,
+    nonCancelable: !cancelableBySender && !cancelableByRecipient && canceledAt === 0
+  };
 }
 
 export function extractVerifiedProtocolFromTx(tx, targetPda) {
@@ -231,7 +361,7 @@ export function extractVerifiedProtocolFromTx(tx, targetPda) {
   if (!tx.meta || tx.meta.err !== null) return null;
   if (typeof targetPda !== "string" || !isValidSolanaAddress(targetPda)) return null;
   try {
-    if (isOnEd25519Curve(targetPda)) return null;
+    if (isOnEd25519CurveSolana(targetPda)) return null;
   } catch {
     return null;
   }
@@ -331,13 +461,16 @@ export function extractVerifiedProtocolFromTx(tx, targetPda) {
       programId: pid,
       label: VERIFIED_PROTOCOL_REGISTRY.defiPrograms[pid],
       category: "defi",
-      instructionIndex: idx
+      instructionIndex: idx,
+      requiresLockTermsVerification: LOCK_TERMS_REQUIRED_PROGRAMS.has(pid),
+      lockTermsVerified: false,
+      instructionAccounts: topAccounts
     };
   }
   return null;
 }
 
-export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = null, verifiedInitProgramId = null } = {}) {
+export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = null, verifiedInitProgramId = null, lockTerms = null } = {}) {
   if (!owner || typeof owner !== "string") {
     return {
       ownerType: "unknown",
@@ -360,7 +493,7 @@ export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = n
     };
   }
   const label = typeof knownLabel === "string" ? knownLabel : "";
-  const onCurve = isOnEd25519Curve(owner);
+  const onCurve = isOnEd25519CurveSolana(owner);
 
   if (onCurve) {
     return {
@@ -423,6 +556,8 @@ export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = n
   const labelIsProtocol = !TEAM_EXCLUDE_RE.test(label) && PROTOCOL_LABEL_RE.test(label);
 
   if (signerEntry != null || isKnownDefiProg) {
+    const requiresLockTermsVerification = Boolean(pdaControllerProgram && LOCK_TERMS_REQUIRED_PROGRAMS.has(pdaControllerProgram));
+    const lockTermsVerified = requiresLockTermsVerification ? hasVerifiedNonCancelableLockTerms(lockTerms) : true;
     return {
       ownerType: "verified-protocol-pda",
       ownerOnCurve: false,
@@ -430,7 +565,10 @@ export function classifyHolderOwner({ owner, knownLabel = null, ownerAccount = n
       pdaControllerProgram,
       pdaControllerLabel:
         signerEntry?.label ?? (isKnownDefiProg ? VERIFIED_PROTOCOL_REGISTRY.defiPrograms[pdaControllerProgram] : null),
-      isKnownProtocolOrExchange: true
+      requiresLockTermsVerification,
+      lockTermsVerified,
+      ...(lockTerms && typeof lockTerms === "object" ? { lockTerms } : {}),
+      isKnownProtocolOrExchange: !requiresLockTermsVerification || lockTermsVerified
     };
   }
 
@@ -480,11 +618,17 @@ export function isRegistryVerifiedProtocolPda(holder) {
   const firstAddr = cands[0];
   for (const a of cands) {
     if (typeof a !== "string" || !isValidSolanaAddress(a)) return false;
-    if (isOnEd25519Curve(a)) return false;
+    if (isOnEd25519CurveSolana(a)) return false;
   }
   if (holder.owner && holder.wallet && holder.owner !== holder.wallet) return false;
   const prog = holder.pdaControllerProgram || null;
-  if (prog && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, prog)) return true;
+  if (prog && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, prog)) {
+    // LP-03: Streamflow / Jupiter Lock initialization alone is NOT proof of non-cancelable lock terms!
+    if (LOCK_TERMS_REQUIRED_PROGRAMS.has(prog) && !hasVerifiedNonCancelableLockTerms(holder)) {
+      return false;
+    }
+    return true;
+  }
   if (Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, firstAddr)) return true;
   return false;
 }

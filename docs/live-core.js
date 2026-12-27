@@ -1,6 +1,6 @@
 // GENERATED FILE — DO NOT HAND-EDIT.
 // Source: src/core/*.js | Generator: scripts/build-live-core.mjs
-// CORE_SOURCE_SHA256: f37f356d1b3f038c4608c3c52ee39f4dafbada71e608a48d5a2da8bcc1f01bca
+// CORE_SOURCE_SHA256: 138d0e26e6c300f53343acf7d1a5e38d9ef50444d78fae504b56af28cf3a07dd
 (function (root) {
   "use strict";
 function __createSolScopeCore() {
@@ -18,7 +18,7 @@ function __createSolScopeCore() {
   __mods["./version.js"] = function(__require, __exports) {
 // Single source of truth for SolScope package version and metadata.
 
-const VERSION = "2.3.1";
+const VERSION = "2.3.2";
 const INFORMATION_URI = "https://github.com/newgodev/solscope";
 
 __exports.VERSION = VERSION;
@@ -535,7 +535,7 @@ function isValidSolanaAddress(address) {
   if (/\s/.test(address)) return false;
   try {
     const decoded = decodeBase58(address);
-    return decoded.length === 32;
+    return decoded.length === 32 && encodeBase58(decoded) === address;
   } catch {
     return false;
   }
@@ -1287,7 +1287,9 @@ const KNOWN_CANONICAL_VERIFIED = new Set([
 const PINNED_LST_MINT_PROFILES = Object.freeze({
   J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn: Object.freeze({ symbol: "JitoSOL", mintAuthorities: Object.freeze(["6iQKfEyhr3bZMotVkW6beNZz5CPAkiwvgV2CTje9pVSS"]) }),
   mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So: Object.freeze({ symbol: "mSOL", mintAuthorities: Object.freeze(["3JLPCS1qM2zRw3Dp6V4hZnYHd4toMNPkNesXdX9tg6KM"]) }),
-  bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1: Object.freeze({ symbol: "bSOL", mintAuthorities: Object.freeze(["6WecYymEARvjG5ZyqkrVQ6YkhPfujNzWpSPwNKXHCbV2"]) })
+  bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1: Object.freeze({ symbol: "bSOL", mintAuthorities: Object.freeze(["6WecYymEARvjG5ZyqkrVQ6YkhPfujNzWpSPwNKXHCbV2"]) }),
+  jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v: Object.freeze({ symbol: "jupSOL", mintAuthorities: Object.freeze(["EMjuABxELpYWYEwjkKmQKBNCwdaFAy4QYAs6W9bDQDNw"]) }),
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm": Object.freeze({ symbol: "INF", mintAuthorities: Object.freeze(["AYhux5gJzCoeoc1PoJ1VxwPDe22RwcvpHviLDD1oCGvW"]) })
 });
 
 const MAJOR_QUOTE_MINTS = new Set([
@@ -1785,7 +1787,7 @@ function matchesRwaIssuerProfile(mintInfo) {
     if (!checkAuthoritiesAllowed([summary.scaledUiAmount?.authority, ...scaledExts.map((e) => e?.data?.authority)], profile.scaledUiAuthorities)) continue;
     if (!checkAuthoritiesAllowed([summary.transferHookAuthority, ...hookExts.map((e) => e?.data?.authority)], profile.adminAuthorities)) continue;
     if (!checkAuthoritiesAllowed([summary.confidentialTransfer?.authority, summary.confidentialTransfer?.feeAuthority, ...confMintExts.map((e) => e?.data?.authority), ...confFeeExts.map((e) => e?.data?.authority)], profile.adminAuthorities)) continue;
-    if (!checkAuthoritiesAllowed([summary.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], profile.adminAuthorities)) continue;
+    if (!checkAuthoritiesAllowed([summary.metadataPointer?.authority, summary.inlineMetadata?.updateAuthority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], profile.adminAuthorities)) continue;
     return profile;
   }
   return null;
@@ -1857,7 +1859,7 @@ function classifyRegulatedIssuer(mintInfo, { jupiterMeta = null } = {}) {
       !checkAuthoritiesAllowed([ext.transferHookAuthority, ...hookExts.map((e) => e?.data?.authority)], stableProf.adminAuthorities) ||
       !checkAuthoritiesAllowed([ext.transferFeeConfigAuthority, ...feeExts.map((e) => e?.data?.transferFeeConfigAuthority)], stableProf.adminAuthorities) ||
       !checkAuthoritiesAllowed([ext.withdrawWithheldAuthority, ...feeExts.map((e) => e?.data?.withdrawWithheldAuthority)], stableProf.adminAuthorities) ||
-      !checkAuthoritiesAllowed([ext.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], stableProf.adminAuthorities) ||
+      !checkAuthoritiesAllowed([ext.metadataPointer?.authority, ext.inlineMetadata?.updateAuthority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], stableProf.adminAuthorities) ||
       !checkAuthoritiesAllowed([ext.confidentialTransfer?.authority, ...confMintExts.map((e) => e?.data?.authority)], stableProf.adminAuthorities) ||
       !checkAuthoritiesAllowed([ext.confidentialTransfer?.feeAuthority, ...confFeeExts.map((e) => e?.data?.authority)], stableProf.adminAuthorities)
     )
@@ -1923,7 +1925,7 @@ function classifyRegulatedIssuer(mintInfo, { jupiterMeta = null } = {}) {
     !checkAuthoritiesAllowed([ext.scaledUiAmount?.authority, ...scaledExts.map((e) => e?.data?.authority)], backed.scaledUiAuthorities) ||
     !checkAuthoritiesAllowed([ext.transferHookAuthority, ...hookExts.map((e) => e?.data?.authority)], backed.adminAuthorities) ||
     !checkAuthoritiesAllowed([ext.confidentialTransfer?.authority, ext.confidentialTransfer?.feeAuthority, ...confMintExts.map((e) => e?.data?.authority), ...confFeeExts.map((e) => e?.data?.authority)], backed.adminAuthorities) ||
-    !checkAuthoritiesAllowed([ext.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], backed.adminAuthorities)
+    !checkAuthoritiesAllowed([ext.metadataPointer?.authority, ext.inlineMetadata?.updateAuthority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], backed.adminAuthorities)
   );
   const hasHostileRwaViolation = Boolean(
     isPinnedRwa && (
@@ -2519,11 +2521,12 @@ function decodeTlvExtension(typeId, payload, mintAddress = null) {
                 addMetaErr = `Trailing non-zero bytes after TokenMetadata additional_metadata (${payload.length - curOff}B)`;
               }
             }
-          } else if (!borshTruncated && u.nextOffset < payload.length && hasNonZeroByte(payload, u.nextOffset, payload.length)) {
+          } else if (!borshTruncated) {
             borshTruncated = true;
+            addMetaErr = `Truncated TokenMetadata payload: missing mandatory 4-byte additional_metadata Vec length (${payload.length - u.nextOffset}B remain after uri)`;
           }
           if (borshTruncated) {
-            base.decodeError = `Truncated Borsh string inside TokenMetadata (${payload.length}B)`;
+            base.decodeError = addMetaErr || `Truncated Borsh string inside TokenMetadata (${payload.length}B)`;
           } else if (addMetaErr) {
             base.decodeError = addMetaErr;
           } else if (mintAddress && mintAddress !== "UnknownMint11111111111111111111111111111111" && mint !== mintAddress) {
@@ -2742,6 +2745,13 @@ function decodeMintBytes(mintAddress, bytesInput, ownerProgram, opts = {}) {
         name: "OversizedMintAccount",
         rawLength: totalBytes,
         decodeError: `Token-2022 mint account (${totalBytes}B) exceeds ${MAX_MINT_ACCOUNT_BYTES}B safety cap (DoS rejected fail-closed)`
+      });
+    } else if (hasNonZeroByte(u8, 82, 165)) {
+      extensions.push({
+        typeId: -8,
+        name: "NonZeroPadding",
+        rawLength: 83,
+        decodeError: "Invalid Token-2022 mint account: non-zero byte(s) in mandatory zero-padding region (bytes 82..164)"
       });
     } else {
       let offset = 166;
@@ -2981,7 +2991,8 @@ function decodeMintBytes(mintAddress, bytesInput, ownerProgram, opts = {}) {
         ? {
             name: metaExt.data.name,
             symbol: metaExt.data.symbol,
-            uri: metaExt.data.uri
+            uri: metaExt.data.uri,
+            updateAuthority: metaExt.data.updateAuthority ?? null
           }
         : null
     }
@@ -2996,7 +3007,7 @@ function decodeMintAccount(mintAddress, base64OrBytes, ownerProgram, opts = {}) 
  * Pure TLV byte-offset table builder shared by Node audit-bundle and Browser X-Ray visualizer.
  * Checks zero-terminator BEFORE MAX_MINT_TLV_EXTENSIONS cap identically to decodeMintBytes.
  */
-function buildTlvByteOffsetTable(rawBytes, ownerProgram) {
+function buildTlvByteOffsetTable(rawBytes, ownerProgram, mintAddress = null) {
   let u8;
   let totalBytes;
   let decodeError = null;
@@ -3082,12 +3093,19 @@ function buildTlvByteOffsetTable(rawBytes, ownerProgram) {
     decodeError = "Invalid Token-2022 mint length (355B matches Multisig::LEN, rejected by spl-token-2022)";
     regions.push({ name: "MultisigAccount", typeId: -7, startByte: 82, endByte: totalBytes, byteLength: totalBytes - 82, kind: "malformed", decodeError });
   } else if (isToken2022 && totalBytes > 165) {
-    regions.push({ name: "Padding", typeId: null, startByte: 82, endByte: 165, byteLength: 83, kind: "padding" });
+    const paddingNonZero = hasNonZeroByte(u8, 82, Math.min(165, u8.length));
+    if (paddingNonZero) {
+      const padErr = "Invalid Token-2022 mint account: non-zero byte(s) in mandatory zero-padding region (bytes 82..164)";
+      if (!decodeError) decodeError = padErr;
+      regions.push({ name: "NonZeroPadding", typeId: -8, startByte: 82, endByte: 165, byteLength: 83, kind: "malformed", decodeError: padErr });
+    } else {
+      regions.push({ name: "Padding", typeId: null, startByte: 82, endByte: 165, byteLength: 83, kind: "padding" });
+    }
     regions.push({ name: "AccountType", typeId: null, startByte: 165, endByte: 166, byteLength: 1, kind: "account-type", value: u8[165] });
     if (u8[165] !== 1) {
       decodeError = `Invalid Token-2022 mint accountType=${u8[165]} (expected 1 = Mint)`;
       regions.push({ name: "AccountType", typeId: -2, startByte: 165, endByte: 166, byteLength: 1, kind: "malformed", decodeError });
-    } else {
+    } else if (!paddingNonZero) {
       let off = 166;
       let extCount = 0;
       let terminalError = false;
@@ -3119,6 +3137,12 @@ function buildTlvByteOffsetTable(rawBytes, ownerProgram) {
         }
         if (!entryErr && seenTypes.has(typeId)) {
           entryErr = `Duplicate TLV extension typeId=${typeId} (${extName}) — shadowing rejected fail-closed`;
+        }
+        if (!entryErr) {
+          const decodedExt = decodeTlvExtension(typeId, u8.subarray(off, end), mintAddress);
+          if (decodedExt && decodedExt.decodeError) {
+            entryErr = decodedExt.decodeError;
+          }
         }
         seenTypes.add(typeId);
         if (entryErr && !decodeError) decodeError = entryErr;
@@ -3367,9 +3391,11 @@ __exports.EXTENSION_NAMES = EXTENSION_NAMES;
 // Implements R-05, R-20 (live LP acquisition & pool decoders), R-23 (monotonic unlocked-share scoring),
 // and R-35 (fail-closed cancelable/expired lock verification).
 
-const { encodeBase58 } = __require("./base58.js");
+const { encodeBase58, isValidSolanaAddress } = __require("./base58.js");
 const { toBigIntAmount } = __require("./bigint-math.js");
 const { decodeBase64 } = __require("./bytes.js");
+const { isOnEd25519CurveSolana } = __require("./ed25519-curve.js");
+const { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } = __require("./program-ids.js");
 const { MAJOR_QUOTE_MINTS } = __require("./risk-constants.js");
 
 const INCINERATOR_ADDRESS = "1nc1nerator11111111111111111111111111111111";
@@ -3407,6 +3433,29 @@ const FUNGIBLE_POOL_PROGRAMS = Object.freeze({
 const CLMM_MARKET_TYPE_RE = /(clmm|whirlpool|concentrated|\bwp\b|dlmm|damm_v2|dammv2|lifinity|phoenix|openbook|orderbook)/i;
 const SYSTEM_ID = "11111111111111111111111111111111";
 
+// Canonical Anchor account discriminators (sha256("account:<Name>")[0..8])
+const DISC_POOL_STATE = [247, 237, 227, 245, 215, 195, 222, 70]; // Raydium CPMM & CLMM PoolState
+const DISC_POOL = [241, 154, 109, 4, 17, 177, 109, 188];         // PumpSwap, Meteora AMM v1, Meteora DAMM v2 Pool
+const DISC_WHIRLPOOL = [63, 149, 209, 12, 225, 128, 99, 9];      // Orca Whirlpool
+const DISC_LB_PAIR = [33, 11, 49, 98, 181, 101, 177, 13];        // Meteora DLMM LbPair
+
+function hasDisc(u8, disc) {
+  if (u8.length < disc.length) return false;
+  for (let i = 0; i < disc.length; i++) if (u8[i] !== disc[i]) return false;
+  return true;
+}
+
+function readU64LE(u8, offset) {
+  let v = 0n;
+  for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(u8[offset + i]);
+  return v;
+}
+
+function hasNonZeroSlice(u8, start, end) {
+  for (let i = start; i < end && i < u8.length; i++) if (u8[i] !== 0) return true;
+  return false;
+}
+
 const parseNonNegativeBigIntOrNull = (val) => {
   if (val === null || val === undefined) return null;
   if (typeof val === "bigint") return val >= 0n ? val : null;
@@ -3438,32 +3487,114 @@ const ceilPct = (num, den) => {
  * Decode LP mint pubkey from raw on-chain Solana AMM pool account bytes (zero RPC dependencies).
  */
 function decodePoolLpMint(bytesOrB64, ownerProgram, expectedMint = null) {
-  if (CLMM_POOL_PROGRAMS.has(ownerProgram)) {
-    return { kind: "concentrated-lp", lpMint: null, protocol: "clmm-nft" };
-  }
-  const kind = Object.hasOwn(FUNGIBLE_POOL_PROGRAMS, ownerProgram) ? FUNGIBLE_POOL_PROGRAMS[ownerProgram] : null;
-  if (!kind) return { kind: "unknown", lpMint: null, protocol: null };
   const u8 = (ArrayBuffer.isView(bytesOrB64) && bytesOrB64.BYTES_PER_ELEMENT === 1)
     ? new Uint8Array(bytesOrB64.buffer, bytesOrB64.byteOffset, bytesOrB64.byteLength)
     : (typeof bytesOrB64 === "string" ? decodeBase64(bytesOrB64) : new Uint8Array(0));
 
-  let mintAOff = -1, mintBOff = -1, lpOff = -1, minLen = 0;
-  if (kind === "raydium-amm-v4") { minLen = 496; mintAOff = 400; mintBOff = 432; lpOff = 464; }
-  else if (kind === "raydium-cpmm") { minLen = 232; lpOff = 136; mintAOff = 168; mintBOff = 200; }
-  else if (kind === "pumpswap") { minLen = 139; mintAOff = 43; mintBOff = 75; lpOff = 107; }
-  else if (kind === "meteora-amm-v1") { minLen = 104; lpOff = 8; mintAOff = 40; mintBOff = 72; }
+  if (CLMM_POOL_PROGRAMS.has(ownerProgram)) {
+    if (ownerProgram === "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc") {
+      if (u8.length < 653) return { kind: "unknown", lpMint: null, protocol: "orca-whirlpool", error: "truncated_pool_state" };
+      if (!hasDisc(u8, DISC_WHIRLPOOL)) return { kind: "unknown", lpMint: null, protocol: "orca-whirlpool", error: "invalid_discriminator" };
+      const mintA = encodeBase58(u8.subarray(101, 133));
+      const vaultA = encodeBase58(u8.subarray(133, 165));
+      const mintB = encodeBase58(u8.subarray(181, 213));
+      const vaultB = encodeBase58(u8.subarray(213, 245));
+      if (mintA === SYSTEM_ID || mintB === SYSTEM_ID || mintA === mintB || vaultA === SYSTEM_ID || vaultB === SYSTEM_ID || vaultA === vaultB) {
+        return { kind: "unknown", lpMint: null, protocol: "orca-whirlpool", error: "invalid_pool_mints_or_vaults" };
+      }
+      if (expectedMint && mintA !== expectedMint && mintB !== expectedMint) {
+        return { kind: "unknown", lpMint: null, protocol: "orca-whirlpool", error: "mint_mismatch" };
+      }
+      return { kind: "concentrated-lp", lpMint: null, mintA, mintB, protocol: "orca-whirlpool" };
+    }
+    if (ownerProgram === "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK") {
+      if (u8.length < 1544) return { kind: "unknown", lpMint: null, protocol: "raydium-clmm", error: "truncated_pool_state" };
+      if (!hasDisc(u8, DISC_POOL_STATE)) return { kind: "unknown", lpMint: null, protocol: "raydium-clmm", error: "invalid_discriminator" };
+      const mintA = encodeBase58(u8.subarray(73, 105));
+      const mintB = encodeBase58(u8.subarray(105, 137));
+      const vaultA = encodeBase58(u8.subarray(137, 169));
+      const vaultB = encodeBase58(u8.subarray(169, 201));
+      if (mintA === SYSTEM_ID || mintB === SYSTEM_ID || mintA === mintB || vaultA === SYSTEM_ID || vaultB === SYSTEM_ID || vaultA === vaultB) {
+        return { kind: "unknown", lpMint: null, protocol: "raydium-clmm", error: "invalid_pool_mints_or_vaults" };
+      }
+      if (expectedMint && mintA !== expectedMint && mintB !== expectedMint) {
+        return { kind: "unknown", lpMint: null, protocol: "raydium-clmm", error: "mint_mismatch" };
+      }
+      return { kind: "concentrated-lp", lpMint: null, mintA, mintB, protocol: "raydium-clmm" };
+    }
+    if (ownerProgram === "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo") {
+      if (u8.length < 904) return { kind: "unknown", lpMint: null, protocol: "meteora-dlmm", error: "truncated_pool_state" };
+      if (!hasDisc(u8, DISC_LB_PAIR)) return { kind: "unknown", lpMint: null, protocol: "meteora-dlmm", error: "invalid_discriminator" };
+      const mintA = encodeBase58(u8.subarray(88, 120));
+      const mintB = encodeBase58(u8.subarray(120, 152));
+      const vaultA = encodeBase58(u8.subarray(152, 184));
+      const vaultB = encodeBase58(u8.subarray(184, 216));
+      if (mintA === SYSTEM_ID || mintB === SYSTEM_ID || mintA === mintB || vaultA === SYSTEM_ID || vaultB === SYSTEM_ID || vaultA === vaultB) {
+        return { kind: "unknown", lpMint: null, protocol: "meteora-dlmm", error: "invalid_pool_mints_or_vaults" };
+      }
+      if (expectedMint && mintA !== expectedMint && mintB !== expectedMint) {
+        return { kind: "unknown", lpMint: null, protocol: "meteora-dlmm", error: "mint_mismatch" };
+      }
+      return { kind: "concentrated-lp", lpMint: null, mintA, mintB, protocol: "meteora-dlmm" };
+    }
+    if (ownerProgram === "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG") {
+      if (u8.length < 500) return { kind: "unknown", lpMint: null, protocol: "meteora-damm-v2", error: "truncated_pool_state" };
+      if (!hasDisc(u8, DISC_POOL)) return { kind: "unknown", lpMint: null, protocol: "meteora-damm-v2", error: "invalid_discriminator" };
+      return { kind: "concentrated-lp", lpMint: null, protocol: "meteora-damm-v2" };
+    }
+    if (u8.length < 256 || !hasNonZeroSlice(u8, 0, 8) || !hasNonZeroSlice(u8, 8, 128)) {
+      return { kind: "unknown", lpMint: null, protocol: "clmm-nft", error: "invalid_clmm_pool_state" };
+    }
+    return { kind: "concentrated-lp", lpMint: null, protocol: "clmm-nft" };
+  }
 
-  if (u8.length < minLen) return { kind: "unknown", lpMint: null, protocol: kind, error: "truncated_pool_state" };
+  const kind = Object.hasOwn(FUNGIBLE_POOL_PROGRAMS, ownerProgram) ? FUNGIBLE_POOL_PROGRAMS[ownerProgram] : null;
+  if (!kind) return { kind: "unknown", lpMint: null, protocol: null };
+
+  let mintAOff = -1, mintBOff = -1, lpOff = -1, vaultAOff = -1, vaultBOff = -1, minLen = 0, exactLen = 0, disc = null;
+  if (kind === "raydium-amm-v4") {
+    exactLen = 752; minLen = 752; vaultAOff = 336; vaultBOff = 368; mintAOff = 400; mintBOff = 432; lpOff = 464;
+  } else if (kind === "raydium-cpmm") {
+    minLen = 637; disc = DISC_POOL_STATE; vaultAOff = 72; vaultBOff = 104; lpOff = 136; mintAOff = 168; mintBOff = 200;
+  } else if (kind === "pumpswap") {
+    minLen = 211; disc = DISC_POOL; mintAOff = 43; mintBOff = 75; lpOff = 107; vaultAOff = 139; vaultBOff = 171;
+  } else if (kind === "meteora-amm-v1") {
+    minLen = 200; disc = DISC_POOL; lpOff = 8; mintAOff = 40; mintBOff = 72; vaultAOff = 104; vaultBOff = 136;
+  }
+
+  if (u8.length < minLen || (exactLen > 0 && u8.length !== exactLen)) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "truncated_pool_state" };
+  }
+  if (disc && !hasDisc(u8, disc)) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_discriminator" };
+  }
+  if (kind === "raydium-amm-v4") {
+    const status = readU64LE(u8, 0);
+    const nonce = readU64LE(u8, 8);
+    const baseDec = readU64LE(u8, 32);
+    const quoteDec = readU64LE(u8, 40);
+    if (status < 1n || status > 7n || nonce > 255n || baseDec > 18n || quoteDec > 18n) {
+      return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_pool_status" };
+    }
+  }
+  const vaultA = encodeBase58(u8.subarray(vaultAOff, vaultAOff + 32));
+  const vaultB = encodeBase58(u8.subarray(vaultBOff, vaultBOff + 32));
   const mintA = encodeBase58(u8.subarray(mintAOff, mintAOff + 32));
   const mintB = encodeBase58(u8.subarray(mintBOff, mintBOff + 32));
   const lpMint = encodeBase58(u8.subarray(lpOff, lpOff + 32));
+  if (vaultA === SYSTEM_ID || vaultB === SYSTEM_ID || vaultA === vaultB) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_pool_vaults" };
+  }
+  if (mintA === SYSTEM_ID || mintB === SYSTEM_ID || mintA === mintB) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_pool_mints" };
+  }
   if (expectedMint && mintA !== expectedMint && mintB !== expectedMint) {
     return { kind: "unknown", lpMint: null, protocol: kind, error: "mint_mismatch" };
   }
-  if (!lpMint || lpMint === SYSTEM_ID) {
-    return { kind: "concentrated-lp", lpMint: null, protocol: kind };
+  if (!lpMint || lpMint === SYSTEM_ID || lpMint === mintA || lpMint === mintB) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_lp_mint" };
   }
-  return { kind: "fungible-lp", lpMint, mintA, mintB, protocol: kind };
+  return { kind: "fungible-lp", lpMint, mintA, mintB, vaultA, vaultB, protocol: kind };
 }
 
 function normalizeTsSec(raw) {
@@ -3486,6 +3617,109 @@ function normalizeTsSec(raw) {
   return null;
 }
 
+function isValidNonSystemAddress(addr) {
+  return typeof addr === "string" && addr.length >= 32 && addr !== SYSTEM_ID && isValidSolanaAddress(addr);
+}
+
+function isCancelableOrRevocableObj(obj) {
+  if (!obj || typeof obj !== "object") return false;
+  if (
+    obj.cancelable === true ||
+    obj.cancellable === true ||
+    obj.is_cancelable === true ||
+    obj.isCancelable === true ||
+    obj.revocable === true ||
+    obj.can_cancel === true ||
+    obj.pausable === true ||
+    obj.cancelableBySender === true ||
+    obj.cancelable_by_sender === true ||
+    obj.cancelableByRecipient === true ||
+    obj.cancelable_by_recipient === true ||
+    obj.withdrawable === true ||
+    obj.mutable === true
+  ) {
+    return true;
+  }
+  for (const authCandidate of [
+    obj.cancelAuthority, obj.cancel_authority,
+    obj.withdrawAuthority, obj.withdraw_authority,
+    obj.lockAuthority, obj.lock_authority
+  ]) {
+    if (typeof authCandidate === "string") {
+      const trimmed = authCandidate.trim();
+      if (trimmed && trimmed !== INCINERATOR_ADDRESS && trimmed !== SYSTEM_ID) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isOnCurveEoaOwner(owner, ownerOnCurveFlag) {
+  if (!owner) return false;
+  if (Object.hasOwn(KNOWN_LP_LOCKER_META, owner) || owner === INCINERATOR_ADDRESS) return false;
+  if (ownerOnCurveFlag === true) return true;
+  return isValidSolanaAddress(owner) && isOnEd25519CurveSolana(owner);
+}
+
+function validatePositionCustodyProof(proof, { nowSec = null, minLockSeconds = 0, requireVerifiedLockState = true } = {}) {
+  if (!proof || typeof proof !== "object" || Array.isArray(proof)) {
+    return { ok: false, sanitizedProof: null };
+  }
+  if (isCancelableOrRevocableObj(proof)) {
+    return { ok: false, sanitizedProof: null };
+  }
+  const proofPid = String(proof.programId || proof.lockerProgram || "").trim();
+  const suppliedAddrs = [proof.escrowAccount, proof.positionAccount, proof.vaultAccount, proof.positionMint]
+    .filter((v) => v !== undefined && v !== null && String(v).trim().length > 0)
+    .map((v) => String(v).trim());
+  if (suppliedAddrs.length === 0 || suppliedAddrs.some((addr) => !isValidNonSystemAddress(addr))) {
+    return { ok: false, sanitizedProof: null };
+  }
+  const proofEscrow = suppliedAddrs[0];
+  if (proof.owner && isOnCurveEoaOwner(String(proof.owner).trim(), proof.ownerOnCurve)) {
+    return { ok: false, sanitizedProof: null };
+  }
+  const now = normalizeTsSec(nowSec) ?? Math.floor(Date.now() / 1000);
+  const rawUnlock = proof.unlockTs ?? proof.unlock_ts ?? proof.unlockTime ?? proof.unlock_time ?? proof.unlockDate ?? proof.unlock_date ?? proof.endTime ?? proof.end_time ?? proof.expiresAt ?? proof.expires_at ?? null;
+  if (rawUnlock !== null && rawUnlock !== undefined && rawUnlock !== "") {
+    const unlockSec = normalizeTsSec(rawUnlock);
+    if (unlockSec === null || unlockSec <= now) {
+      return { ok: false, sanitizedProof: null };
+    }
+    if (minLockSeconds > 0 && unlockSec < now + minLockSeconds) {
+      return { ok: false, sanitizedProof: null };
+    }
+  }
+  if (proofPid === INCINERATOR_ADDRESS) {
+    return {
+      ok: true,
+      sanitizedProof: { programId: proofPid, escrowAccount: proofEscrow, nonCancelable: true }
+    };
+  }
+  if (proofPid && Object.hasOwn(KNOWN_LP_LOCKER_META, proofPid)) {
+    const lockerInfo = KNOWN_LP_LOCKER_META[proofPid];
+    const senderFalse = proof.cancelableBySender === false || proof.cancelable_by_sender === false;
+    const recipientFalse = proof.cancelableByRecipient === false || proof.cancelable_by_recipient === false;
+    const normalizedProof = {
+      ...proof,
+      programId: proofPid,
+      escrowAccount: proofEscrow,
+      nonCancelable: proof.nonCancelable === true || (senderFalse && recipientFalse) || lockerInfo.permanentPrincipal === true
+    };
+    const pt = evaluateLockAccountTerms({
+      ...proof,
+      address: proofEscrow,
+      ownerProgram: proofPid,
+      lockProof: normalizedProof
+    }, { nowSec: now, minLockSeconds, requireVerifiedLockState });
+    if (pt.qualified) {
+      return { ok: true, sanitizedProof: normalizedProof };
+    }
+  }
+  return { ok: false, sanitizedProof: null };
+}
+
 /**
  * Evaluate whether a lock/escrow account has verified, non-cancelable, non-expired lock terms.
  */
@@ -3494,47 +3728,42 @@ function evaluateLockAccountTerms(acc, { nowSec = null, minLockSeconds = 0, requ
   const reasons = [];
   if (!acc || typeof acc !== "object") return { qualified: false, reasons: ["invalid-account"] };
 
-  if (
-    acc.cancelable === true ||
-    acc.cancellable === true ||
-    acc.revocable === true ||
-    acc.can_cancel === true ||
-    acc.pausable === true ||
-    acc.cancelableBySender === true ||
-    acc.cancelable_by_sender === true ||
-    acc.cancelableByRecipient === true ||
-    acc.cancelable_by_recipient === true ||
-    acc.withdrawable === true ||
-    acc.mutable === true
-  ) {
+  const proofObj = (acc.lockProof && typeof acc.lockProof === "object" && !Array.isArray(acc.lockProof))
+    ? acc.lockProof
+    : ((acc.custodyProof && typeof acc.custodyProof === "object" && !Array.isArray(acc.custodyProof)) ? acc.custodyProof : null);
+
+  if (isCancelableOrRevocableObj(acc) || isCancelableOrRevocableObj(proofObj)) {
     reasons.push("cancelable-lock");
   }
 
-  for (const authCandidate of [
-    acc.cancelAuthority, acc.cancel_authority,
-    acc.withdrawAuthority, acc.withdraw_authority,
-    acc.lockAuthority, acc.lock_authority
-  ]) {
-    if (typeof authCandidate === "string") {
-      const trimmed = authCandidate.trim();
-      if (trimmed && trimmed !== INCINERATOR_ADDRESS && trimmed !== SYSTEM_ID) {
-        reasons.push("cancelable-lock");
-        break;
-      }
-    }
+  const owner = String(acc.owner ?? "").trim();
+  const ownerProg = String(acc.ownerProgram ?? acc.owner_program ?? "").trim();
+  const ctrlProg = String(acc.pdaControllerProgram ?? proofObj?.programId ?? proofObj?.lockerProgram ?? "").trim();
+  const ownerIsKnownLocker = Boolean(owner && Object.hasOwn(KNOWN_LP_LOCKER_META, owner));
+  const ownerProgIsKnownLocker = Boolean(ownerProg && Object.hasOwn(KNOWN_LP_LOCKER_META, ownerProg));
+
+  // Stage-1A BLOCKER 1A + Stage-2A S2A-2a: Reject non-empty invalid owners & on-curve EOA token owners fail-closed!
+  if (owner && !ownerIsKnownLocker && owner !== INCINERATOR_ADDRESS && !isValidNonSystemAddress(owner)) {
+    reasons.push("invalid-owner-not-locker");
+  }
+  if (isOnCurveEoaOwner(owner, acc.ownerOnCurve)) {
+    reasons.push("eoa-owner-not-locker");
   }
 
-  const owner = String(acc.owner ?? "");
-  const ownerProg = String(acc.ownerProgram ?? acc.owner_program ?? "");
-  const lockerMeta = Object.hasOwn(KNOWN_LP_LOCKER_META, owner)
-    ? KNOWN_LP_LOCKER_META[owner]
-    : (Object.hasOwn(KNOWN_LP_LOCKER_META, ownerProg) ? KNOWN_LP_LOCKER_META[ownerProg] : null);
+  const lockerProgramId = ownerIsKnownLocker
+    ? owner
+    : (ownerProgIsKnownLocker
+        ? ownerProg
+        : (Object.hasOwn(KNOWN_LP_LOCKER_META, ctrlProg) ? ctrlProg : null));
+  const lockerMeta = lockerProgramId ? KNOWN_LP_LOCKER_META[lockerProgramId] : null;
 
   if (!lockerMeta) {
     reasons.push("untrusted-locker-program");
+  } else if (ownerProg && ownerProg !== TOKEN_PROGRAM_ID && ownerProg !== TOKEN_2022_PROGRAM_ID && ownerProg !== lockerProgramId) {
+    reasons.push("untrusted-locker-program");
   }
 
-  const rawUnlock = acc.unlockTs ?? acc.unlock_ts ?? acc.unlockTime ?? acc.unlock_time ?? acc.unlockDate ?? acc.unlock_date ?? acc.endTime ?? acc.end_time ?? acc.expiresAt ?? acc.expires_at ?? null;
+  const rawUnlock = acc.unlockTs ?? acc.unlock_ts ?? acc.unlockTime ?? acc.unlock_time ?? acc.unlockDate ?? acc.unlock_date ?? acc.endTime ?? acc.end_time ?? acc.expiresAt ?? acc.expires_at ?? proofObj?.unlockTs ?? proofObj?.unlock_ts ?? proofObj?.unlockTime ?? proofObj?.unlock_time ?? proofObj?.unlockDate ?? proofObj?.unlock_date ?? proofObj?.endTime ?? proofObj?.end_time ?? proofObj?.expiresAt ?? proofObj?.expires_at ?? null;
   const unlockSec = normalizeTsSec(rawUnlock);
   if (rawUnlock !== null && rawUnlock !== undefined && rawUnlock !== "") {
     if (unlockSec === null || unlockSec <= now) {
@@ -3546,12 +3775,31 @@ function evaluateLockAccountTerms(acc, { nowSec = null, minLockSeconds = 0, requ
     reasons.push("unverified-lock-state");
   }
 
-  const stateVerified = acc.lockStateVerified === true || acc.lock_state_verified === true;
+  // LP-07 + Stage-1A BLOCKER 1B: Strict structured custody/lock proof verification (rejects System Program & arbitrary vaultAccount bypasses!)
+  const hasStructuredLockProof = (() => {
+    if (!proofObj) return false;
+    const pid = String(proofObj.programId || proofObj.lockerProgram || "").trim();
+    const escrowCandidates = [proofObj.escrowAccount, proofObj.vaultAccount, proofObj.tokenAccount]
+      .filter((v) => typeof v === "string" && v.trim().length > 0)
+      .map((v) => v.trim());
+    if (!pid || !Object.hasOwn(KNOWN_LP_LOCKER_META, pid)) return false;
+    if (lockerProgramId && pid !== lockerProgramId) return false;
+    if (escrowCandidates.length === 0) return false;
+    if (escrowCandidates.some((addr) => !isValidNonSystemAddress(addr))) return false;
+    const accAddrs = [acc.address, acc.tokenAccount, acc.owner]
+      .filter((a) => typeof a === "string" && a.trim().length > 0)
+      .map((a) => a.trim());
+    if (accAddrs.length === 0 || !escrowCandidates.some((addr) => accAddrs.includes(addr))) return false;
+    const senderFalse = proofObj.cancelableBySender === false || proofObj.cancelable_by_sender === false;
+    const recipientFalse = proofObj.cancelableByRecipient === false || proofObj.cancelable_by_recipient === false;
+    const nonCancelOk = proofObj.nonCancelable === true || (senderFalse && recipientFalse) || (lockerMeta?.permanentPrincipal === true && !isCancelableOrRevocableObj(proofObj));
+    if (!nonCancelOk) return false;
+    return true;
+  })();
   if (
-    requireVerifiedLockState &&
     lockerMeta &&
-    lockerMeta.requiresStateVerification &&
-    !stateVerified
+    ((requireVerifiedLockState && lockerMeta.requiresStateVerification) || (!ownerIsKnownLocker && !ownerProgIsKnownLocker)) &&
+    !hasStructuredLockProof
   ) {
     reasons.push("unverified-lock-state");
   }
@@ -3612,7 +3860,7 @@ const parsePctOrNull = (v) => {
   return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
 };
 
-function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null) {
+function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null, nowUnixSec = null) {
   if (!lpSafety || typeof lpSafety !== "object") return null;
   const parsedUnlocked = parsePctOrNull(lpSafety.unlockedPct);
   const parsedTop1 = parsePctOrNull(lpSafety.top1LpPct);
@@ -3634,7 +3882,14 @@ function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null) {
     const parsedLockedC = parsePctOrNull(lpSafety.lockedPct);
     const parsedSecuredC = parsePctOrNull(lpSafety.securedPct);
     const contradictsZeroSecured = (parsedBurnedC === 0 && parsedLockedC === 0 && parsedSecuredC === 0 && lpSafety.positionCustodyVerified !== true);
-    const custodyVerified = !hasDisqLockers && !contradictsZeroSecured && (lpSafety.positionCustodyVerified === true || lpSafety.status === "clmm-nft-verified");
+    // Stage-2A S2A-1: Never allow untrusted lpSafety.evaluatedAtSec to backdate clock and bypass expired CLMM locks!
+    const effNowSec = normalizeTsSec(nowUnixSec) ?? Math.floor(Date.now() / 1000);
+    const validatedClmm = validatePositionCustodyProof(lpSafety.positionCustodyProof, {
+      nowSec: effNowSec,
+      requireVerifiedLockState: true
+    });
+    const hasValidClmmProof = validatedClmm.ok;
+    const custodyVerified = !hasDisqLockers && !contradictsZeroSecured && hasValidClmmProof && (lpSafety.positionCustodyVerified === true || lpSafety.status === "clmm-nft-verified");
     if (custodyVerified && !hasExplicitUnlocked && !hasExplicitTop) {
       return {
         ...lpSafety,
@@ -3670,7 +3925,8 @@ function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null) {
   ) {
     return {
       ...lpSafety,
-      unlockedPct: 0,
+      status: "unknown",
+      unlockedPct: null,
       top1LpPct: null,
       top3LpPct: null,
       top5LpPct: null,
@@ -3761,25 +4017,21 @@ const evaluateLpSafety = ({
 } = {}) => {
   if (poolArchitecture === "clmm-nft-positions" || poolArchitecture === "position-nft") {
     const t1 = parsePctOrNull(top1PositionPct);
-    let proofOk = true;
-    if (positionCustodyProof !== null && positionCustodyProof !== undefined) {
-      if (!positionCustodyProof || typeof positionCustodyProof !== "object" || !positionCustodyProof.lockerProgram || !Object.hasOwn(KNOWN_LP_LOCKER_META, positionCustodyProof.lockerProgram)) {
-        proofOk = false;
-      } else {
-        const pt = evaluateLockAccountTerms({
-          ...positionCustodyProof,
-          ownerProgram: positionCustodyProof.lockerProgram,
-          lockStateVerified: positionCustodyProof.lockStateVerified === true
-        }, { nowSec: normalizeTsSec(nowUnixSec ?? nowSec) ?? undefined, minLockSeconds, requireVerifiedLockState });
-        proofOk = pt.qualified;
-      }
-    }
+    // LP-06 + Stage-1A BLOCKER 2: Reject bare verifiedPositionCustody:true, System Program, or invalid/cancelable/expired custody proofs!
+    const clmmProofRes = validatePositionCustodyProof(positionCustodyProof, {
+      nowSec: normalizeTsSec(nowUnixSec ?? nowSec) ?? undefined,
+      minLockSeconds,
+      requireVerifiedLockState
+    });
+    const proofOk = clmmProofRes.ok;
+    const sanitizedProof = clmmProofRes.sanitizedProof;
     const custVerified = verifiedPositionCustody === true && proofOk && !(t1 !== null && t1 >= 50);
     const singleDominant = !custVerified && t1 !== null && t1 >= 50;
     return {
       status: custVerified ? "clmm-nft-verified" : "clmm-nft-unverified",
       poolArchitecture: "clmm-nft-positions",
       positionCustodyVerified: custVerified,
+      positionCustodyProof: custVerified ? sanitizedProof : null,
       isFungibleLp: false,
       burnedPct: 0,
       lockedPct: custVerified ? 100 : 0,
@@ -3866,11 +4118,21 @@ const evaluateLpSafety = ({
     observedSupply += amt;
 
     const owner = String(acc.owner ?? "");
-    const ownerProgram = String(acc.ownerProgram ?? "");
+    const ownerProgram = String(acc.ownerProgram ?? acc.owner_program ?? "");
+    const ctrlProgram = String(acc.pdaControllerProgram ?? acc.lockProof?.programId ?? acc.lockProof?.lockerProgram ?? "");
     const isIncinerator = owner === INCINERATOR_ADDRESS;
     const lockerLabel = Object.hasOwn(KNOWN_LP_LOCKERS, owner)
       ? KNOWN_LP_LOCKERS[owner]
-      : (Object.hasOwn(KNOWN_LP_LOCKERS, ownerProgram) ? KNOWN_LP_LOCKERS[ownerProgram] : null);
+      : (Object.hasOwn(KNOWN_LP_LOCKERS, ownerProgram)
+          ? KNOWN_LP_LOCKERS[ownerProgram]
+          : (Object.hasOwn(KNOWN_LP_LOCKERS, ctrlProgram) ? KNOWN_LP_LOCKERS[ctrlProgram] : null));
+    const isSelfOwnedTokenEscrowPda = Boolean(
+      !lockerLabel &&
+      owner &&
+      isValidSolanaAddress(owner) &&
+      !isOnEd25519CurveSolana(owner) &&
+      (ownerProgram === TOKEN_PROGRAM_ID || ownerProgram === TOKEN_2022_PROGRAM_ID)
+    );
 
     if (isIncinerator) {
       incineratorBurned += amt;
@@ -3884,14 +4146,34 @@ const evaluateLpSafety = ({
         usedSet.add(lockerLabel);
         continue;
       }
+      const onlyUnverifiedState = terms.reasons.length > 0 && terms.reasons.every((r) => r === "unverified-lock-state");
       if (terms.reasons.includes("cancelable-lock")) cancelableLocked += amt;
       else if (terms.reasons.includes("expired-lock") || terms.reasons.includes("expiring-soon")) expiredLocked += amt;
       else unverifiedLocked += amt;
       disqualifiedLockers.push({
         locker: lockerLabel,
-        owner: owner || ownerProgram,
+        owner: owner || ownerProgram || ctrlProgram,
         reasons: terms.reasons
       });
+      if (onlyUnverifiedState) {
+        // LP-07: Unverified locker escrow stays unlocked/LIMIT fail-closed without falsely flagging as confirmed EOA deployer-withdrawable BLOCK
+        continue;
+      }
+    } else if (isSelfOwnedTokenEscrowPda) {
+      const hasExplicitCancel = Boolean(
+        acc.cancelable === true || acc.cancellable === true || acc.is_cancelable === true ||
+        acc.cancelableBySender === true || acc.cancelableByRecipient === true ||
+        acc.revocable === true || acc.withdrawable === true || acc.cancelAuthority || acc.withdrawAuthority
+      );
+      if (!hasExplicitCancel) {
+        unverifiedLocked += amt;
+        disqualifiedLockers.push({
+          locker: "Self-owned SPL Token Escrow PDA",
+          owner,
+          reasons: ["unverified-lock-state"]
+        });
+        continue;
+      }
     }
 
     // Unlocked or disqualified LP: aggregate by controller/owner so multi-ATA splits cannot evade concentration checks
@@ -3945,9 +4227,14 @@ const evaluateLpSafety = ({
   const top3Raw = sortedUnlocked.slice(0, 3).reduce((s, v) => s + v, 0n);
   const top5Raw = sortedUnlocked.slice(0, 5).reduce((s, v) => s + v, 0n);
 
-  const top1LpPct = Math.min(unlockedPct, ceilPct(top1Raw, denomSupply));
-  const top3LpPct = Math.min(unlockedPct, ceilPct(top3Raw, denomSupply));
-  const top5LpPct = Math.min(unlockedPct, ceilPct(top5Raw, denomSupply));
+  const unverifiedEscrowOnly = unlockedByOwner.size === 0 && unverifiedLocked > 0n;
+  const top1LpPctVal = Math.min(unlockedPct, ceilPct(top1Raw, denomSupply));
+  const top3LpPctVal = Math.min(unlockedPct, ceilPct(top3Raw, denomSupply));
+  const top5LpPctVal = Math.min(unlockedPct, ceilPct(top5Raw, denomSupply));
+  const top1LpKnown = denomSupply > 0n && list.length > 0 && !unverifiedEscrowOnly;
+  const top1LpPct = top1LpKnown ? Number(top1LpPctVal.toFixed(2)) : null;
+  const top3LpPct = top1LpKnown ? Number(top3LpPctVal.toFixed(2)) : null;
+  const top5LpPct = top1LpKnown ? Number(top5LpPctVal.toFixed(2)) : null;
 
   let status = "unknown";
   if (burnedPct >= 90) status = "burned";
@@ -3958,9 +4245,9 @@ const evaluateLpSafety = ({
   const riskDelta = computeLpRiskDelta({
     status,
     unlockedPct,
-    top1LpPct,
-    top3LpPct,
-    top5LpPct,
+    top1LpPct: top1LpPct ?? 0,
+    top3LpPct: top3LpPct ?? 0,
+    top5LpPct: top5LpPct ?? 0,
     poolLiquidityUsd
   });
 
@@ -3975,9 +4262,11 @@ const evaluateLpSafety = ({
     summary = `${securedPct.toFixed(1)}% LP burned/locked (${unlockedPct.toFixed(1)}% unlocked)`;
     if (lockersUsed.length > 0) summary += ` [${lockersUsed.join(", ")}]`;
   } else if (status === "unlocked") {
-    summary = disqualifiedLockers.length > 0
-      ? `LP tokens withdrawable (${disqualifiedLockers.map((d) => d.reasons.join("/")).join(", ")}; top1 ${top1LpPct.toFixed(1)}%)`
-      : `LP tokens unlocked (${unlockedPct.toFixed(1)}% circulating; top1 ${top1LpPct.toFixed(1)}%)`;
+    summary = unverifiedEscrowOnly
+      ? `LP escrow lock state unverified (${disqualifiedLockers.map((d) => d.locker).join(", ")}; fail-closed LIMIT)`
+      : disqualifiedLockers.length > 0
+        ? `LP tokens withdrawable (${disqualifiedLockers.map((d) => d.reasons.join("/")).join(", ")}; top1 ${(top1LpPct ?? 0).toFixed(1)}%)`
+        : `LP tokens unlocked (${unlockedPct.toFixed(1)}% circulating; top1 ${(top1LpPct ?? 0).toFixed(1)}%)`;
   } else {
     summary = "LP safety could not be determined";
   }
@@ -3998,11 +4287,11 @@ const evaluateLpSafety = ({
     cancelableLockedPct: Number(floorPct(cancelableLocked, denomSupply).toFixed(2)),
     expiredLockedPct: Number(floorPct(expiredLocked, denomSupply).toFixed(2)),
     unverifiedLockedPct: Number(floorPct(unverifiedLocked, denomSupply).toFixed(2)),
-    top1LpPct: Number(top1LpPct.toFixed(2)),
-    top3LpPct: Number(top3LpPct.toFixed(2)),
-    top5LpPct: Number(top5LpPct.toFixed(2)),
-    top1LpKnown: denomSupply > 0n && list.length > 0,
-    isAggregateOnly: !(denomSupply > 0n && list.length > 0),
+    top1LpPct,
+    top3LpPct,
+    top5LpPct,
+    top1LpKnown,
+    isAggregateOnly: !top1LpKnown,
     unlockedHolderCount: unlockedByOwner.size,
     unlockedSharesByOwner,
     lockersUsed,
@@ -4253,7 +4542,12 @@ function evaluateLpSafetyFromMarkets({
     const dex = m.pubkey ? dexByPair.get(m.pubkey) : null;
     const ray = m.pubkey ? rayByPair.get(m.pubkey) : null;
     const lp = m.lp && typeof m.lp === "object" ? m.lp : {};
-    const rawLiq = Number(dex?.liquidityUsd ?? m.liquidityUsd ?? (Number(lp.baseUSD || 0) + Number(lp.quoteUSD || 0)) ?? 0) || 0;
+    const dexLiqVal = parseNonNegNumOrNull(dex?.liquidityUsd);
+    const mLiqVal = parseNonNegNumOrNull(m.liquidityUsd);
+    const sideLiqVal = Math.max(0, Number(lp.baseUSD || 0)) + Math.max(0, Number(lp.quoteUSD || 0));
+    const rawLiq = (dexLiqVal !== null && dexLiqVal > 0)
+      ? dexLiqVal
+      : ((mLiqVal !== null && mLiqVal > 0) ? mLiqVal : (sideLiqVal > 0 ? sideLiqVal : (dexLiqVal ?? mLiqVal ?? 0)));
     const mType = String(m.marketType || dex?.dexId || "");
     const dexLabels = Array.isArray(dex?.labels) ? dex.labels.join(" ") : "";
     const lpMint = m.mintLP && m.mintLP !== SYSTEM_ID ? m.mintLP : (ray?.lpMint || null);
@@ -4505,7 +4799,7 @@ function evaluateLpSafetyFromMarkets({
             unlockTime: h.unlockTime ?? h.unlock_time ?? matchedLocker?.unlockTime ?? matchedLocker?.unlock_time,
             endTime: h.endTime ?? h.end_time ?? matchedLocker?.endTime ?? matchedLocker?.end_time,
             expiresAt: h.expiresAt ?? h.expires_at ?? matchedLocker?.expiresAt ?? matchedLocker?.expires_at,
-            lockStateVerified: h.lockStateVerified ?? h.lock_state_verified ?? matchedLocker?.lockStateVerified ?? matchedLocker?.lock_state_verified
+            lockProof: h.lockProof ?? matchedLocker?.lockProof ?? null
           };
         }),
         poolLiquidityUsd: poolLiqArg,
@@ -4692,6 +4986,11 @@ function evaluateLpSafetyFromMarkets({
     const riskDelta = clmmSharePct > 20 ? Math.max(baseRiskDelta, 8) : baseRiskDelta;
     // Target the deepest UNSECURED / UNVERIFIED fungible pool for Tier-3 RPC probing (never an already-burned pool!)
     const targetPool = evals.find((e) => Number(e.res.securedPct || 0) < 80 || (e.res.disqualifiedLockers || []).some((d) => d.reasons?.includes("unverified-lock-state")))?.item || best;
+    const multiUnlockedSharesByOwner = {};
+    for (const [k, v] of crossPoolOwnerPct.entries()) {
+      const safeKey = (k === "__proto__" || k === "constructor" || k === "prototype") ? `__owner_${k}` : k;
+      multiUnlockedSharesByOwner[safeKey] = Math.min(unlockedPct, Math.round(v * 100) / 100);
+    }
     const multiRes = {
       status,
       poolArchitecture: "fungible-lp",
@@ -4707,6 +5006,7 @@ function evaluateLpSafetyFromMarkets({
       top1LpPct,
       top3LpPct,
       top5LpPct,
+      unlockedSharesByOwner: multiUnlockedSharesByOwner,
       lockersUsed: [...lockersSet].sort(),
       riskDelta,
       lpMint: targetPool.lpMint,
@@ -5151,7 +5451,7 @@ __exports.DEFAULT_CP_FEE_BPS = DEFAULT_CP_FEE_BPS;
 
 const { decodeBase58, encodeBase58, isValidSolanaAddress } = __require("./base58.js");
 const { decodeBase64Strict, readU32LE, readU64LE } = __require("./bytes.js");
-const { findProgramAddressSync, isOnEd25519Curve } = __require("./ed25519-curve.js");
+const { findProgramAddressSync, isOnEd25519CurveSolana } = __require("./ed25519-curve.js");
 const { BPF_LOADER_UPGRADEABLE_PROGRAM_ID } = __require("./program-ids.js");
 
 __exports.BPF_LOADER_UPGRADEABLE_PROGRAM_ID = BPF_LOADER_UPGRADEABLE_PROGRAM_ID;
@@ -5351,7 +5651,7 @@ function verifyCanonicalProgramDataPda(programId, programDataAddress) {
 
 function classifyAuthorityKind(authority) {
   if (!authority || typeof authority !== "string" || !isValidSolanaAddress(authority)) return null;
-  return isOnEd25519Curve(authority) ? "eoa" : "pda";
+  return isOnEd25519CurveSolana(authority) ? "eoa" : "pda";
 }
 
 async function inspectProgramCore(programId, { fetchAccount, rpcUrl, verifyProgramDataPda = false, includeAuthorityKind = false } = {}) {
@@ -5402,7 +5702,7 @@ async function inspectProgramCore(programId, { fetchAccount, rpcUrl, verifyProgr
     }
     result.lastDeploySlot = v4.lastDeploySlot;
     result.upgradeAuthority = v4.immutable ? null : v4.authority;
-    result.upgradeAuthorityKind = result.upgradeAuthority ? (isOnEd25519Curve(result.upgradeAuthority) ? "eoa" : "pda") : null;
+    result.upgradeAuthorityKind = result.upgradeAuthority ? (isOnEd25519CurveSolana(result.upgradeAuthority) ? "eoa" : "pda") : null;
     result.immutable = v4.immutable;
     result.isUpgradeable = v4.isUpgradeable;
     result.loaderV4Status = v4.status;
@@ -6150,7 +6450,7 @@ function formatUsdInt(n) {
   return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 const { isValidSolanaAddress } = __require("./base58.js");
-const { isOnEd25519Curve } = __require("./ed25519-curve.js");
+const { isOnEd25519CurveSolana } = __require("./ed25519-curve.js");
 const { TOKEN_2022_PROGRAM_ID, VERIFIED_PROTOCOL_REGISTRY, WSOL_MINT } = __require("./program-ids.js");
 const { normalizeLpMetrics } = __require("./lp-verifier.js");
 const { computeSlippageScorePoints, evaluateSlippageMetrics } = __require("./slippage-core.js");
@@ -6255,20 +6555,77 @@ function isCleanNativeWsol(mintInfo) {
   );
 }
 
-function isRegistryVerifiedProtocolPdaCore(h) {
+const LOCK_TERMS_REQUIRED_PROGRAMS_CORE = new Set([
+  "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m",
+  "LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn"
+]);
+
+function hasCancelablePdaFlagCore(obj) {
+  if (!obj || typeof obj !== "object") return false;
+  if (
+    obj.cancelable === true || obj.cancellable === true || obj.is_cancelable === true ||
+    obj.isCancelable === true || obj.can_cancel === true || obj.pausable === true ||
+    obj.revocable === true || obj.withdrawable === true || obj.mutable === true ||
+    obj.cancelableBySender === true || obj.cancelable_by_sender === true ||
+    obj.cancelableByRecipient === true || obj.cancelable_by_recipient === true
+  ) {
+    return true;
+  }
+  for (const cand of [
+    obj.cancelAuthority, obj.cancel_authority,
+    obj.withdrawAuthority, obj.withdraw_authority,
+    obj.lockAuthority, obj.lock_authority
+  ]) {
+    if (typeof cand === "string") {
+      const t = cand.trim();
+      if (t && t !== "11111111111111111111111111111111" && t !== "1nc1nerator11111111111111111111111111111111") return true;
+    }
+  }
+  return false;
+}
+
+function isExpiredPdaLockCore(obj, nowSec) {
+  if (!obj || typeof obj !== "object") return false;
+  const raw = obj.unlockTs ?? obj.unlock_ts ?? obj.unlockTime ?? obj.unlock_time ?? obj.unlockDate ?? obj.unlock_date ?? obj.endTime ?? obj.end_time ?? obj.expiresAt ?? obj.expires_at ?? null;
+  if (raw === null || raw === undefined || raw === "") return false;
+  if (typeof raw === "boolean") return true;
+  const n = typeof raw === "number" ? raw : (/^\d+(?:\.\d+)?$/.test(String(raw).trim()) ? Number(String(raw).trim()) : Date.parse(String(raw).trim()));
+  if (!Number.isFinite(n) || n <= 0) return true;
+  const sec = n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+  return sec <= nowSec;
+}
+
+function isRegistryVerifiedProtocolPdaCore(h, nowUnixSec = null) {
   if (!h || typeof h !== "object") return false;
   if (h.ownerType !== "verified-protocol-pda") return false;
   if (h.ownerOnCurve === true) return false;
-  if (h.cancelable === true || h.cancellable === true || h.revocable === true || h.withdrawable === true || h.mutable === true || h.cancelableBySender === true || h.cancelable_by_sender === true) {
-    return false;
-  }
+  if (hasCancelablePdaFlagCore(h)) return false;
   const ownerAddr = nonEmptyStr(h.owner, h.address);
   if (ownerAddr) {
     if (!isValidSolanaAddress(ownerAddr)) return false;
-    if (isOnEd25519Curve(ownerAddr)) return false;
+    if (isOnEd25519CurveSolana(ownerAddr)) return false;
   }
   const ctrlProg = nonEmptyStr(h.pdaControllerProgram, h.ownerProgram);
   if (ctrlProg && VERIFIED_PROTOCOL_REGISTRY.defiPrograms && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.defiPrograms, ctrlProg)) {
+    if (LOCK_TERMS_REQUIRED_PROGRAMS_CORE.has(ctrlProg)) {
+      if (h.lockTermsVerified === false) return false;
+      const lt = h.lockTerms && typeof h.lockTerms === "object" ? h.lockTerms : h;
+      if (lt.lockTermsVerified === false) return false;
+      if (hasCancelablePdaFlagCore(lt)) return false;
+      const proofObj = (lt.lockProof && typeof lt.lockProof === "object" && !Array.isArray(lt.lockProof))
+        ? lt.lockProof
+        : ((h.lockProof && typeof h.lockProof === "object" && !Array.isArray(h.lockProof)) ? h.lockProof : lt);
+      if (hasCancelablePdaFlagCore(proofObj)) return false;
+      const nowSec = typeof nowUnixSec === "number" && Number.isFinite(nowUnixSec) && nowUnixSec > 0 ? Math.floor(nowUnixSec) : Math.floor(Date.now() / 1000);
+      if (isExpiredPdaLockCore(h, nowSec) || isExpiredPdaLockCore(lt, nowSec) || isExpiredPdaLockCore(proofObj, nowSec)) return false;
+      const proofPid = nonEmptyStr(proofObj?.programId, proofObj?.lockerProgram, lt.programId, ctrlProg);
+      const escrow = nonEmptyStr(proofObj?.escrowAccount, proofObj?.streamAccount, proofObj?.vaultAccount, lt.escrowAccount, lt.streamAccount);
+      const hasEscrow = Boolean(escrow && escrow !== "11111111111111111111111111111111" && isValidSolanaAddress(escrow));
+      const nonCancelBoth = (proofObj?.cancelableBySender === false || proofObj?.cancelable_by_sender === false || lt.cancelableBySender === false || lt.cancelable_by_sender === false) &&
+        (proofObj?.cancelableByRecipient === false || proofObj?.cancelable_by_recipient === false || lt.cancelableByRecipient === false || lt.cancelable_by_recipient === false);
+      const verifiedStream = Boolean(proofPid === ctrlProg && hasEscrow && (proofObj?.nonCancelable === true || nonCancelBoth));
+      if (!verifiedStream) return false;
+    }
     return true;
   }
   if (ownerAddr && VERIFIED_PROTOCOL_REGISTRY.signerPdas && Object.hasOwn(VERIFIED_PROTOCOL_REGISTRY.signerPdas, ownerAddr)) {
@@ -6323,7 +6680,8 @@ function isPinnedLstMintClean(mintInfo) {
   if (!KNOWN_LST_MINTS.has(mint)) return false;
   if (isToken2022Mint(mintInfo) || mintInfo.freezeAuthority) return false;
   const prof = Object.hasOwn(PINNED_LST_MINT_PROFILES, mint) ? PINNED_LST_MINT_PROFILES[mint] : null;
-  if (prof && mintInfo.mintAuthority) {
+  if (!prof) return !mintInfo.mintAuthority;
+  if (mintInfo.mintAuthority) {
     return prof.mintAuthorities.includes(mintInfo.mintAuthority);
   }
   return true;
@@ -6462,6 +6820,7 @@ function evaluateLatentControl(mintInfo, { jupiterMeta = null } = {}) {
   const tokenGroupExts = findAll("TokenGroup", 21);
   const tokenGroupMemberExts = findAll("TokenGroupMember", 23);
   const metaPtrExts = findAll("MetadataPointer", 18);
+  const tokenMetaExts = findAll("TokenMetadata", 19);
 
   const metaPtrExternal = Boolean(
     ext.metadataPointer?.isExternal ||
@@ -6496,10 +6855,11 @@ function evaluateLatentControl(mintInfo, { jupiterMeta = null } = {}) {
     groupPtr: Boolean(isToken2022 && (nonEmptyStr(ext.groupPointer?.authority, ...groupPtrExts.map((e) => e?.data?.authority)) || groupPtrExternal)),
     groupMemberPtr: Boolean(isToken2022 && (nonEmptyStr(ext.groupMemberPointer?.authority, ...groupMemberPtrExts.map((e) => e?.data?.authority)) || groupMemberPtrExternal || ext.tokenGroupMember || tokenGroupMemberExts.length > 0)),
     groupUpdate: Boolean(isToken2022 && nonEmptyStr(ext.tokenGroup?.updateAuthority, ...tokenGroupExts.map((e) => e?.data?.updateAuthority))),
-    metadataPtr: Boolean(isToken2022 && metaPtrExternal && nonEmptyStr(ext.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority)))
+    metadataPtr: Boolean(isToken2022 && (metaPtrExternal || nonEmptyStr(ext.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority)))),
+    metadataUpdate: Boolean(isToken2022 && nonEmptyStr(ext.inlineMetadata?.updateAuthority, ext.tokenMetadata?.updateAuthority, ...tokenMetaExts.map((e) => e?.data?.updateAuthority)))
   };
 
-  const T22_LATENT_KEYS = ["fee", "pause", "scale", "hookAuth", "close", "permBurn", "interest", "confAuth", "groupPtr", "groupMemberPtr", "groupUpdate", "metadataPtr"];
+  const T22_LATENT_KEYS = ["fee", "pause", "scale", "hookAuth", "close", "permBurn", "interest", "confAuth", "groupPtr", "groupMemberPtr", "groupUpdate", "metadataPtr", "metadataUpdate"];
   const HIGH_CONTROL_KEYS = ["permDel", "freeze", "pause", "hookProgram", "hookAuth", "permBurn", "confAuth", "mint", "fee", "scale", "interest"];
 
   const activeKeys = Object.keys(bits).filter((k) => bits[k]);
@@ -6544,7 +6904,7 @@ function evaluateLatentControl(mintInfo, { jupiterMeta = null } = {}) {
   // Weighted score strictly for Token-2022 dormant extension authorities (avoids double-counting mint/freeze/permDel)
   const t22Weights = {
     fee: 4, pause: 5, scale: 3, hookAuth: 4, permBurn: 4,
-    interest: 2, confAuth: 3, close: 2, groupPtr: 3, groupMemberPtr: 3, groupUpdate: 3, metadataPtr: 3
+    interest: 2, confAuth: 3, close: 2, groupPtr: 3, groupMemberPtr: 3, groupUpdate: 3, metadataPtr: 3, metadataUpdate: 3
   };
   let weighted = 0;
   for (const k of effectiveT22Keys) weighted += (t22Weights[k] || 2);
@@ -6649,8 +7009,12 @@ function isLpSafetyExempt({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm
   if (isCanonicalBlueChipClean(mintInfo, issuer, latent)) {
     return true;
   }
+  // LP-01: Missing or unknown LP safety on non-canonical mints is NEVER exempted!
+  if (!lpNorm || lpNorm.status === "unknown") {
+    return false;
+  }
   // Proven fungible unlocked LP (>20% unlocked) OR unverified CLMM position-NFT custody on non-canonical mints is NEVER exempted by age/multi-pool!
-  if (lpNorm && (lpNorm.unlockedPct > 20 || lpNorm.status === "clmm-nft-unverified")) {
+  if (lpNorm.unlockedPct > 20 || lpNorm.status === "clmm-nft-unverified") {
     return false;
   }
   const rawAge = pools?.deepPoolAgeDays !== undefined ? pools.deepPoolAgeDays : pools?.tokenAgeDays;
@@ -6751,6 +7115,31 @@ function evaluateSybilSplit({ holders, effTop10 = null, mintInfo, issuer, latent
     pct >= 12
   );
 
+  // 5) LP-04: Cumulative non-uniform split detection (catches skewed whale-head + uniform-tail splits like 4x8.5% + 30x1.0% = 64%)
+  const totalNonProtoSum = nonProtoPcts.reduce((s, p) => s + p, 0);
+  const midTailWallets = nonProtoPcts.filter((p) => p >= 0.5 && p <= 10.0);
+  const midTailSum = midTailWallets.reduce((s, p) => s + p, 0);
+  let uniformTailHit = false;
+  if (sortedTop.length >= 15 && totalNonProtoSum >= 45) {
+    for (let i = 0; i <= sortedTop.length - 15; i++) {
+      const win = sortedTop.slice(i, i + 15);
+      const wMin = win[win.length - 1];
+      const wMax = win[0];
+      if (wMin >= 0.5 && wMax <= 6.0 && (wMax - wMin) / Math.max(wMin, 0.01) <= 0.35) {
+        uniformTailHit = true;
+        break;
+      }
+    }
+  }
+  const nonUniformSplitHit = Boolean(
+    (midTailWallets.length >= 20 && midTailSum >= 50) ||
+    uniformTailHit
+  );
+  const broadTailHit = Boolean(
+    (extTop25 !== null && extTop25 >= 55 && inspectedCount >= 25) ||
+    (extTop50 !== null && extTop50 >= 60 && inspectedCount >= 30)
+  );
+
   const detected = Boolean(
     (extTop20 !== null && extTop20 >= 55) ||
     (extTop25 !== null && extTop25 >= 60) ||
@@ -6758,20 +7147,73 @@ function evaluateSybilSplit({ holders, effTop10 = null, mintInfo, issuer, latent
     midBandHit ||
     slidingClusterHit ||
     boxcarTop20 ||
-    flatTop10Plateau
+    flatTop10Plateau ||
+    nonUniformSplitHit ||
+    broadTailHit
   );
-  const splitPct = Math.max(extTop25 ?? 0, extTop20 ?? 0, extTop50 ?? 0, flatMidSum, slidingClusterSum, pct);
+  const splitPct = Math.max(extTop25 ?? 0, extTop20 ?? 0, extTop50 ?? 0, flatMidSum, slidingClusterSum, midTailSum, totalNonProtoSum, pct);
   return {
     detected,
+    nonUniformSplitHit,
+    broadTailHit,
     extTop20,
     extTop25,
     extTop50,
     splitPct,
-    walletCount: Math.max(inspectedCount, flatMidWallets.length, 10)
+    walletCount: Math.max(inspectedCount, flatMidWallets.length, midTailWallets.length, 10)
   };
 }
 
-function isEstablishedOrganicMarket({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters }) {
+function evaluateBirdeyeWashSignal(birdeye = null, washMetrics = null) {
+  const wm = (washMetrics && typeof washMetrics === "object")
+    ? washMetrics
+    : (birdeye?.washMetrics && typeof birdeye.washMetrics === "object" ? birdeye.washMetrics : null);
+  if (!wm) {
+    return { available: false, suspectWash: false, elevatedWash: false, washBotCount: null, top5VolumeSharePct: null, buySellVolumeSkewPct: null, volPerUniqueWalletUsd: null, uniqueWallet24h: null, reasons: [] };
+  }
+  const finNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const washBotCount = finNum(wm.washBotCount);
+  const top5Share = finNum(wm.top5VolumeSharePct);
+  const skew = finNum(wm.buySellVolumeSkewPct);
+  const volPerWallet = finNum(wm.volPerUniqueWalletUsd);
+  const uniqWallets = finNum(wm.uniqueWallet24h);
+  const reasons = [];
+  let suspectWash = false;
+  let elevatedWash = false;
+  if (washBotCount !== null && washBotCount >= 1) {
+    reasons.push(`${washBotCount} Birdeye wash-churn bot(s)`);
+    elevatedWash = true;
+    if (washBotCount >= 2 || (top5Share !== null && top5Share >= 80)) suspectWash = true;
+  }
+  if (top5Share !== null && top5Share >= 80) {
+    reasons.push(`top-5 traders = ${top5Share}% of 24h volume`);
+    suspectWash = true;
+  } else if (top5Share !== null && top5Share > 50) {
+    reasons.push(`top-5 traders = ${top5Share}% of 24h volume`);
+    elevatedWash = true;
+  }
+  if (volPerWallet !== null && volPerWallet >= 100_000 && uniqWallets !== null && uniqWallets > 0 && uniqWallets <= 25) {
+    reasons.push(`$${Math.round(volPerWallet)}/unique wallet across ${uniqWallets} wallets`);
+    suspectWash = true;
+  }
+  if (skew !== null && skew >= 90) {
+    reasons.push(`${skew}% one-sided 24h volume skew`);
+    elevatedWash = true;
+  }
+  return {
+    available: true,
+    suspectWash,
+    elevatedWash,
+    washBotCount,
+    top5VolumeSharePct: top5Share,
+    buySellVolumeSkewPct: skew,
+    volPerUniqueWalletUsd: volPerWallet,
+    uniqueWallet24h: uniqWallets,
+    reasons
+  };
+}
+
+function isEstablishedOrganicMarket({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters, birdeye = null, washMetrics = null }) {
   if (isCleanNativeWsol(mintInfo)) return true;
 
   // Hard structural disqualifiers apply even to canonical mints
@@ -6785,9 +7227,10 @@ function isEstablishedOrganicMarket({ mintInfo, pools, jupiterMeta, issuer, late
     return true;
   }
 
-  // W6: Non-canonical markets MUST be Jupiter-verified, have proven organic major-quote volume, and have no >20% unlocked LP!
+  // W6 + LP-01 + LP-08: Non-canonical markets MUST be Jupiter-verified, have verified LP (not unknown / >20% unlocked), and no Birdeye suspect wash ring!
   if (jupiterMeta?.isVerified !== true) return false;
-  if (lpNorm && lpNorm.unlockedPct > 20) return false;
+  if (lpNorm && (lpNorm.status === "unknown" || lpNorm.unlockedPct > 20)) return false;
+  if (evaluateBirdeyeWashSignal(birdeye, washMetrics).suspectWash) return false;
 
   const volProv = evaluateVolumeProvenance(pools, mintInfo);
   if (!volProv.hasVolumeTelemetry || volProv.isVolumeUnproven) return false;
@@ -6882,6 +7325,8 @@ function computeExecutionRisk({
   transferHookProgram = null,
   lpSafety = null,
   walletClusters = null,
+  birdeye = null,
+  washMetrics = null,
   trustedHookPrograms = null,
   nowUnixSec = null
 }) {
@@ -7203,14 +7648,28 @@ function computeExecutionRisk({
     }
 
     const interestExt = findExtensionByNameOrTypeId(extensions, "InterestBearingConfig", 10);
-    const interest = ext.interestBearing || (interestExt?.data && "currentRateBps" in interestExt.data ? interestExt.data : null);
-    if (interest && (interest.rateAuthority != null || Number(interest.currentRateBps || 0) !== 0)) {
+    const rawInterestData = interestExt?.data && typeof interestExt.data === "object" ? interestExt.data : null;
+    const interest = (ext.interestBearing || (rawInterestData && ("currentRateBps" in rawInterestData || "preUpdateAverageRateBps" in rawInterestData)))
+      ? { ...(rawInterestData || {}), ...(ext.interestBearing || {}) }
+      : null;
+    const interestCurBps = Number(interest?.currentRateBps || 0);
+    const interestPreBps = Number(interest?.preUpdateAverageRateBps || 0);
+    if (interest && (interest.rateAuthority != null || interestCurBps !== 0 || interestPreBps !== 0)) {
+      const initTs = Number(interest.initializationTimestamp ?? 0);
+      const lastTs = Number(interest.lastUpdateTimestamp ?? 0);
+      const preSec = Number.isFinite(initTs) && Number.isFinite(lastTs) && lastTs > initTs ? (lastTs - initTs) : 0;
+      const accruedScale = preSec > 0 && interestPreBps !== 0 ? Math.exp((interestPreBps / 10000) * (preSec / 31_556_736)) : 1;
+      const hasAccruedDistortion = Math.abs(accruedScale - 1) >= 0.01;
       addFactor(
         "t22-interest-bearing",
-        "low",
-        4,
-        `Token-2022 InterestBearingConfig (${interest.currentRateBps ?? 0} bps)`,
-        "UI balances continuously accrue interest independently of raw ledger balances."
+        hasAccruedDistortion && interestCurBps === 0 ? "medium" : "low",
+        hasAccruedDistortion && interestCurBps === 0 ? 6 : 4,
+        interestCurBps !== 0
+          ? `Token-2022 InterestBearingConfig (${interestCurBps} bps)`
+          : `Token-2022 InterestBearingConfig (0 bps current; pre-update ${interestPreBps} bps${hasAccruedDistortion ? `, ~${accruedScale.toFixed(2)}x UI scale` : ""})`,
+        interestCurBps === 0 && interestPreBps !== 0
+          ? `Pre-update average rate (${interestPreBps} bps) accrued a permanent UI display multiplier${hasAccruedDistortion ? ` (~${accruedScale.toFixed(2)}x raw balance)` : ""} even after current rate was set to 0 bps.`
+          : "UI balances continuously accrue interest independently of raw ledger balances."
       );
     }
 
@@ -7268,14 +7727,14 @@ function computeExecutionRisk({
       );
     }
 
-    // GUARD-1: Token-2022 Group/Member mutable or external pointer
-    if (!isRegulatedIssuer && (latent.bits.groupPtr || latent.bits.groupMemberPtr || latent.bits.groupUpdate || latent.bits.metadataPtr)) {
+    // GUARD-1 + TR-01/TR-02: Token-2022 Group/Member or MetadataPointer/TokenMetadata mutable or external control
+    if (!isRegulatedIssuer && (latent.bits.groupPtr || latent.bits.groupMemberPtr || latent.bits.groupUpdate || latent.bits.metadataPtr || latent.bits.metadataUpdate)) {
       addFactor(
         "t22-group-mutable-or-external",
         "medium",
         8,
-        "Mutable or External Token-2022 Group/Metadata Pointer",
-        "Mint retains live Group/Member or external MetadataPointer authority."
+        "Mutable or External Token-2022 Group/Metadata Authority",
+        "Mint retains live Group/Member, MetadataPointer, or TokenMetadata update authority (or points externally)."
       );
     }
 
@@ -7448,7 +7907,7 @@ function computeExecutionRisk({
   }
 
   // 5b. LP Safety (EV-03 / EV-06 / EV-25 + v2.3.0 F-03 unverified CLMM position-NFT guard)
-  const lpNorm = normalizeLpMetrics(lpSafety, topLiq);
+  const lpNorm = normalizeLpMetrics(lpSafety, topLiq, nowUnixSec);
   const lpExempt = isLpSafetyExempt({ mintInfo, pools, jupiterMeta, issuer, latent, lpNorm });
   if (!lpExempt && lpNorm && lpNorm.status === "clmm-nft-unverified") {
     const singleDom = !lpNorm.isAggregateOnly && typeof lpNorm.top1LpPct === "number" && lpNorm.top1LpPct >= 50;
@@ -7475,9 +7934,21 @@ function computeExecutionRisk({
     );
   }
 
-  // 5c. Volume Provenance (EV-18: 0-pt LIMIT floor when 24h DEX volume is zero or dust)
+  // 5c. Volume Provenance + LP-08 Birdeye Wash-Bot Forensics
   const volProv = evaluateVolumeProvenance(pools, mintInfo);
-  if (volProv.isVolumeUnproven) {
+  const birdeyeWash = evaluateBirdeyeWashSignal(birdeye, washMetrics);
+  if (birdeyeWash.suspectWash || birdeyeWash.elevatedWash) {
+    const washPts = birdeyeWash.suspectWash ? 12 : 6;
+    const washSev = birdeyeWash.suspectWash ? "high" : "medium";
+    const extraVolNote = volProv.isVolumeUnproven ? `; 24h DEX volume $${Math.round(volProv.totalVolume24hUsd)} also below organic floor` : "";
+    addFactor(
+      "volume-unproven",
+      washSev,
+      washPts,
+      birdeyeWash.suspectWash ? "Birdeye Wash-Bot / Concentrated Volume Ring Detected" : "Birdeye Elevated Wash-Volume Concentration",
+      `Birdeye top-trader forensics flagged non-organic volume (${birdeyeWash.reasons.join("; ")}${extraVolNote}) — organic liquidity unproven.`
+    );
+  } else if (volProv.isVolumeUnproven) {
     addFactor(
       "volume-unproven",
       "medium",
@@ -7621,16 +8092,16 @@ function computeExecutionRisk({
   if (isT22Core && (ext.transferHookProgram || resolveHookProgramId(mintInfo)) && (!transferHookProgram || transferHookProgram.error)) {
     missingTelemetry.push("transfer-hook-program");
   }
-  const hasClmmOrBlueChipLp = Boolean(lpExempt || lpNorm?.status === "clmm-nft-verified" || lpNorm?.status === "clmm-nft-unverified" || lpNorm?.status === "clmm-nft-liquidity" || lpNorm?.status === "concentrated-lp");
-  if (!isWsol && !hasClmmOrBlueChipLp && totalLiq > 0 && lpSafety && lpSafety.status === "unknown") {
-    degradedOptional.push("lp-safety");
+  // LP-01: Unknown LP safety on any non-exempt token with liquidity MUST be mandatory missingTelemetry (never optional or silent ALLOW)!
+  if (!isWsol && !lpExempt && !poolsUnfetched && totalLiq > 0 && lpNorm && lpNorm.status === "unknown") {
+    missingTelemetry.push("lp-safety");
   }
 
   const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
   const tier = tierFromScore(clampedScore);
 
   const established = isEstablishedOrganicMarket({
-    mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters
+    mintInfo, pools, jupiterMeta, issuer, latent, lpNorm, slipMetrics, walletClusters, birdeye, washMetrics
   });
   const isYoungOrMutable = Boolean(!established && !isWsol);
 
@@ -7658,7 +8129,9 @@ function computeExecutionRisk({
     hookUntrusted: hookTrust.untrusted,
     feeCeiling: feeCeilingBps(mintInfo),
     lpSafety: lpNorm || null,
-    volumeUnproven: volProv.isVolumeUnproven,
+    volumeUnproven: Boolean(volProv.isVolumeUnproven || birdeyeWash.suspectWash),
+    washBotDetected: Boolean(birdeyeWash.suspectWash || birdeyeWash.elevatedWash),
+    birdeyeWashMetrics: birdeyeWash.available ? (washMetrics || birdeye?.washMetrics || null) : null,
     liquidityNone: !isWsol && !poolsUnfetched && (pools.poolCount === 0 || totalLiq === 0 || zeroRealMajorLiq),
     effective10kRoundTripBps: eff10k,
     routeMismatch: slipMetrics.routeMismatch,
@@ -7687,6 +8160,8 @@ function deriveExecutionVerdict({
   holders = null,
   slippage = null,
   jupiterMeta = null,
+  birdeye = null,
+  washMetrics = null,
   trustedHookPrograms = null,
   nowUnixSec = null
 }) {
@@ -7715,10 +8190,11 @@ function deriveExecutionVerdict({
   const effTop10 = resolveEffectiveTop10Pct(holders) ?? (typeof risk?.effectiveConcentrationPct === "number" && Number.isFinite(risk.effectiveConcentrationPct) && risk.effectiveConcentrationPct >= 0 && risk.effectiveConcentrationPct <= 105 ? Math.min(100, risk.effectiveConcentrationPct) : null);
 
   const effLp = lpSafety ?? risk?.lpSafety ?? null;
-  const lpNorm = normalizeLpMetrics(effLp, posFinOrZero(pools?.topPoolLiquidityUsd) || null);
+  const lpNorm = normalizeLpMetrics(effLp, posFinOrZero(pools?.topPoolLiquidityUsd) || null, nowUnixSec);
   // W7: Always recompute lpExempt & established from primary inputs — never trust forged risk.isLpExempt / risk.isEstablishedMarket!
   const lpExempt = isLpSafetyExempt({ mintInfo, pools, jupiterMeta: effJupiterMeta, issuer, latent, lpNorm });
 
+  const effBirdeyeWash = evaluateBirdeyeWashSignal(birdeye, washMetrics || risk?.birdeyeWashMetrics || null);
   const established = isEstablishedOrganicMarket({
     mintInfo,
     pools,
@@ -7732,7 +8208,9 @@ function deriveExecutionVerdict({
       routeMismatch: Boolean(risk?.routeMismatch),
       quoteAnomaly: Boolean(risk?.quoteAnomaly || riskEffRtNeg)
     },
-    walletClusters
+    walletClusters,
+    birdeye,
+    washMetrics: washMetrics || risk?.birdeyeWashMetrics || null
   });
 
   const hardBlocks = [];
@@ -7828,7 +8306,10 @@ function deriveExecutionVerdict({
   }
 
   // EV-03 / EV-06 / R-23 + v2.3.0 F-03: Unconditional unlocked-LP & unverified-CLMM enforcement
-  if (!lpExempt && lpNorm && lpNorm.status === "clmm-nft-unverified") {
+  // LP-01: Unknown LP safety on any non-exempt token with liquidity fails closed (never ALLOW)!
+  if (!lpExempt && !isWsol && lpNorm && lpNorm.status === "unknown" && (!pools || (!vPoolsUnfetched && vTotalLiq > 0))) {
+    limitReasons.push("lp-safety-unverified");
+  } else if (!lpExempt && lpNorm && lpNorm.status === "clmm-nft-unverified") {
     const singleDominant = !lpNorm.isAggregateOnly && typeof lpNorm.top1LpPct === "number" && lpNorm.top1LpPct >= 50;
     if (singleDominant) hardBlocks.push("lp-deployer-withdrawable");
     else limitReasons.push("lp-clmm-unverified");
@@ -7858,14 +8339,17 @@ function deriveExecutionVerdict({
     // Established non-canonical high concentration (e.g. GTR) stays LIMIT, never silent ALLOW
     limitReasons.push("concentration-high-established");
   }
-  // v2.3.1 F-04 + EX08 + EX20: Recompute Sybil split directly from holders (never rely solely on risk.factors) & close [11..14] dead zone!
+  // v2.3.2 LP-04 + F-04 + EX08 + EX20: Recompute Sybil split directly from holders (including non-uniform splits) & close [11..14] dead zone!
+  let sybilDetectedForWash = false;
   if (!isCanonicalNonMutable && !isWsol && !isRegulatedIssuer) {
     const sybilV = evaluateSybilSplit({ holders, effTop10, mintInfo, issuer, latent });
     const hasSybilFactor = sybilV.detected || (risk?.factors || []).some((f) => f && f.id === "concentration-sybil-split");
     if (hasSybilFactor) {
+      sybilDetectedForWash = true;
       const ext25 = sybilV.extTop25 ?? 0;
       const ext50 = sybilV.extTop50 ?? 0;
-      if (!established && (ext25 >= 65 || ext50 >= 75)) hardBlocks.push("concentration-sybil-split");
+      const splitPct = sybilV.splitPct ?? 0;
+      if ((!established && (ext25 >= 65 || ext50 >= 75)) || (sybilV.nonUniformSplitHit && splitPct >= 60)) hardBlocks.push("concentration-sybil-split");
       else limitReasons.push("concentration-sybil-split");
     } else if (holders && typeof effTop10 === "number" && effTop10 >= 10 && (100 - effTop10) >= 20) {
       const rawCount = Math.max(Number(holders.inspectedHolderCount || 0) || 0, Array.isArray(holders.topHolders) ? holders.topHolders.length : 0);
@@ -7878,6 +8362,13 @@ function deriveExecutionVerdict({
         limitReasons.push("holder-coverage-top10-only");
       }
     }
+  }
+
+  // LP-08: Birdeye wash-bot / concentrated volume ring verdict enforcement
+  if (!isWsol && (effBirdeyeWash.suspectWash || effBirdeyeWash.elevatedWash || risk?.washBotDetected)) {
+    const combinedWithSybil = effBirdeyeWash.suspectWash && (sybilDetectedForWash || walletClusters?.verdict === "COORDINATED_OBSERVATION" || (!established && typeof effTop10 === "number" && effTop10 >= 45));
+    if (combinedWithSybil) hardBlocks.push("wash-volume-sybil");
+    else limitReasons.push("wash-volume-detected");
   }
 
   // EV-08 / R-25: Base SPL + Token-2022 ALM outside isToken2022 gate!
@@ -7931,6 +8422,22 @@ function deriveExecutionVerdict({
       const effScaledMult = effectiveScaledMultiplier(scaledObj, nowUnixSec);
       if (Number.isFinite(effScaledMult) && (effScaledMult > 100 || effScaledMult < 0.01)) {
         limitReasons.push("t22-scaled-ui-extreme");
+      }
+    }
+    // TR-03: Accrued pre-update interest distortion stays LIMIT even when currentRateBps === 0 and authority is revoked!
+    if (!isRegulatedIssuer) {
+      const vIntExtData = findExtensionByNameOrTypeId(mintInfo?.extensions, "InterestBearingConfig", 10)?.data || null;
+      const vIntObj = (ext.interestBearing || vIntExtData) ? { ...(vIntExtData || {}), ...(ext.interestBearing || {}) } : null;
+      if (vIntObj && typeof vIntObj === "object") {
+        const vCur = Number(vIntObj.currentRateBps || 0);
+        const vPre = Number(vIntObj.preUpdateAverageRateBps || 0);
+        const vInit = Number(vIntObj.initializationTimestamp ?? 0);
+        const vLast = Number(vIntObj.lastUpdateTimestamp ?? 0);
+        const vSec = Number.isFinite(vInit) && Number.isFinite(vLast) && vLast > vInit ? (vLast - vInit) : 0;
+        const vScale = vSec > 0 && vPre !== 0 ? Math.exp((vPre / 10000) * (vSec / 31_556_736)) : 1;
+        if ((vCur === 0 && vPre !== 0 && Math.abs(vScale - 1) >= 0.01) || Math.abs(vScale - 1) >= 0.1) {
+          limitReasons.push("t22-interest-bearing-accrued");
+        }
       }
     }
     // v2.3.1 EX07: Active non-regulated confidential extensions stay LIMIT even after config authority is revoked!
@@ -8017,6 +8524,15 @@ function pct2(bps) {
   return (Number(bps || 0) / 100).toFixed(2);
 }
 
+function fmtUsdShortTicket(v) {
+  const n = Number(v || 0);
+  if (!Number.isFinite(n) || n <= 0) return "$0";
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}K`;
+  return `$${Math.round(n)}`;
+}
+
 const HARD_BLOCK_LABELS = Object.freeze({
   "cabal-alert": "coordinated wallet cabal / shared-funder cluster",
   "liquidity-none": "zero indexed Solana DEX liquidity",
@@ -8025,6 +8541,8 @@ const HARD_BLOCK_LABELS = Object.freeze({
   "slippage-cliff": "extreme $10K exit slippage (>=15%)",
   "lp-deployer-withdrawable": "single unlocked LP holder controls >=50% of pool liquidity",
   "lp-concentrated-withdrawable": "top unlocked LP holders control withdrawable liquidity",
+  "lp-safety-unverified": "LP lock/burn safety could not be verified (fail-closed)",
+  "wash-volume-sybil": "Birdeye wash-bot volume ring combined with Sybil holder concentration",
   "unverified-pda-young": "high supply concentration in unverified off-curve PDAs",
   "concentration-extreme-young": "extreme top-10 holder concentration (>=60%)",
   "freeze-authority-active": "live non-regulated freeze authority (can lock holder exits)",
@@ -8059,6 +8577,7 @@ const LATENT_KEY_LABELS = Object.freeze({
   groupMemberPtr: "GroupMemberPointer authority",
   groupUpdate: "TokenGroup update authority",
   metadataPtr: "MetadataPointer authority",
+  metadataUpdate: "TokenMetadata update authority",
   permDel: "PermanentDelegate",
   scale: "ScaledUiAmount authority",
   fee: "TransferFeeConfig authority",
@@ -8083,6 +8602,9 @@ const LIMIT_REASON_LABELS = Object.freeze({
   "lp-unlocked": "unlocked fungible LP tokens",
   "lp-partial-unlocked": "partially unlocked LP tokens",
   "lp-clmm-unverified": "CLMM/DLMM position-NFT custody & lock status unverified",
+  "lp-safety-unverified": "LP lock/burn safety unverified (fail-closed)",
+  "wash-volume-detected": "Birdeye wash-bot / concentrated volume ring detected",
+  "t22-interest-bearing-accrued": "Token-2022 InterestBearingConfig accrued pre-update UI multiplier",
   "concentration-sybil-split": "Sybil multi-wallet supply split beyond top-10",
   "holder-coverage-top10-only": "only top-10 accounts inspected (supply outside top-10 unassessed for Sybil splits)",
   "concentration-high-young": "elevated top-10 concentration (>=45%)",
@@ -8354,6 +8876,9 @@ function buildTradeTicketCore(rawInp) {
   const m10 = typeof e.model10kBps === "number" && Number.isFinite(e.model10kBps) && e.model10kBps >= 0 ? e.model10kBps : null;
   const eff10FromRisk = typeof e.effective10kBps === "number" && Number.isFinite(e.effective10kBps) && e.effective10kBps >= 0 ? e.effective10kBps : null;
   const topLiq = Number(e.topPoolLiquidityUsd || 0);
+  const totalTrackedLiq = Number(e.totalLiquidityUsd || 0);
+  const trackedPoolCount = Number(e.poolCount || 0);
+  const nonMajorQuoteSym = e.nonMajorQuoteSymbol ? sanitizeUntrustedText(String(e.nonMajorQuoteSymbol), 16) : "";
   const eff10 = eff10FromRisk ?? rawL10 ?? m10;
   let exitCost;
   const isOfflineQuote = Boolean(inp.mockMode || e.liveSource === "offline-fixture");
@@ -8365,7 +8890,20 @@ function buildTradeTicketCore(rawInp) {
     model: { rt1kBps: m1, rt10kBps: m10 },
     live: { rt1kBps: rawL1, rt10kBps: rawL10, source: liveSource }
   };
-  if (topLiq <= 0 && rawL10 === null && m10 === null) {
+  const hasNonMajorOnlyRoute = topLiq <= 0 && rawL10 === null && m10 === null && (totalTrackedLiq > 0 || hardBlocks.includes("liquidity-nonmajor-quote-only"));
+  if (hasNonMajorOnlyRoute) {
+    const nPools = Math.max(1, trackedPoolCount || 1);
+    const quoteTag = nonMajorQuoteSym ? `, quoted in ${nonMajorQuoteSym}` : "";
+    const detailStr = totalTrackedLiq > 0
+      ? `No major-quote exit route (${fmtUsdShortTicket(totalTrackedLiq)} tracked across ${nPools} non-major pool(s)${quoteTag}) — $0 SOL/USD exit depth.`
+      : "No major-quote exit route (non-major quote pool(s) only; $0 SOL/USD exit depth).";
+    exitCost = {
+      status: "danger",
+      value: "NO MAJOR-QUOTE EXIT ROUTE",
+      detail: detailStr,
+      ...exitMeta
+    };
+  } else if (topLiq <= 0 && rawL10 === null && m10 === null) {
     exitCost = {
       status: "danger",
       value: "NO DEX LIQUIDITY",
@@ -8417,6 +8955,8 @@ function buildTradeTicketCore(rawInp) {
     } else if (cabal.status === "danger") {
       const hasTsInVal = Boolean(cachedTs && String(cabal.value || "").includes(cachedTs));
       bottomLine = `DO NOT BUY — Cabal / coordinated cluster detected${isCachedL2 && cachedTs && !hasTsInVal ? ` in cached L2 capture (${cachedTs})` : ""} (${cabal.value}); high insider-dump risk.`;
+    } else if (exitCost.value === "NO MAJOR-QUOTE EXIT ROUTE") {
+      bottomLine = `DO NOT BUY — ${exitCost.detail}`;
     } else if (exitCost.value === "NO DEX LIQUIDITY") {
       bottomLine = "DO NOT BUY — Zero indexed Solana DEX liquidity; you cannot exit this token.";
     } else if (hardBlocks.length > 0) {
@@ -8551,6 +9091,7 @@ function ticketInputFromReport(report, opts = {}) {
     holders: report?.holders,
     slippage: report?.slippage,
     jupiterMeta: effJupiterMeta,
+    birdeye: report?.birdeye || null,
     nowUnixSec: effNowUnixSec
   });
   const issuer = classifyRegulatedIssuer(mintInfo, { jupiterMeta: effJupiterMeta });
@@ -8629,6 +9170,10 @@ function ticketInputFromReport(report, opts = {}) {
     },
     exit: {
       topPoolLiquidityUsd: report?.pools?.topPoolLiquidityUsd ?? null,
+      totalLiquidityUsd: report?.pools?.totalLiquidityUsd ?? null,
+      poolCount: report?.pools?.poolCount ?? null,
+      majorQuotePoolCount: report?.pools?.majorQuotePoolCount ?? null,
+      nonMajorQuoteSymbol: report?.pools?.topPools?.[0]?.quoteSymbol || null,
       model1kBps: rowBps(report, 1000, "model"),
       model10kBps: rowBps(report, 10000, "model"),
       live1kBps: rowBps(report, 1000, "live"),
@@ -9695,7 +10240,7 @@ __exports.CSV_AUDIT_LIMITS = CSV_AUDIT_LIMITS;
 const { decodeBase58, encodeBase58, isValidSolanaAddress } = __require("./base58.js");
 const { concatBytes, decodeBase64, decodeBase64Strict, encodeBase64, readU16LE, readU32LE, readU64LE, utf8Encode, writeU32LE, writeU64LE } = __require("./bytes.js");
 const { canonicalJson, isPlainCanonicalObject, sha256BytesHex, sha256Hex } = __require("./canonical.js");
-const { deriveAssociatedTokenAddress, isOnEd25519Curve } = __require("./ed25519-curve.js");
+const { deriveAssociatedTokenAddress, isOnEd25519CurveSolana } = __require("./ed25519-curve.js");
 const { ADDRESS_LOOKUP_TABLE_PROGRAM_ID, ATOKEN_PROGRAM_ID, BPF_LOADER_2_PROGRAM_ID, BPF_LOADER_UPGRADEABLE_PROGRAM_ID, BPF_LOADER_V4_PROGRAM_ID, COMPUTE_BUDGET_PROGRAM_ID, MEMO_V1_PROGRAM_ID, MEMO_V2_PROGRAM_ID, MEV_TIP_ACCOUNTS, MEV_TIP_PROGRAMS, STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, VOTE_PROGRAM_ID, WSOL_MINT } = __require("./program-ids.js");
 
 const SYSTEM_PROGRAM = SYSTEM_PROGRAM_ID;
@@ -9796,6 +10341,8 @@ const TRUSTED_DEX_PROGRAMS = new Set([
 const HIGH_MAGNITUDE_RAW_TOKEN_UNITS = 10_000_000_000n;
 const UNLIMITED_APPROVE_THRESHOLD = 1_000_000_000_000_000n;
 const LARGE_SOL_LAMPORTS = 1_000_000_000n;
+const VERY_LARGE_SOL_LAMPORTS = 10_000_000_000n;
+const CRITICAL_SOL_LAMPORTS = 50_000_000_000n;
 const SEEDED_SOL_WARN_LAMPORTS = 100_000_000n;
 const JITO_TIP_WARN_LAMPORTS = 50_000_000n;
 const JITO_TIP_BLOCK_LAMPORTS = 250_000_000n;
@@ -10049,7 +10596,7 @@ function classifyDustMinOut(inAmt, outAmt) {
  */
 function isCanonicalAtaOf(candidateAddr, ownerAddr, mintAddr) {
   if (!candidateAddr || !ownerAddr || !mintAddr) return false;
-  if (isOnEd25519Curve(candidateAddr)) return false;
+  if (isOnEd25519CurveSolana(candidateAddr)) return false;
   try {
     const splAta = deriveAssociatedTokenAddress(ownerAddr, mintAddr, TOKEN_PROGRAM_ID).address;
     if (candidateAddr === splAta) return true;
@@ -10495,6 +11042,68 @@ function decodeDexInstruction(programId, data, accounts = [], signers = new Set(
         authority
       });
     }
+    // TX-04: Raydium AMM v4 canonical SwapBaseInV2 (tag 16) & SwapBaseOutV2 (tag 17), 8-account layout:
+    // [0: token_program, 1: amm, 2: amm_authority, 3: pool_coin_vault, 4: pool_pc_vault, 5: user_source, 6: user_dest, 7: user_owner]
+    if ((op === 16 || op === 17) && bytes.length >= 17) {
+      const a1 = readU64LE(bytes, 1);
+      const a2 = readU64LE(bytes, 9);
+      // Both SwapBaseInV2 (op=16: amount_in, min_out) and SwapBaseOutV2 (op=17: max_amount_in, amount_out) encode input FIRST at offset 1
+      const inAmt = a1;
+      const minOut = a2;
+      const preDustSev = classifyDustMinOut(inAmt, minOut);
+      if (accts.length < 8) {
+        if (inAmt >= UNLIMITED_APPROVE_THRESHOLD || preDustSev === "CRITICAL") {
+          const cf = normalizeFinding({
+            id: "DRN-010",
+            severity: "CRITICAL",
+            points: 60,
+            title: `Unbounded Raydium AMM v4 V2 Swap (in=${inAmt.toString()}, minOut=${minOut.toString()})`,
+            detail: `Raydium AMM v4 V2 swap specifies zero/dust minimum output or extreme input (${accts.length} accts).`
+          });
+          findings.push(cf);
+          return { decoded: true, opaque: true, reason: "truncated_unbounded_raydium_swap_v2", action: "RaydiumAMM::SwapV2", detail: cf.detail, inAmountRaw: inAmt.toString(), minOutRaw: minOut.toString(), accounts: [...accts], findings };
+        }
+        const f = normalizeFinding({
+          id: "DRN-007",
+          severity: "HIGH",
+          points: 35,
+          title: `Opaque / Truncated Raydium AMM v4 V2 Account Layout (${accts.length} < 8)`,
+          detail: `Raydium AMM v4 V2 swap carries only ${accts.length} accounts (expected >=8) — fail-closed.`
+        });
+        findings.push(f);
+        return { decoded: false, opaque: true, reason: "truncated_raydium_v2_accounts", action: "RaydiumAMM::OpaqueSwap", detail: f.detail, accounts: [...accts], findings };
+      }
+      const sourceAccount = accts[5];
+      const destinationAccount = accts[6];
+      const authority = accts[7];
+      const dustSev = classifyDustMinOut(inAmt, minOut);
+      if (inAmt >= UNLIMITED_APPROVE_THRESHOLD || dustSev === "CRITICAL") {
+        findings.push(normalizeFinding({
+          id: "DRN-010",
+          severity: "CRITICAL",
+          points: 60,
+          title: `Unbounded Raydium AMM v4 V2 Swap (in=${inAmt.toString()}, minOut=${minOut.toString()})`,
+          detail: `Raydium AMM v4 op=${op} sets zero/dust output floor or extreme input amount, exposing wallet balance to drain.`
+        }));
+      } else if (dustSev === "HIGH") {
+        findings.push(normalizeFinding({
+          id: "DRN-010",
+          severity: "HIGH",
+          points: 35,
+          title: `Extreme Raydium AMM v4 V2 Swap Ratio (in=${inAmt.toString()}, minOut=${minOut.toString()})`,
+          detail: `Raydium AMM v4 op=${op} sets suspiciously wide in/minOut ratio.`
+        }));
+      }
+      return checkDestAndEmit({
+        action: op === 16 ? "RaydiumAMM::SwapBaseInV2" : "RaydiumAMM::SwapBaseOutV2",
+        detail: `Raydium AMM v4 V2 op=${op} in=${inAmt.toString()} minOut=${minOut.toString()}`,
+        inAmount: inAmt,
+        minOut,
+        sourceAccount,
+        destinationAccount,
+        authority
+      });
+    }
     if (op === 4) {
       const hasSigner = signerSet.size === 0 || accts.some((a) => signerSet.has(a));
       const f = normalizeFinding({
@@ -10878,6 +11487,11 @@ function decodeDexInstruction(programId, data, accounts = [], signers = new Set(
       }
     } else if (isOrca) {
       if (isOrcaTwoHopV2) {
+        // Verified against official orca_whirlpools_client 2.0.2 / instructions/v2/two_hop_swap.rs:
+        // 0 whirlpool_one, 1 whirlpool_two, 2 token_mint_input, 3 token_mint_intermediate, 4 token_mint_output,
+        // 5 token_program_input, 6 token_program_intermediate, 7 token_program_output, 8 token_owner_account_input,
+        // 9 token_vault_one_input, 10 token_vault_one_intermediate, 11 token_vault_two_intermediate,
+        // 12 token_vault_two_output, 13 token_owner_account_output, 14 token_authority (signer)
         authority = accts[14];
         sourceAccount = accts[8];
         destinationAccount = accts[13];
@@ -12654,13 +13268,18 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), opts = {}
         if (lamports >= LARGE_SOL_LAMPORTS || (isAltHidden && lamports > 0n) || (isCosignerDrain && lamports > 0n)) {
           const cosigCrit = isCosignerDrain && lamports >= 2_000_000_000n;
           const cosigHigh = isCosignerDrain && lamports >= LARGE_SOL_LAMPORTS;
-          const sev = cosigCrit ? "CRITICAL" : (isAltHidden || cosigHigh ? "HIGH" : "MEDIUM");
-          const pts = cosigCrit ? 60 : (isAltHidden || cosigHigh ? 35 : 20);
+          // TX-03: Escalate >=10 SOL unverified fee-payer transfers to HIGH/50 (DRAINER_BLOCK) & >=50 SOL to CRITICAL/60
+          const massiveCrit = !isAltHidden && !isCosignerDrain && lamports >= CRITICAL_SOL_LAMPORTS;
+          const massiveHigh = !isAltHidden && !isCosignerDrain && lamports >= VERY_LARGE_SOL_LAMPORTS;
+          const sev = (cosigCrit || massiveCrit) ? "CRITICAL" : (isAltHidden || cosigHigh || massiveHigh ? "HIGH" : "MEDIUM");
+          const pts = (cosigCrit || massiveCrit) ? 60 : (massiveHigh ? 50 : (isAltHidden || cosigHigh ? 35 : 20));
+          const code = isAltHidden || isCosignerDrain ? undefined : (massiveHigh ? "LARGE_SOL_DRAIN" : "LARGE_SOL_OUTFLOW");
           findings.push(normalizeFinding({
             id: "DRN-006",
+            ...(code ? { code } : {}),
             severity: sev,
             points: pts,
-            title: isAltHidden ? `SOL Transfer to Unresolved ALT Account (${sol.toFixed(2)} SOL)` : isCosignerDrain ? `Co-Signer SOL Outflow (${sol.toFixed(4)} SOL)` : `Large SOL Transfer (${sol.toFixed(2)} SOL)`,
+            title: isAltHidden ? `SOL Transfer to Unresolved ALT Account (${sol.toFixed(2)} SOL)` : isCosignerDrain ? `Co-Signer SOL Outflow (${sol.toFixed(4)} SOL)` : massiveHigh ? `High-Value SOL Drain Transfer (${sol.toFixed(2)} SOL)` : `Large SOL Transfer (${sol.toFixed(2)} SOL)`,
             detail
           }));
         } else if (isExternalOut && lamports > 0n && !isBenignAtaRent && !isSmallKnownMevTip) {
@@ -12887,17 +13506,21 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), opts = {}
                 detail
               }));
             } else if (estUsd === null && op === 12) {
+              // TX-03: Unpriced TransferChecked escalates cleanly by magnitude (CRITICAL >=10^15, HIGH/50 DRAINER_BLOCK >=10^10, HIGH/35 WARN smaller)
+              const isHugeUnpriced = amount >= UNLIMITED_APPROVE_THRESHOLD;
+              const isLargeUnpriced = amount >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
               findings.push(normalizeFinding({
                 id: "DRN-006",
                 code: "UNPRICED_TOKEN_OUTFLOW",
-                severity: isInnerCpi ? "HIGH" : "MEDIUM",
-                points: isInnerCpi ? 35 : 20,
-                title: `Unpriced Token Outflow (${action})`,
+                severity: isHugeUnpriced ? "CRITICAL" : "HIGH",
+                points: isHugeUnpriced ? 60 : (isLargeUnpriced ? 50 : 35),
+                title: (isHugeUnpriced || isLargeUnpriced) ? `Large Unpriced Token Outflow (${action})` : `Unpriced Token Outflow (${action})`,
                 detail
               }));
             } else {
               findings.push(normalizeFinding({
                 id: "DRN-006",
+                code: isInnerCpi ? "CPI_TOKEN_OUTFLOW" : "VERIFIED_MINT_TOKEN_OUTFLOW",
                 severity: isInnerCpi ? "HIGH" : "MEDIUM",
                 points: isInnerCpi ? 35 : 20,
                 title: `Token Transfer Outflow (${action})`,
@@ -13563,9 +14186,21 @@ function analyzeParsedInstruction(ix, feePayer, opts = {}) {
             title: `Large Token Outflow (~$${estUsd.toFixed(2)}) (${t})`,
             detail: `Transfers ${amtStr} token units to ${shortAddr(dest)}. Verify recipient before signing.`
           });
+        } else if (estUsd === null && t === "transferChecked") {
+          const isHugeUnpriced = rawBig >= UNLIMITED_APPROVE_THRESHOLD;
+          const isLargeUnpriced = rawBig >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
+          ixFindings.push({
+            id: "DRN-006",
+            code: "UNPRICED_TOKEN_OUTFLOW",
+            severity: isHugeUnpriced ? "CRITICAL" : "HIGH",
+            points: isHugeUnpriced ? 60 : (isLargeUnpriced ? 50 : 35),
+            title: (isHugeUnpriced || isLargeUnpriced) ? `Large Unpriced Token Outflow (${t})` : `Unpriced Token Outflow (${t})`,
+            detail: `Transfers ${amtStr} unpriced token units to ${shortAddr(dest)}. Verify recipient before signing.`
+          });
         } else {
           ixFindings.push({
             id: "DRN-006",
+            code: isInnerCpi ? "CPI_TOKEN_OUTFLOW" : "VERIFIED_MINT_TOKEN_OUTFLOW",
             severity: isInnerCpi ? "HIGH" : "MEDIUM",
             points: isInnerCpi ? 35 : 20,
             title: `SPL Token Outflow (${t})`,
@@ -13601,11 +14236,14 @@ function analyzeParsedInstruction(ix, feePayer, opts = {}) {
       } else if (!isInnerCpi && ((lam >= LARGE_SOL_LAMPORTS && dest !== src && (isFromSigner || !feePayer)) || (isCosigner && lam > 0n))) {
         const cosigCrit = isCosigner && lam >= 2_000_000_000n;
         const cosigHigh = isCosigner && lam >= LARGE_SOL_LAMPORTS;
+        const massiveCrit = !isCosigner && lam >= CRITICAL_SOL_LAMPORTS;
+        const massiveHigh = !isCosigner && lam >= VERY_LARGE_SOL_LAMPORTS;
         ixFindings.push({
           id: "DRN-006",
-          severity: cosigCrit ? "CRITICAL" : (cosigHigh ? "HIGH" : "MEDIUM"),
-          points: cosigCrit ? 60 : (cosigHigh ? 35 : 20),
-          title: isCosigner ? `Co-Signer Native SOL Outflow (${sol.toFixed(4)} SOL)` : `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
+          ...(!isCosigner ? { code: massiveHigh ? "LARGE_SOL_DRAIN" : "LARGE_SOL_OUTFLOW" } : {}),
+          severity: (cosigCrit || massiveCrit) ? "CRITICAL" : (cosigHigh || massiveHigh ? "HIGH" : "MEDIUM"),
+          points: (cosigCrit || massiveCrit) ? 60 : (massiveHigh ? 50 : (cosigHigh ? 35 : 20)),
+          title: isCosigner ? `Co-Signer Native SOL Outflow (${sol.toFixed(4)} SOL)` : massiveHigh ? `High-Value SOL Drain Transfer (${sol.toFixed(2)} SOL)` : `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
           detail
         });
       }
@@ -13694,6 +14332,7 @@ function analyzeParsedRpcTransaction(tx, signature) {
   const analyzedIxs = [];
   const findings = [];
   let aggSolOut = 0n;
+  let aggSolOutCount = 0;
   let aggJitoTip = 0n;
   let aggCreateAcctSol = 0n;
   let aggSeededSol = 0n;
@@ -13743,6 +14382,7 @@ function analyzeParsedRpcTransaction(tx, signature) {
         const fromSigner = Boolean(src && (src === feePayer || signerSet.has(src)));
         if (lam > 0n && dest !== src && (fromSigner || isSeededOrNonce || !feePayer)) {
           aggSolOut += lam;
+          aggSolOutCount += 1;
           if (isCreate) aggCreateAcctSol += lam;
           if (isSeededOrNonce) aggSeededSol += lam;
           if (dest && MEV_TIP_ACCOUNTS.has(dest)) aggJitoTip += lam;
@@ -13796,6 +14436,7 @@ function analyzeParsedRpcTransaction(tx, signature) {
           const fromSigner = Boolean(src && (src === feePayer || signerSet.has(src)));
           if (lam > 0n && dest !== src && (fromSigner || isSeededOrNonce || !feePayer)) {
             aggSolOut += lam;
+            aggSolOutCount += 1;
             if (isCreate) aggCreateAcctSol += lam;
             if (isSeededOrNonce) aggSeededSol += lam;
             if (dest && MEV_TIP_ACCOUNTS.has(dest)) aggJitoTip += lam;
@@ -13869,8 +14510,22 @@ function analyzeParsedRpcTransaction(tx, signature) {
   if (aggSeededSol >= LARGE_SOL_LAMPORTS && !findings.some((f) => f.code === "AGGREGATE_SEEDED_SOL")) {
     findings.push(normalizeFinding({ id: "DRN-006", code: "AGGREGATE_SEEDED_SOL", severity: "CRITICAL", points: 60, title: `Aggregate Seeded/Nonce SOL Outflow (${lamportsToSolNumber(aggSeededSol).toFixed(2)} SOL)`, detail: `Split TransferWithSeed/WithdrawNonceAccount calls drain ${lamportsToSolNumber(aggSeededSol).toFixed(4)} SOL (>= 1 SOL critical threshold).` }));
   }
-  if (aggSolOut >= LARGE_SOL_LAMPORTS && !findings.some((f) => f.id === "DRN-006")) {
-    findings.push(normalizeFinding({ id: "DRN-006", severity: "MEDIUM", points: 20, title: `Cumulative SOL Outflow (${lamportsToSolNumber(aggSolOut).toFixed(2)} SOL)`, detail: `Cumulative decoded SOL outflow is ${lamportsToSolNumber(aggSolOut).toFixed(4)} SOL.` }));
+  // TX-10: Cumulative split-SOL check (never dead-coded by per-transfer LOW/MEDIUM DRN-006)
+  if (
+    aggSolOut >= LARGE_SOL_LAMPORTS &&
+    !findings.some((f) => f.id === "DRN-006" && (f.severity === "HIGH" || f.severity === "CRITICAL")) &&
+    (aggSolOutCount >= 2 || !findings.some((f) => f.id === "DRN-006"))
+  ) {
+    const isCritSplit = aggSolOut >= VERY_LARGE_SOL_LAMPORTS;
+    const isHighSplit = !isCritSplit && (aggSolOut >= 5_000_000_000n || (aggSolOutCount >= 2 && aggSolOut >= 2_000_000_000n));
+    findings.push(normalizeFinding({
+      id: "DRN-006",
+      code: "CUMULATIVE_SOL_OUTFLOW",
+      severity: isCritSplit ? "CRITICAL" : (isHighSplit ? "HIGH" : "MEDIUM"),
+      points: isCritSplit ? 60 : (isHighSplit ? 50 : 20),
+      title: `Cumulative Split SOL Outflow (${lamportsToSolNumber(aggSolOut).toFixed(2)} SOL${aggSolOutCount >= 2 ? ` across ${aggSolOutCount} transfers` : ""})`,
+      detail: `Cumulative decoded SOL outflow is ${lamportsToSolNumber(aggSolOut).toFixed(4)} SOL.`
+    }));
   }
   const cbAnomaly = cbMalformed || cbUnitsSeen > 1 || cbPriceSeen > 1 || cbLegacySeen > 0;
   if (cbAnomaly && !findings.some((f) => f.code === "COMPUTE_BUDGET_MALFORMED" || f.code === "COMPUTE_BUDGET_DEPRECATED")) {
@@ -14479,14 +15134,24 @@ function analyzeRawTransactionBase64Sync(base64Tx, { simulationFixture = null, r
   } else if (aggSeededSol >= SEEDED_SOL_WARN_LAMPORTS && !findings.some((f) => f.id === "DRN-006" && (f.severity === "HIGH" || f.severity === "CRITICAL"))) {
     findings.push(normalizeFinding({ id: "DRN-006", code: "AGGREGATE_SEEDED_SOL", severity: "HIGH", points: 35, title: `Aggregate Seeded/Nonce SOL Outflow (${lamportsToSolNumber(aggSeededSol).toFixed(2)} SOL)`, detail: `Split TransferWithSeed/WithdrawNonceAccount instructions total ${lamportsToSolNumber(aggSeededSol).toFixed(4)} SOL.` }));
   }
-  // Cumulative split SOL outflow >= 1 SOL (catches split-sweep transfers like 3 x 0.45 = 1.35 SOL)
-  if (BigInt(decodedOutflow.solOutLamports || "0") >= LARGE_SOL_LAMPORTS && !findings.some((f) => f.id === "DRN-006")) {
-    const cumSol = Number(BigInt(decodedOutflow.solOutLamports)) / 1e9;
+  // TX-10: Cumulative split SOL outflow >= 1 SOL (catches split-sweep transfers like 3 x 0.45 = 1.35 SOL or 10 x 0.99 = 9.9 SOL).
+  // Never dead-coded by per-transfer LOW/MEDIUM DRN-006 findings!
+  const cumSolLam = BigInt(decodedOutflow.solOutLamports || "0");
+  const splitSolXferCount = (decodedOutflow.solTransfers || []).filter((st) => st && st.countedAsOutflow && safeParseBigInt(st.lamports, 0n) > 0n).length;
+  if (
+    cumSolLam >= LARGE_SOL_LAMPORTS &&
+    !findings.some((f) => f.id === "DRN-006" && (f.severity === "HIGH" || f.severity === "CRITICAL")) &&
+    (splitSolXferCount >= 2 || !findings.some((f) => f.id === "DRN-006"))
+  ) {
+    const cumSol = Number(cumSolLam) / 1e9;
+    const isCritSplit = cumSolLam >= VERY_LARGE_SOL_LAMPORTS;
+    const isHighSplit = !isCritSplit && (cumSolLam >= 5_000_000_000n || (splitSolXferCount >= 2 && cumSolLam >= 2_000_000_000n));
     findings.push(normalizeFinding({
       id: "DRN-006",
-      severity: "MEDIUM",
-      points: 20,
-      title: `Cumulative SOL Outflow (${cumSol.toFixed(2)} SOL)`,
+      code: "CUMULATIVE_SOL_OUTFLOW",
+      severity: isCritSplit ? "CRITICAL" : (isHighSplit ? "HIGH" : "MEDIUM"),
+      points: isCritSplit ? 60 : (isHighSplit ? 50 : 20),
+      title: `Cumulative Split SOL Outflow (${cumSol.toFixed(2)} SOL${splitSolXferCount >= 2 ? ` across ${splitSolXferCount} transfers` : ""})`,
       detail: `Cumulative decoded SOL outflow across instructions is ${cumSol.toFixed(4)} SOL (>= 1.00 SOL threshold). Verify all recipients before signing.`
     }));
   }
@@ -14901,9 +15566,18 @@ const ALLOWLIST_WAIVABLE_LOW_CODES = new Set([
   "UNVERIFIED_CREATE_ACCOUNT_SOL",
   "UNVERIFIED_THIRD_PARTY_ATA_RENT"
 ]);
+// TX-09: Explicitly allowlisted MEDIUM outflows (plain fee-payer <10 SOL or top-level priced <$1k SPL TransferChecked)
+// may also auto-approve when every recipient is on recipientAllowlist and all SOL/USD caps pass. Never waives HIGH/CRITICAL or non-DRN-006!
+const ALLOWLIST_WAIVABLE_MEDIUM_CODES = new Set([
+  "LARGE_SOL_OUTFLOW",
+  "VERIFIED_MINT_TOKEN_OUTFLOW"
+]);
 function isAllowlistSolWaivableFindings(findings) {
   return Array.isArray(findings) && findings.length > 0 && findings.every(
-    (f) => f && f.severity === "LOW" && ALLOWLIST_WAIVABLE_LOW_CODES.has(f.code)
+    (f) => f && f.id === "DRN-006" && (
+      (f.severity === "LOW" && ALLOWLIST_WAIVABLE_LOW_CODES.has(f.code)) ||
+      (f.severity === "MEDIUM" && ALLOWLIST_WAIVABLE_MEDIUM_CODES.has(f.code))
+    )
   );
 }
 
@@ -16804,15 +17478,67 @@ function applyGateToSession(sessionState = {}, gate, nowIso = null) {
 /**
  * GUARD-4: In-memory atomic multi-tx reservation coordinator (defeats concurrent Promise.all double-spend races).
  */
-function createSessionReservationManager(initialSession = {}) {
+function createSessionReservationManager(initialSession = {}, managerOpts = {}) {
   let state = isPlainObj(initialSession) ? deepCloneSessionMaps(initialSession) : initialSession;
   const pending = new Map();
   const seenTxHashes = new Set();
   const committedTxHashes = new Set();
+  const mOpts = isPlainObj(managerOpts) ? managerOpts : {};
+  const clockFn = typeof mOpts.clockFn === "function" ? mOpts.clockFn : () => Date.now();
+  const useTrustedClock = mOpts.useTrustedClock === true;
+  const trustCallerNowIso = mOpts.trustCallerNowIso === true;
+  const maxForwardSkewMs = typeof mOpts.maxForwardSkewMs === "number" && Number.isFinite(mOpts.maxForwardSkewMs) && mOpts.maxForwardSkewMs >= 0
+    ? mOpts.maxForwardSkewMs
+    : 5 * 60 * 1000;
   let lastNowMs = 0;
   let nextReservationSeq = 0;
+  let anchorWallMs = null;
+  let anchorCallerTsMs = null;
+  let killSwitchReason = null;
   let maxSeenUtcDay = isPlainObj(initialSession) && isValidCalendarUtcDay(initialSession.utcDay) ? initialSession.utcDay : null;
   let lockChain = Promise.resolve();
+
+  const latchKillSwitchState = (active, reason = null) => {
+    const nextKs = Boolean(active);
+    killSwitchReason = nextKs ? (typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 200) : "operator_kill_switch") : null;
+    if (!isPlainObj(state)) return;
+    if (typeof state.sessionDigest === "string" && /^[0-9a-f]{64}$/.test(state.sessionDigest)) {
+      const todayUtc = isValidCalendarUtcDay(state.utcDay) ? state.utcDay : new Date(clockFn()).toISOString().slice(0, 10);
+      const integrity = validateBaseState(state, todayUtc);
+      if (integrity.ok) {
+        const prevDigest = state.sessionDigest;
+        const nextSeq = (isSafeSeq(state.sessionSeq) ? state.sessionSeq : 0) + 1;
+        const pm = normalizePriceMap(state.prices, "session.prices", { throwOnError: false }).map;
+        const tam = normalizeTokenAccountsMap(state.tokenAccounts, "session.tokenAccounts", { throwOnError: false }).map;
+        const nextState = {
+          ...deepCloneSessionMaps(state),
+          utcDay: state.utcDay || todayUtc,
+          sessionSeq: nextSeq,
+          killSwitchActive: nextKs,
+          prevSessionDigest: prevDigest,
+          lastPolicyDigest: null
+        };
+        nextState.sessionDigest = sha256Hex(canonicalJson(agentSessionDigestInput({
+          prevDigest,
+          utcDay: nextState.utcDay,
+          spentTodayLamports: integrity.storedLam.toString(),
+          spentTodaySol: lamportsToSol(integrity.storedLam),
+          spentTodayUsd: microToUsd(integrity.storedUsdMicro),
+          spentTodayUsdMicro: integrity.storedUsdMicro.toString(),
+          walletSolBalance: integrity.balLam === null ? null : lamportsToSol(integrity.balLam),
+          solUsdPrice: integrity.normSolUsd,
+          prices: pm,
+          tokenAccounts: tam,
+          sessionSeq: nextSeq,
+          killSwitchActive: nextKs,
+          policyDigest: null
+        })));
+        state = deepCloneSessionMaps(nextState);
+        return;
+      }
+    }
+    state = { ...deepCloneSessionMaps(state), killSwitchActive: nextKs };
+  };
 
   const withLock = (fn) => {
     const run = lockChain.then(fn, fn);
@@ -16824,7 +17550,9 @@ function createSessionReservationManager(initialSession = {}) {
     for (const [id, r] of pending.entries()) {
       if (nowMs > r.expiresAtMs) {
         pending.delete(id);
-        if (r.txHash && !committedTxHashes.has(r.txHash)) seenTxHashes.delete(r.txHash);
+        for (const rk of (r.replayKeys || (r.txHash ? [r.txHash] : []))) {
+          if (!committedTxHashes.has(rk)) seenTxHashes.delete(rk);
+        }
       }
     }
   };
@@ -16954,9 +17682,24 @@ function createSessionReservationManager(initialSession = {}) {
   };
 
   return {
-    getState: () => ({ ...(isPlainObj(state) ? deepCloneSessionMaps(state) : {}), pendingReservationCount: pending.size }),
+    getState: () => ({
+      ...(isPlainObj(state) ? deepCloneSessionMaps(state) : {}),
+      ...(killSwitchReason ? { killSwitchReason } : {}),
+      pendingReservationCount: pending.size
+    }),
     evaluateAndReserve(txReport, policyConfig = {}, reserveOpts = {}) {
-      const { nowMs = Date.now(), ttlMs = 60_000, nowIso = null, options = {} } = isPlainObj(reserveOpts) ? reserveOpts : {};
+      const ro = isPlainObj(reserveOpts) ? reserveOpts : {};
+      const baseOptions = isPlainObj(ro.options) ? ro.options : {};
+      const { nowMs = clockFn(), ttlMs = 60_000, nowIso = null } = ro;
+      // TX-01: Forward rawTxBase64 / resolvedAltKeys / tokenAccountMeta / expected hash bindings from top-level reserveOpts!
+      const forwardedGateOpts = {
+        ...baseOptions,
+        ...(ro.rawTxBase64 !== undefined ? { rawTxBase64: ro.rawTxBase64 } : {}),
+        ...(ro.resolvedAltKeys !== undefined ? { resolvedAltKeys: ro.resolvedAltKeys } : {}),
+        ...(ro.tokenAccountMeta !== undefined ? { tokenAccountMeta: ro.tokenAccountMeta } : {}),
+        ...(ro.expectedRawTxSha256 !== undefined ? { expectedRawTxSha256: ro.expectedRawTxSha256 } : {}),
+        ...(ro.expectedMessageSha256 !== undefined ? { expectedMessageSha256: ro.expectedMessageSha256 } : {})
+      };
       return withLock(() => {
         if (typeof nowMs !== "number" || !Number.isFinite(nowMs) || nowMs < 0 || nowMs > MAX_SAFE_NOW_MS) {
           throw new AgentPolicyInputError(`Invalid reservation nowMs "${safeValStr(nowMs)}" (expected finite number in [0, ${MAX_SAFE_NOW_MS}])`);
@@ -16966,7 +17709,20 @@ function createSessionReservationManager(initialSession = {}) {
         }
         if (nowMs > lastNowMs) lastNowMs = nowMs;
         expireStale(nowMs);
-        const effNowIso = nowIso ?? options?.nowIso ?? null;
+        // TX-08: Latch kill switch onto persistent session state before any early-deny check so an emergency halt never fails to persist.
+        const policyKillSwitchRequested = isPlainObj(policyConfig) && policyConfig.killSwitchActive === true;
+        if (policyKillSwitchRequested && isPlainObj(state) && state.killSwitchActive !== true) {
+          latchKillSwitchState(true, "policy_kill_switch_latched");
+        }
+        const killSwitchViolationIfActive = () =>
+          (policyKillSwitchRequested || (isPlainObj(state) && state.killSwitchActive === true))
+            ? [{ code: "KILL_SWITCH_ACTIVE", rule: "killSwitchActive", message: "Emergency kill switch is active — all autonomous signing is halted.", limit: false, actual: true }]
+            : [];
+        const wallMs = clockFn();
+        const trustedTodayUtc = new Date(wallMs).toISOString().slice(0, 10);
+        // TX-02 + Stage-1A BLOCKER 3: Trusted monotonic clock defense blocking forward, backward, midnight-straddle & backdate-then-omit daily-cap resets.
+        const callerNowIso = useTrustedClock ? null : (nowIso ?? baseOptions?.nowIso ?? null);
+        const effNowIso = callerNowIso !== null ? callerNowIso : new Date(wallMs).toISOString();
         const todayUtc = parseTodayUtcFromIso(effNowIso);
         if (maxSeenUtcDay && todayUtc < maxSeenUtcDay) {
           return {
@@ -16974,8 +17730,69 @@ function createSessionReservationManager(initialSession = {}) {
             decisionLabel: "POLICY_DENY",
             allowSign: false,
             reservationId: null,
-            violations: [{ code: "MALFORMED_SESSION", rule: "session", message: `Pre-commit UTC clock rollback rejected (${todayUtc} < ${maxSeenUtcDay}).`, limit: `>= ${maxSeenUtcDay}`, actual: todayUtc }]
+            violations: [
+              ...killSwitchViolationIfActive(),
+              { code: "MALFORMED_SESSION", rule: "session", message: `Pre-commit UTC clock rollback rejected (${todayUtc} < ${maxSeenUtcDay}).`, limit: `>= ${maxSeenUtcDay}`, actual: todayUtc }
+            ]
           };
+        }
+        if (callerNowIso !== null && !trustCallerNowIso) {
+          if (todayUtc > trustedTodayUtc) {
+            return {
+              decision: "DENY",
+              decisionLabel: "POLICY_DENY",
+              allowSign: false,
+              reservationId: null,
+              violations: [
+                ...killSwitchViolationIfActive(),
+                { code: "CLOCK_FORWARD_SKEW_REJECTED", rule: "session", message: `Caller-supplied future UTC day (${todayUtc} > trusted ${trustedTodayUtc}) rejected fail-closed.`, limit: `<= ${trustedTodayUtc}`, actual: todayUtc }
+              ]
+            };
+          }
+          if (todayUtc < trustedTodayUtc) {
+            return {
+              decision: "DENY",
+              decisionLabel: "POLICY_DENY",
+              allowSign: false,
+              reservationId: null,
+              violations: [
+                ...killSwitchViolationIfActive(),
+                { code: "CLOCK_SKEW_REJECTED", rule: "session", message: `Caller-supplied past UTC day (${todayUtc} < trusted ${trustedTodayUtc}) rejected fail-closed to prevent backdate-then-rollover daily-cap reset.`, limit: `== ${trustedTodayUtc}`, actual: todayUtc }
+              ]
+            };
+          }
+          const callerTsMs = Date.parse(effNowIso);
+          if (Math.abs(callerTsMs - wallMs) > maxForwardSkewMs) {
+            const skewCode = callerTsMs > wallMs ? "CLOCK_FORWARD_SKEW_REJECTED" : "CLOCK_SKEW_REJECTED";
+            return {
+              decision: "DENY",
+              decisionLabel: "POLICY_DENY",
+              allowSign: false,
+              reservationId: null,
+              violations: [
+                ...killSwitchViolationIfActive(),
+                { code: skewCode, rule: "session", message: `Caller-supplied nowIso skewed ${Math.round(Math.abs(callerTsMs - wallMs) / 1000)}s from trusted wall clock — rejected fail-closed.`, limit: `<= ${Math.round(maxForwardSkewMs / 1000)}s skew`, actual: effNowIso }
+              ]
+            };
+          }
+          if (anchorCallerTsMs !== null && anchorWallMs !== null) {
+            const elapsedWall = Math.max(0, wallMs - anchorWallMs);
+            if (callerTsMs > anchorCallerTsMs + elapsedWall + maxForwardSkewMs) {
+              return {
+                decision: "DENY",
+                decisionLabel: "POLICY_DENY",
+                allowSign: false,
+                reservationId: null,
+                violations: [
+                  ...killSwitchViolationIfActive(),
+                  { code: "CLOCK_FORWARD_SKEW_REJECTED", rule: "session", message: `Caller-supplied nowIso jumped ${Math.round((callerTsMs - (anchorCallerTsMs + elapsedWall)) / 1000)}s ahead of elapsed monotonic wall time — daily cap rollover manipulation rejected fail-closed.`, limit: `<= ${Math.round(maxForwardSkewMs / 1000)}s skew`, actual: effNowIso }
+                ]
+              };
+            }
+          } else {
+            anchorWallMs = wallMs;
+            anchorCallerTsMs = callerTsMs;
+          }
         }
         const integrity = validateBaseState(state, todayUtc);
         if (!integrity.ok) {
@@ -16988,15 +17805,21 @@ function createSessionReservationManager(initialSession = {}) {
           };
         }
         const rawTxH = typeof txReport?.rawTxSha256 === "string" && txReport.rawTxSha256 ? txReport.rawTxSha256 : null;
+        const rawMsgH = typeof txReport?.messageSha256 === "string" && txReport.messageSha256 ? txReport.messageSha256 : null;
         const rawFwD = typeof txReport?.firewallDigest === "string" && txReport.firewallDigest ? txReport.firewallDigest : null;
-        const txHash = rawTxH || rawFwD || null;
-        if (txHash && seenTxHashes.has(txHash)) {
+        const txHash = rawTxH || rawMsgH || rawFwD || null;
+        const preReplayKeys = [];
+        if (rawTxH) preReplayKeys.push(`raw:${rawTxH}`);
+        if (rawMsgH) preReplayKeys.push(`msg:${rawMsgH}`);
+        if (rawFwD) preReplayKeys.push(`fw:${rawFwD}`);
+        const hitPreReplay = preReplayKeys.find((k) => seenTxHashes.has(k));
+        if (hitPreReplay) {
           return {
             decision: "DENY",
             decisionLabel: "POLICY_DENY",
             allowSign: false,
             reservationId: null,
-            violations: [{ code: "TX_REPLAY_DETECTED", rule: "session", message: "Identical transaction hash was already committed or reserved.", limit: "unique txHash", actual: txHash.slice(0, 16) }]
+            violations: [{ code: "TX_REPLAY_DETECTED", rule: "session", message: "Identical transaction or signed message hash was already committed or reserved.", limit: "unique txHash/messageSha256", actual: hitPreReplay.slice(0, 20) }]
           };
         }
         let reservedLam = 0n;
@@ -17010,9 +17833,13 @@ function createSessionReservationManager(initialSession = {}) {
           reservedWalletDebitLam += r.walletDebitLamports;
         }
         const normPolForFloor = normalizeAgentPolicy(policyConfig);
+        // TX-08: Latch kill switch onto persistent session state when triggered via policyConfig.
+        if (normPolForFloor.killSwitchActive && state.killSwitchActive !== true) {
+          latchKillSwitchState(true, "policy_kill_switch_latched");
+        }
         const { effectiveSolUsdPrice: floorSolUsd } = resolveEffectiveSolUsdPrice(normPolForFloor, integrity.normSolUsd, {
-          allowCallerPrices: options?.allowCallerPrices !== false,
-          trustedPrices: isPlainObj(options?.trustedPrices) ? options.trustedPrices : null
+          allowCallerPrices: baseOptions?.allowCallerPrices !== false,
+          trustedPrices: isPlainObj(baseOptions?.trustedPrices) ? baseOptions.trustedPrices : null
         });
         const stateRolledOver = Boolean(state.utcDay && state.utcDay < todayUtc);
         const baseSpentLam = stateRolledOver ? 0n : integrity.storedLam;
@@ -17036,16 +17863,33 @@ function createSessionReservationManager(initialSession = {}) {
           prevSessionDigest: undefined,
           lastPolicyDigest: undefined
         };
-        const gate = evaluateAgentPolicyGate(txReport, policyConfig, effSession, { ...options, nowIso: effNowIso });
+        const gate = evaluateAgentPolicyGate(txReport, policyConfig, effSession, { ...forwardedGateOpts, nowIso: effNowIso });
         if (!gate.allowSign) return { ...gate, reservationId: null };
-        if (!txHash) {
+        const replayKeySet = new Set(preReplayKeys);
+        if (typeof gate.boundRawTxSha256 === "string" && gate.boundRawTxSha256) replayKeySet.add(`raw:${gate.boundRawTxSha256}`);
+        if (typeof gate.boundMessageSha256 === "string" && gate.boundMessageSha256) replayKeySet.add(`msg:${gate.boundMessageSha256}`);
+        if (typeof gate.boundFirewallDigest === "string" && gate.boundFirewallDigest) replayKeySet.add(`fw:${gate.boundFirewallDigest}`);
+        const replayKeys = [...replayKeySet];
+        const effTxHash = txHash || gate.boundRawTxSha256 || gate.boundMessageSha256 || gate.boundFirewallDigest || null;
+        if (!effTxHash || replayKeys.length === 0) {
           return {
             ...gate,
             decision: "DENY",
             decisionLabel: "POLICY_DENY",
             allowSign: false,
             reservationId: null,
-            violations: [...(gate.violations || []), { code: "TX_HASH_MISSING", rule: "session", message: "Approved reservation requires rawTxSha256 or firewallDigest for replay protection (fail-closed).", limit: "64-hex hash", actual: "null" }]
+            violations: [...(gate.violations || []), { code: "TX_HASH_MISSING", rule: "session", message: "Approved reservation requires rawTxSha256, messageSha256, or firewallDigest for replay protection (fail-closed).", limit: "64-hex hash", actual: "null" }]
+          };
+        }
+        const hitPostReplay = replayKeys.find((k) => seenTxHashes.has(k));
+        if (hitPostReplay) {
+          return {
+            ...gate,
+            decision: "DENY",
+            decisionLabel: "POLICY_DENY",
+            allowSign: false,
+            reservationId: null,
+            violations: [...(gate.violations || []), { code: "TX_REPLAY_DETECTED", rule: "session", message: "Identical transaction or signed message hash was already committed or reserved.", limit: "unique txHash/messageSha256", actual: hitPostReplay.slice(0, 20) }]
           };
         }
 
@@ -17061,7 +17905,7 @@ function createSessionReservationManager(initialSession = {}) {
           ? BigInt(gate.txTotalUsdMicro)
           : usdToMicro(Number(gate.txTotalUsd || 0));
         const walletDebitLamports = addOutLam + addTotalFeeLam + addUncountedJitoLam + addOwnRentLam;
-        const reservationId = sha256Hex(`${nowMs}|${txHash}|${++nextReservationSeq}|${state.sessionSeq || 0}`).slice(0, 20);
+        const reservationId = sha256Hex(`${nowMs}|${effTxHash}|${++nextReservationSeq}|${state.sessionSeq || 0}`).slice(0, 20);
         if (pending.has(reservationId)) {
           return {
             ...gate,
@@ -17075,7 +17919,8 @@ function createSessionReservationManager(initialSession = {}) {
         if (!maxSeenUtcDay || todayUtc > maxSeenUtcDay) maxSeenUtcDay = todayUtc;
         pending.set(reservationId, {
           id: reservationId,
-          txHash,
+          txHash: effTxHash,
+          replayKeys,
           utcDay: todayUtc,
           nowIso: effNowIso ?? `${todayUtc}T00:00:00.000Z`,
           lamports: addLam,
@@ -17085,7 +17930,7 @@ function createSessionReservationManager(initialSession = {}) {
           createdAtMs: nowMs,
           expiresAtMs: nowMs + ttlMs
         });
-        if (txHash) seenTxHashes.add(txHash);
+        for (const rk of replayKeys) seenTxHashes.add(rk);
         return { ...gate, reservationId };
       });
     },
@@ -17099,16 +17944,30 @@ function createSessionReservationManager(initialSession = {}) {
           expireStale(nowMs);
         } else {
           const preR = pending.get(reservationId);
-          const effCheckMs = preR && preR.createdAtMs > 1_000_000_000_000 ? Math.max(lastNowMs, Date.now()) : lastNowMs;
+          const effCheckMs = preR && preR.createdAtMs > 1_000_000_000_000 ? Math.max(lastNowMs, clockFn()) : lastNowMs;
           expireStale(effCheckMs);
         }
         const r = pending.get(reservationId);
         if (!r) throw new AgentPolicyInputError(`Unknown or expired reservation "${safeValStr(reservationId)}"`);
-        const commitIso = nowIso !== undefined && nowIso !== null ? nowIso : r.nowIso;
+        if (isPlainObj(state) && state.killSwitchActive === true) {
+          throw new AgentPolicyInputError("Emergency kill switch is active — cannot commit reservation");
+        }
+        const commitWallMs = clockFn();
+        const commitIso = useTrustedClock ? new Date(commitWallMs).toISOString() : (nowIso !== undefined && nowIso !== null ? nowIso : r.nowIso);
         const commitUtcDay = parseTodayUtcFromIso(commitIso);
         // W5-05: Reject stale pre-reservation timestamps that would erase same-day spend
         if (commitUtcDay < r.utcDay) {
           throw new AgentPolicyInputError(`Cannot commit reservation "${safeValStr(reservationId)}" from ${r.utcDay} with earlier timestamp ${commitUtcDay}`);
+        }
+        if (!trustCallerNowIso && !useTrustedClock && nowIso !== undefined && nowIso !== null) {
+          const trustedCommitToday = new Date(commitWallMs).toISOString().slice(0, 10);
+          if (commitUtcDay !== trustedCommitToday) {
+            throw new AgentPolicyInputError(`Cannot commit reservation "${safeValStr(reservationId)}" with skewed UTC day ${commitUtcDay} !== trusted ${trustedCommitToday}`);
+          }
+          const commitTsMs = Date.parse(commitIso);
+          if (Math.abs(commitTsMs - commitWallMs) > maxForwardSkewMs) {
+            throw new AgentPolicyInputError(`Cannot commit reservation "${safeValStr(reservationId)}" with skewed timestamp ${commitIso}`);
+          }
         }
         let nextState;
         if (state.utcDay && r.utcDay < state.utcDay) {
@@ -17124,9 +17983,9 @@ function createSessionReservationManager(initialSession = {}) {
         }
         state = deepCloneSessionMaps(nextState);
         pending.delete(reservationId);
-        if (r.txHash) {
-          seenTxHashes.add(r.txHash);
-          committedTxHashes.add(r.txHash);
+        for (const rk of (r.replayKeys || (r.txHash ? [r.txHash] : []))) {
+          seenTxHashes.add(rk);
+          committedTxHashes.add(rk);
         }
         return deepCloneSessionMaps(state);
       });
@@ -17136,8 +17995,32 @@ function createSessionReservationManager(initialSession = {}) {
         const r = pending.get(reservationId);
         if (!r) return false;
         pending.delete(reservationId);
-        if (r.txHash && !committedTxHashes.has(r.txHash)) seenTxHashes.delete(r.txHash);
+        for (const rk of (r.replayKeys || (r.txHash ? [r.txHash] : []))) {
+          if (!committedTxHashes.has(rk)) seenTxHashes.delete(rk);
+        }
         return true;
+      });
+    },
+    // TX-08: Stateful latchable Emergency Kill Switch controls (re-chains sessionDigest when hash-chained)
+    setKillSwitch(active, reason = null) {
+      return withLock(() => {
+        if (typeof active !== "boolean") {
+          throw new AgentPolicyInputError("setKillSwitch(active) requires a boolean");
+        }
+        latchKillSwitchState(active, reason);
+        return deepCloneSessionMaps(state);
+      });
+    },
+    activateKillSwitch(reason = "operator_kill_switch") {
+      return withLock(() => {
+        latchKillSwitchState(true, reason);
+        return deepCloneSessionMaps(state);
+      });
+    },
+    deactivateKillSwitch() {
+      return withLock(() => {
+        latchKillSwitchState(false, null);
+        return deepCloneSessionMaps(state);
       });
     }
   };
@@ -17597,7 +18480,7 @@ const { computeExactSharePct, computeRoundTripLossBps, formatTokenAmount } = __r
 const { decodeBase64, decodeBase64Strict, encodeBase64 } = __require("./bytes.js");
 const { canonicalJson, sha256Bytes, sha256BytesHex, sha256Hex } = __require("./canonical.js");
 const { CSV_AUDIT_LIMITS, auditAlertSignalsCsv, followerNetReturnPct, parseCsvRecords, parseTimestampSec } = __require("./csv-audit.js");
-const { deriveExtraAccountMetaListPda, isOnEd25519Curve } = __require("./ed25519-curve.js");
+const { deriveExtraAccountMetaListPda, isOnEd25519CurveSolana } = __require("./ed25519-curve.js");
 const { decodePoolLpMint, evaluateLpSafety, evaluateLpSafetyFromMarkets } = __require("./lp-verifier.js");
 const { buildTlvByteOffsetTable, decodeExtraAccountMetaList, decodeMintBytes, evaluateTransferFeeSchedule } = __require("./mint-decoder.js");
 const { ATOKEN_PROGRAM_ID, BPF_LOADER_UPGRADEABLE_PROGRAM_ID, COMPUTE_BUDGET_PROGRAM_ID, MEMO_V1_PROGRAM_ID, MEMO_V2_PROGRAM_ID, STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, USDC_MINT, VERIFIED_PROTOCOL_REGISTRY, WSOL_MINT } = __require("./program-ids.js");
@@ -17667,7 +18550,7 @@ const REGULATED_STABLE_MINTS = REGULATED_STABLECOIN_MINTS;
 const b64ToBytes = decodeBase64;
 const bytesToB64 = encodeBase64;
 const isValidBase58Address = isValidSolanaAddress;
-const isOnEd25519CurveBrowser = isOnEd25519Curve;
+const isOnEd25519CurveBrowser = isOnEd25519CurveSolana;
 const sha256HexSync = sha256Hex;
 const computeUnifiedRisk = computeExecutionRisk;
 const buildTlvByteMap = buildTlvByteOffsetTable;
@@ -18084,7 +18967,7 @@ function reclassifyClusterVerdict(cluster) {
       : [n.address].filter((a) => a !== undefined && a !== null && a !== "");
     if (addrs.length === 0) return false;
     for (const a of addrs) {
-      if (typeof a !== "string" || !isValidSolanaAddress(a) || isOnEd25519Curve(a)) return false;
+      if (typeof a !== "string" || !isValidSolanaAddress(a) || isOnEd25519CurveSolana(a)) return false;
     }
     const addr = addrs[0];
     const prog = n.pdaControllerProgram || null;
@@ -18096,7 +18979,7 @@ function reclassifyClusterVerdict(cluster) {
     if (!n || typeof n !== "object") return false;
     const addr = n.wallet || n.owner || n.address || null;
     if (typeof addr === "string" && isValidSolanaAddress(addr)) {
-      return !isOnEd25519Curve(addr);
+      return !isOnEd25519CurveSolana(addr);
     }
     return n.ownerOnCurve === false || n.ownerType === "unverified-pda" || n.ownerType === "multisig-pda" || n.ownerType === "verified-protocol-pda";
   };
@@ -18276,7 +19159,7 @@ __exports.runJudgeReplayCore = runJudgeReplayCore;
   __mergeExports("./agent-policy-gate.js", __require("./agent-policy-gate.js"));
   __mergeExports("./replay-core.js", __require("./replay-core.js"));
   __mergeExports("./browser-compat.js", __require("./browser-compat.js"));
-  __api.__CORE_SOURCE_SHA256__ = "f37f356d1b3f038c4608c3c52ee39f4dafbada71e608a48d5a2da8bcc1f01bca";
+  __api.__CORE_SOURCE_SHA256__ = "138d0e26e6c300f53343acf7d1a5e38d9ef50444d78fae504b56af28cf3a07dd";
   return Object.freeze(__api);
 }
   var core = __createSolScopeCore();

@@ -32,7 +32,7 @@ describe('lp-verifier v0.4', () => {
       const result = evaluateLpSafety({
         lpSupplyRaw: '1000000000',
         largestLpAccounts: [
-          { amount: '400000000', owner: 'strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m', lockStateVerified: true, unlockDate: Math.floor(Date.now() / 1000) + 86400 * 365 },
+          { amount: '400000000', address: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', owner: 'strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m', lockStateVerified: true, lockProof: { programId: 'strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m', escrowAccount: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', nonCancelable: true }, cancelableBySender: false, cancelableByRecipient: false, unlockDate: Math.floor(Date.now() / 1000) + 86400 * 365 },
           { amount: '450000000', ownerProgram: 'LockrWmn6K5twhz3y9w1dQERbmgSaRkfnTeTKbpofwE' },
           { amount: '50000000', owner: INCINERATOR_ADDRESS }
         ],

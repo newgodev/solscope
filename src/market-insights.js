@@ -24,7 +24,7 @@ function fmtUsdShort(v) {
  * Combines volume-to-liquidity ratio, buy/sell skew, single-pool dominance,
  * plus optional Solscan Top-5 trader 24h volume share when available.
  */
-export function analyzeWashVolume(poolsSummary, solscanStat = null) {
+export function analyzeWashVolume(poolsSummary, solscanStat = null, birdeyeWash = null) {
   const rawPools = Array.isArray(poolsSummary?.topPools) ? poolsSummary.topPools.filter((p) => p && typeof p === "object").slice(0, 10) : [];
   const isMajorPoolRow = (p) => {
     if (p.isMajorQuote === false) return false;
@@ -59,24 +59,64 @@ export function analyzeWashVolume(poolsSummary, solscanStat = null) {
   const totalVol = majorQuoteVol !== null
     ? majorQuoteVol
     : (majorSub.length > 0 ? majorSubVol : (rawTotalVol ?? 0));
-  const traderTop5Pct =
+  // LP-08: Consume Birdeye wash-bot metrics passed either as full birdeye bundle, washMetrics object (3rd arg), or inline on 2nd arg!
+  const rawBe = (birdeyeWash && typeof birdeyeWash === "object")
+    ? (birdeyeWash.washMetrics && typeof birdeyeWash.washMetrics === "object" ? birdeyeWash.washMetrics : birdeyeWash)
+    : null;
+  const beSrc = rawBe || (solscanStat && typeof solscanStat === "object"
+    ? (solscanStat.washMetrics && typeof solscanStat.washMetrics === "object" ? solscanStat.washMetrics : solscanStat)
+    : null);
+  const solscanTop5Pct =
     typeof solscanStat?.traderTop5VolumePct24h === "number" && Number.isFinite(solscanStat.traderTop5VolumePct24h)
       ? round2(solscanStat.traderTop5VolumePct24h)
+      : null;
+  const birdeyeTop5Pct =
+    typeof beSrc?.top5VolumeSharePct === "number" && Number.isFinite(beSrc.top5VolumeSharePct)
+      ? round2(Math.max(0, Math.min(100, beSrc.top5VolumeSharePct)))
+      : null;
+  const traderTop5Pct =
+    solscanTop5Pct !== null && birdeyeTop5Pct !== null
+      ? Math.max(solscanTop5Pct, birdeyeTop5Pct)
+      : (solscanTop5Pct ?? birdeyeTop5Pct);
+  const washBotCount =
+    typeof beSrc?.washBotCount === "number" && Number.isFinite(beSrc.washBotCount) && beSrc.washBotCount >= 0
+      ? Math.floor(beSrc.washBotCount)
+      : null;
+  const birdeyeSkewPct =
+    typeof beSrc?.buySellVolumeSkewPct === "number" && Number.isFinite(beSrc.buySellVolumeSkewPct)
+      ? round2(Math.max(0, Math.min(100, beSrc.buySellVolumeSkewPct)))
+      : null;
+  const volPerUniqueWalletUsd =
+    typeof beSrc?.volPerUniqueWalletUsd === "number" && Number.isFinite(beSrc.volPerUniqueWalletUsd)
+      ? round2(beSrc.volPerUniqueWalletUsd)
+      : null;
+  const uniqueWallet24h =
+    typeof beSrc?.uniqueWallet24h === "number" && Number.isFinite(beSrc.uniqueWallet24h)
+      ? Math.floor(beSrc.uniqueWallet24h)
       : null;
 
   const hasAnyPool = pools.length > 0 || (poolsSummary?.poolCount !== 0 && totalLiq > 0);
   if (totalLiq <= 0 || !hasAnyPool || zeroRealMajorLiq) {
+    const nonMajorPoolCount = Number(poolsSummary?.poolCount || rawPools.length || 0);
+    const hasNonMajorTracked = Boolean(zeroRealMajorLiq && (rawTotalLiq ?? 0) > 0 && nonMajorPoolCount > 0);
+    const sampleQuote = rawPools[0]?.quoteSymbol ? ` (quoted in ${sanitizeUntrustedText(String(rawPools[0].quoteSymbol), 16)})` : "";
     return {
       status: "NO_LIQUIDITY",
+      noMajorQuoteExit: hasNonMajorTracked,
+      nonMajorLiquidityUsd: hasNonMajorTracked ? round2(rawTotalLiq) : 0,
+      nonMajorPoolCount: hasNonMajorTracked ? nonMajorPoolCount : 0,
       suspicious: true,
       score: 100,
       volToLiqRatio: 0,
-      buySellSkewPct: null,
+      buySellSkewPct: birdeyeSkewPct,
       topPoolDominancePct: 0,
       traderTop5VolumePct24h: traderTop5Pct,
-      poolsAnalyzed: 0,
+      washBotCount,
+      poolsAnalyzed: hasNonMajorTracked ? nonMajorPoolCount : 0,
       organicLiquidityUsd: 0,
-      signals: ["No active Solana DEX liquidity pools detected across DexScreener/Raydium."]
+      signals: [hasNonMajorTracked
+        ? `No major-quote exit route (${fmtUsdShort(rawTotalLiq)} tracked across ${nonMajorPoolCount} non-major pool(s)${sampleQuote}; $0 SOL/USDC/USDT depth).`
+        : "No active Solana DEX liquidity pools detected across DexScreener/Raydium."]
     };
   }
 
@@ -113,7 +153,7 @@ export function analyzeWashVolume(poolsSummary, solscanStat = null) {
     signals.push(`High turnover (${volToLiqRatio}x) concentrated in sub-$100K liquidity.`);
   }
 
-  // v0.6.0: Solscan Top-5 trader 24h volume concentration (direct wash-bot forensic proof)
+  // v0.6.0 + LP-08: Solscan / Birdeye Top-5 trader 24h volume concentration & wash-bot churn proof
   if (traderTop5Pct !== null) {
     if (traderTop5Pct >= 80) {
       suspicion += 45;
@@ -122,6 +162,21 @@ export function analyzeWashVolume(poolsSummary, solscanStat = null) {
       suspicion += 25;
       signals.push(`Top 5 wallets generated ${traderTop5Pct}% of 24h volume (above 50% concentration threshold).`);
     }
+  }
+  if (washBotCount !== null && washBotCount >= 1) {
+    suspicion += washBotCount >= 3 ? 40 : 25;
+    signals.push(`Birdeye wash-bot forensics flagged ${washBotCount} high-churn cycling trader(s) in 24h top traders.`);
+  }
+  if (volPerUniqueWalletUsd !== null && volPerUniqueWalletUsd >= 100_000 && uniqueWallet24h !== null && uniqueWallet24h > 0 && uniqueWallet24h <= 25) {
+    suspicion += 20;
+    signals.push(`Extreme volume per unique wallet (${fmtUsdShort(volPerUniqueWalletUsd)}/wallet across ${uniqueWallet24h} unique 24h wallets).`);
+  }
+  if (birdeyeSkewPct !== null && birdeyeSkewPct >= 90 && (buySellSkewPct === null || buySellSkewPct < 90)) {
+    suspicion += 25;
+    signals.push(`Birdeye 24h volume skew is extreme (${birdeyeSkewPct}% one-sided).`);
+  } else if (birdeyeSkewPct !== null && birdeyeSkewPct >= 82 && (buySellSkewPct === null || buySellSkewPct < 82)) {
+    suspicion += 15;
+    signals.push(`Birdeye 24h volume skew is elevated (${birdeyeSkewPct}% one-sided).`);
   }
 
   // One-sided transaction skew (e.g., >88% buys or sells with high volume) flags honeypot or bot cycling.
@@ -184,9 +239,12 @@ export function analyzeWashVolume(poolsSummary, solscanStat = null) {
     suspicious: status === "SUSPECT_WASH" || suspicion >= 50,
     score: suspicion,
     volToLiqRatio,
-    buySellSkewPct,
+    buySellSkewPct: buySellSkewPct ?? birdeyeSkewPct,
     topPoolDominancePct,
     traderTop5VolumePct24h: traderTop5Pct,
+    washBotCount,
+    birdeyeTop5VolumeSharePct: birdeyeTop5Pct,
+    birdeyeBuySellVolumeSkewPct: birdeyeSkewPct,
     poolsAnalyzed: pools.length,
     organicLiquidityUsd,
     signals
@@ -196,9 +254,9 @@ export function analyzeWashVolume(poolsSummary, solscanStat = null) {
 /**
  * Build explainable human-readable evidence bullets + plain-language safety verdict.
  */
-export function buildMarketInsights({ identity, mintInfo, mint = null, holders, pools, slippage, risk, solscan = null, signals = null, walletClusters = null, transferHookProgram = null, lpSafety = null, jupiterMeta = null }) {
+export function buildMarketInsights({ identity, mintInfo, mint = null, holders, pools, slippage, risk, solscan = null, birdeye = null, signals = null, walletClusters = null, transferHookProgram = null, lpSafety = null, jupiterMeta = null }) {
   const effMintInfo = mintInfo || mint || null;
-  const washVolume = analyzeWashVolume(pools, solscan?.statistic || null);
+  const washVolume = analyzeWashVolume(pools, solscan?.statistic || null, birdeye?.washMetrics || null);
   const rawScore = risk?.score;
   const scoreMissing = rawScore === undefined || rawScore === null;
   const hasValidScore = typeof rawScore === "number" && Number.isFinite(rawScore) && rawScore >= 0 && rawScore <= 100;
@@ -342,7 +400,8 @@ export function buildMarketInsights({ identity, mintInfo, mint = null, holders, 
     pools,
     holders,
     slippage,
-    jupiterMeta
+    jupiterMeta,
+    birdeye
   });
   let verdictLabel;
   let plainSummary;
@@ -361,7 +420,9 @@ export function buildMarketInsights({ identity, mintInfo, mint = null, holders, 
             : dangerExts.length > 0
               ? `privileged Token-2022 extension(s) (${dangerExts.join(", ")})`
               : washVolume.status === "NO_LIQUIDITY"
-                ? "no verifiable DEX exit liquidity"
+                ? (washVolume.nonMajorLiquidityUsd > 0
+                    ? `no major-quote exit route (${fmtUsdShort(washVolume.nonMajorLiquidityUsd)} tracked across ${washVolume.nonMajorPoolCount} non-major pool(s))`
+                    : "no verifiable DEX exit liquidity")
                 : washVolume.status === "UNPROVEN"
                   ? `unproven 24h trading volume${washVolume.suspicious ? " with wash-bot concentration" : ""} (0.25x liquidity haircut)`
                   : washVolume.suspicious

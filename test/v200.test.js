@@ -316,7 +316,19 @@ test("v2.0.0 [17/70] EV-03: evaluateLpSafetyFromMarkets classifies CLMM pools as
   const clmm = evaluateLpSafety({ poolArchitecture: "clmm-nft-positions", poolLiquidityUsd: 1_000_000 });
   assert.equal(clmm.status, "clmm-nft-unverified");
   assert.equal(clmm.riskDelta, 8);
-  const clmmVer = evaluateLpSafety({ poolArchitecture: "clmm-nft-positions", poolLiquidityUsd: 1_000_000, verifiedPositionCustody: true });
+  // LP-06: Bare verifiedPositionCustody:true without structured custody proof MUST stay unverified
+  const clmmBare = evaluateLpSafety({ poolArchitecture: "clmm-nft-positions", poolLiquidityUsd: 1_000_000, verifiedPositionCustody: true });
+  assert.equal(clmmBare.status, "clmm-nft-unverified");
+  const clmmVer = evaluateLpSafety({
+    poolArchitecture: "clmm-nft-positions",
+    poolLiquidityUsd: 1_000_000,
+    verifiedPositionCustody: true,
+    positionCustodyProof: {
+      programId: "1nc1nerator11111111111111111111111111111111",
+      escrowAccount: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+      nonCancelable: true
+    }
+  });
   assert.equal(clmmVer.status, "clmm-nft-verified");
   assert.equal(clmmVer.riskDelta, 0);
   const rugLocked = evaluateLpSafetyFromMarkets({ markets: [{ lp: { lpLockedPct: 98, lpCurrentSupply: 1000 } }] });
@@ -1580,23 +1592,25 @@ test("v2.0.0 [100/110] W4-18/21: rawTxBase64 wire-truth cross-check blocks forge
   const okRep = analyzeRawTransactionBase64Sync(okB64);
   const okGate = evaluateAgentPolicyGate(okRep, { maxSolPerTx: 1 }, { utcDay: "2026-12-25", spentTodaySol: 0, walletSolBalance: 10 });
   assert.throws(() => applyGateToSession({ utcDay: "2026-12-25", spentTodaySol: 0, walletSolBalance: 10, sessionSeq: 1, sessionDigest: true }, okGate), AgentPolicyInputError);
-  const badMgrRes = await createSessionReservationManager({ utcDay: "2026-12-25", spentTodaySol: 0, walletSolBalance: 10, sessionSeq: 1, sessionDigest: 12345 }).evaluateAndReserve(okRep, { maxSolPerTx: 1 }, { nowIso: "2026-12-25T12:00:00Z" });
+  const badMgrRes = await createSessionReservationManager({ utcDay: "2026-12-25", spentTodaySol: 0, walletSolBalance: 10, sessionSeq: 1, sessionDigest: 12345 }, { clockFn: () => Date.parse("2026-12-25T12:00:00Z") }).evaluateAndReserve(okRep, { maxSolPerTx: 1 }, { nowIso: "2026-12-25T12:00:00Z" });
   assert.equal(badMgrRes.allowSign, false);
   assert.ok((badMgrRes.violations || []).some((v) => v.code === "SESSION_DIGEST_TAMPERED"));
 });
 
 test("v2.0.0 [101/110] W4-19/20/21: Reservation manager honors solUsdPrice & cross-midnight commit debit; untrusted tokenAccounts rejected", async () => {
-  const mgr = createSessionReservationManager({ utcDay: "2026-12-25", spentTodaySol: 1.5, walletSolBalance: 10 });
+  const mgr = createSessionReservationManager({ utcDay: "2026-12-25", spentTodaySol: 1.5, walletSolBalance: 10 }, { clockFn: () => Date.parse("2026-12-25T12:00:00Z") });
   const txB64 = buildLegacyTx({ keys: [PK_A, PK_B, SYSTEM_PROGRAM_ID], instructions: [{ pid: 2, accs: [0, 1], data: Buffer.concat([u32(2), u64(600_000_000n)]) }] });
   const txRep = analyzeRawTransactionBase64Sync(txB64);
   // 1.5 SOL * $500 = $750 spent + 0.6 SOL * $500 = $300 -> $1,050 > $1,000 dailyUsdCap -> DENY!
   const r1 = await mgr.evaluateAndReserve(txRep, { maxSolPerTx: 1, dailySolCap: 5, dailyUsdCap: 1000, solUsdPrice: 500 }, { nowIso: "2026-12-25T12:00:00Z" });
   assert.equal(r1.allowSign, false);
   // Out-of-order cross-UTC-midnight commit preserves walletSolBalance debit
-  const mgr2 = createSessionReservationManager({ utcDay: "2026-12-25", spentTodaySol: 0, walletSolBalance: 2.2 });
+  let t101 = Date.parse("2026-12-25T23:59:00Z");
+  const mgr2 = createSessionReservationManager({ utcDay: "2026-12-25", spentTodaySol: 0, walletSolBalance: 2.2 }, { clockFn: () => t101 });
   const tx08a = analyzeRawTransactionBase64Sync(buildLegacyTx({ keys: [PK_A, PK_B, SYSTEM_PROGRAM_ID], instructions: [{ pid: 2, accs: [0, 1], data: Buffer.concat([u32(2), u64(800_000_000n)]) }] }));
   const tx08b = analyzeRawTransactionBase64Sync(buildLegacyTx({ keys: [PK_A, PK_C, SYSTEM_PROGRAM_ID], instructions: [{ pid: 2, accs: [0, 1], data: Buffer.concat([u32(2), u64(800_000_000n)]) }] }));
-  const a = await mgr2.evaluateAndReserve(tx08a, { maxSolPerTx: 1, dailySolCap: 1, minReserveFloorSol: 0.5, recipientAllowlist: [PK_B, PK_C] }, { nowIso: "2026-12-25T23:59:00Z" });
+  const a = await mgr2.evaluateAndReserve(tx08a, { maxSolPerTx: 1, dailySolCap: 1, minReserveFloorSol: 0.5, recipientAllowlist: [PK_B, PK_C] }, { nowIso: "2026-12-25T23:59:00Z", ttlMs: 300_000 });
+  t101 = Date.parse("2026-12-26T00:01:00Z");
   const b = await mgr2.evaluateAndReserve(tx08b, { maxSolPerTx: 1, dailySolCap: 1, minReserveFloorSol: 0.5, recipientAllowlist: [PK_B, PK_C] }, { nowIso: "2026-12-26T00:01:00Z" });
   assert.equal(a.allowSign, true); assert.equal(b.allowSign, true);
   await mgr2.commitReservation(b.reservationId);
@@ -1816,12 +1830,14 @@ test("v2.0.0 [110/120] W5-01/02/35: Tx Firewall Raydium truncated string BigInt,
 
 test("v2.0.0 [111/120] W5-05/16/21: Cross-midnight reservation pinning, prototype-stripped canonical brand checks & 0 bare toLocaleString()", async () => {
   // 1) Cross-midnight reservation isolation + reject commitUtcDay < r.utcDay
-  const mgr = createSessionReservationManager({ utcDay: "2026-12-25", spentTodaySol: 0, spentTodayUsd: 0, walletSolBalance: 10 });
+  let t111 = Date.parse("2026-12-25T23:59:50Z");
+  const mgr = createSessionReservationManager({ utcDay: "2026-12-25", spentTodaySol: 0, spentTodayUsd: 0, walletSolBalance: 10 }, { clockFn: () => t111 });
   const txB64 = buildLegacyTx({ keys: [PK_A, PK_B, SYSTEM_PROGRAM_ID], instructions: [{ pid: 2, accs: [0, 1], data: Buffer.concat([u32(2), u64(800_000_000n)]) }] });
   const txRep = analyzeRawTransactionBase64Sync(txB64);
   const r1 = await mgr.evaluateAndReserve(txRep, { maxSolPerTx: 1, dailySolCap: 1, minReserveFloorSol: 0.1, maxUsdPerTx: 500, dailyUsdCap: 500, recipientAllowlist: [PK_B] }, { nowIso: "2026-12-25T23:59:50Z", options: { rawTxBase64: txB64 } });
   assert.equal(r1.allowSign, true);
   await assert.rejects(() => mgr.commitReservation(r1.reservationId, "2026-12-24T23:59:59Z"), AgentPolicyInputError);
+  t111 = Date.parse("2026-12-26T00:00:05Z");
   const committed = await mgr.commitReservation(r1.reservationId, "2026-12-26T00:00:05Z");
   assert.equal(committed.utcDay, "2026-12-26");
   assert.equal(committed.spentTodaySol, 0, "Day-1 reservation must NOT bleed into Day-2 daily cap after midnight rollover");
@@ -2075,11 +2091,11 @@ test("v2.0.0 [120/155] Uniform v2.0.0 Release Freeze: 600 / 600 PASS badges acro
   const pack = JSON.parse(fs.readFileSync(path.resolve("fixtures/live-solscan-captures/solscan-l2-proofs.json"), "utf8"));
   assert.equal(pack.packSha256, "16f59a70559e923994ef7f6c72430a43c64b7cb65098b7092aad029ef66fd4aa");
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
-  assert.match(readme, /Tests-6[0-9]{2}%2F6[0-9]{2}_PASS/);
-  assert.match(readme, /6[0-9]{2} \/ 6[0-9]{2} automated deterministic tests passing/);
+  assert.match(readme, /Tests-[67][0-9]{2}%2F[67][0-9]{2}_PASS/);
+  assert.match(readme, /[67][0-9]{2} \/ [67][0-9]{2} automated deterministic tests passing/);
   assert.ok(readme.includes("155-test `test/v200.test.js`"));
-  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /6[0-9]{2} \/ 6[0-9]{2} PASS/);
-  assert.match(fs.readFileSync(path.resolve("docs/deck.html"), "utf8"), /6[0-9]{2} \/ 6[0-9]{2}/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /[67][0-9]{2} \/ [67][0-9]{2} PASS/);
+  assert.match(fs.readFileSync(path.resolve("docs/deck.html"), "utf8"), /[67][0-9]{2} \/ [67][0-9]{2}/);
 });
 
 

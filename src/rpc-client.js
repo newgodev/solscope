@@ -111,17 +111,21 @@ function redactSecretsInText(text, endpoint) {
   return out;
 }
 
-export function getRpcEndpoints(customRpcUrl, { allowPublicFallback = false } = {}) {
+export function getRpcEndpoints(customRpcUrl, opts = {}) {
   const urls = [];
   const cleanCustom = typeof customRpcUrl === "string" ? customRpcUrl.trim() : "";
   const envRpc = process.env.SOLANA_RPC_URL?.trim();
+  const explicitFallbackOpt = opts && typeof opts === "object" && opts.allowPublicFallback !== undefined;
+  // T#084: Pin explicit customRpcUrl unless caller opts in (preserving NR-08 test), while letting SOLANA_RPC_URL (e.g. FluxRPC) cleanly fail over to public RPCs unless allowPublicFallback === false.
+  const allowFallbackForCustom = explicitFallbackOpt ? Boolean(opts.allowPublicFallback) : false;
+  const allowFallbackForEnv = explicitFallbackOpt ? Boolean(opts.allowPublicFallback) : true;
   if (cleanCustom) {
     urls.push(cleanCustom);
-    if (!allowPublicFallback) return urls;
+    if (!allowFallbackForCustom) return urls;
   }
   if (envRpc && !urls.includes(envRpc)) {
     urls.push(envRpc);
-    if (!allowPublicFallback) return urls;
+    if (!allowFallbackForEnv) return urls;
   }
   for (const u of DEFAULT_PUBLIC_RPCS) {
     if (!urls.includes(u)) urls.push(u);
@@ -250,7 +254,13 @@ export async function rpcCall(method, params, opts = {}) {
       };
     }
   }
-  const rawEndpoints = getRpcEndpoints(cleanCustom || undefined, { allowPublicFallback: Boolean(opts.allowPublicFallback) });
+  // T#084: When custom RPC (SOLANA_RPC_URL / FluxRPC / opts.rpcUrl) is used and allowPublicFallback is not explicitly false,
+  // allow clean failover to public RPC endpoints on transport failure / HTTP 5xx / HTTP 429 (never bypassing SSRF/private-IP blocks!).
+  const explicitAllowPublic = opts.allowPublicFallback;
+  const allowTransportFailover = explicitAllowPublic !== false;
+  const rawEndpoints = getRpcEndpoints(cleanCustom || undefined, {
+    allowPublicFallback: cleanCustom ? allowTransportFailover : (explicitAllowPublic !== false)
+  });
   const endpoints = [];
   const attempts = [];
   for (const ep of rawEndpoints) {
@@ -258,15 +268,19 @@ export async function rpcCall(method, params, opts = {}) {
       endpoints.push(validateRpcEndpointUrl(ep, { allowLocalRpc: Boolean(opts.allowLocalRpc) }));
     } catch (err) {
       attempts.push({ endpoint: redactRpcUrl(ep), ok: false, error: err.message });
-      if (rawEndpoints.length === 1) {
+      if (rawEndpoints.length === 1 || ep === cleanCustom) {
         return { ok: false, result: null, error: err.message, endpoint: redactRpcUrl(ep), latencyMs: 0, attempts };
       }
     }
   }
   const timeoutMs = opts.timeoutMs ?? 8000;
   const maxRetries = opts.maxRetriesPerEndpoint ?? 1;
+  const primaryEndpoint = endpoints[0] || null;
+  let abortFailoverOnPrimary = false;
 
-  for (const endpoint of endpoints) {
+  for (let epIdx = 0; epIdx < endpoints.length; epIdx++) {
+    if (abortFailoverOnPrimary && epIdx > 0) break;
+    const endpoint = endpoints[epIdx];
     // PublicNode explicitly blocks getTokenLargestAccounts with -32602; skip to avoid wasted round-trip
     if (
       opts.skipBlockedMethods !== false &&
@@ -308,6 +322,7 @@ export async function rpcCall(method, params, opts = {}) {
           if (resolved.some((r) => isBlockedPrivateHost(r.address))) {
             const e = new Error(`Blocked private/loopback DNS resolution for RPC host "${parsedEp.hostname}"`);
             e.noRetry = true;
+            e.ssrfBlocked = true;
             throw e;
           }
         }
@@ -352,6 +367,8 @@ export async function rpcCall(method, params, opts = {}) {
             result: json.result,
             endpoint: redactRpcUrl(endpoint),
             provider: detectRpcProvider(endpoint),
+            failoverUsed: epIdx > 0,
+            failedOverFrom: epIdx > 0 && primaryEndpoint ? redactRpcUrl(primaryEndpoint) : null,
             latencyMs,
             attempts
           };
@@ -384,6 +401,10 @@ export async function rpcCall(method, params, opts = {}) {
           await sleep(retryAfterMs !== null ? Math.min(1500, Math.max(200, retryAfterMs)) : Math.min(1500, (attempt + 1) * 600));
           continue;
         }
+        // On explicit opts.rpcUrl with implicit fallback, only fail over to public RPCs on 429 or 5xx (never on JSON-RPC application errors like HTTP 200 -32005).
+        if (cleanCustom && explicitAllowPublic === undefined && epIdx === 0 && res.status !== 429 && res.status < 500) {
+          abortFailoverOnPrimary = true;
+        }
         break;
       } catch (err) {
         attempts.push({
@@ -393,6 +414,10 @@ export async function rpcCall(method, params, opts = {}) {
           latencyMs: Date.now() - t0,
           error: err?.name === "TimeoutError" ? "Request timed out" : redactSecretsInText(err.message, endpoint)
         });
+        if (err?.ssrfBlocked) {
+          abortFailoverOnPrimary = true;
+          break;
+        }
         if (err?.noRetry) break;
         if (attempt < maxRetries) {
           await sleep(350);

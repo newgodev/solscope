@@ -7,7 +7,7 @@
 import { isValidSolanaAddress } from "./base58.js";
 import { decodeBase64Strict } from "./core/bytes.js";
 import { addCommas, computeExactSharePct, formatTokenAmount, toBigIntAmount } from "./bigint-math.js";
-import { deriveExtraAccountMetaListPda, isOnEd25519Curve } from "./ed25519-curve.js";
+import { deriveExtraAccountMetaListPda, isOnEd25519CurveSolana } from "./ed25519-curve.js";
 import { buildIntegrationReadiness } from "./integration-readiness.js";
 import { evaluateLazorKitGuard } from "./lazorkit-guard.js";
 import { buildMarketInsights } from "./market-insights.js";
@@ -22,7 +22,7 @@ import {
   fetchRugCheckHolders
 } from "./market-client.js";
 import { decodeMintAccount, evaluateTransferFeeSchedule } from "./mint-decoder.js";
-import { resolveMintInput, WSOL_MINT } from "./presets.js";
+import { resolveMintInput, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, WSOL_MINT } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
 import { computeExecutionRisk,
   KNOWN_CANONICAL_VERIFIED
@@ -35,6 +35,7 @@ import {
   fetchMintAccountRaw,
   fetchMultipleAccountsRaw,
   fetchParsedTransactionRpc,
+  fetchSignaturesForAddressRpc,
   fetchTokenSupplyRpc,
   redactRpcUrl
 } from "./rpc-client.js";
@@ -46,9 +47,13 @@ import { buildAnalystBrief } from "./analyst-brief.js";
 import {
   classifyHolderOwner,
   decodeExtraAccountMetaList,
+  decodeStreamflowStreamAccount,
   decodeTokenAccount,
   extractVerifiedProtocolFromTx,
-  isCancelableOrRevocableHolder
+  isCancelableOrRevocableHolder,
+  isRegistryVerifiedProtocolPda,
+  LOCK_TERMS_REQUIRED_PROGRAMS,
+  SYSTEM_PROGRAM_ID
 } from "./token-account-decoder.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -174,6 +179,37 @@ function emptyHolderClassificationSummary(unknownCount = 0) {
   };
 }
 
+const STREAMFLOW_PROGRAM_ID = "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m";
+
+async function probeStreamflowLockTerms(escrowAddr, expectedMint, candidateAccounts, opts) {
+  const skip = new Set([escrowAddr, expectedMint, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, STREAMFLOW_PROGRAM_ID].filter(Boolean));
+  const cands = [...new Set((Array.isArray(candidateAccounts) ? candidateAccounts : []).filter((a) => typeof a === "string" && isValidSolanaAddress(a) && !skip.has(a)))].slice(0, 6);
+  if (cands.length === 0) return null;
+  try {
+    const res = await fetchMultipleAccountsRaw(cands, { rpcUrl: opts.rpcUrl, timeoutMs: 2200 });
+    if (!res?.ok || !Array.isArray(res.accounts)) return null;
+    for (let i = 0; i < cands.length; i++) {
+      const acct = res.accounts[i];
+      if (!acct?.base64 || acct.owner !== STREAMFLOW_PROGRAM_ID) continue;
+      const decoded = decodeStreamflowStreamAccount(acct.base64);
+      if (!decoded) continue;
+      if (decoded.escrowTokens !== escrowAddr) continue;
+      if (expectedMint && decoded.mint !== expectedMint) continue;
+      return {
+        programId: STREAMFLOW_PROGRAM_ID,
+        streamAccount: cands[i],
+        escrowAccount: escrowAddr,
+        ...decoded,
+        streamStateVerified: true,
+        lockTermsVerified: decoded.nonCancelable === true
+      };
+    }
+  } catch {
+    // Fail-closed when Streamflow metadata decode/RPC fails
+  }
+  return null;
+}
+
 async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solscanAcctMeta = null) {
   if (!holders || !Array.isArray(holders.topHolders) || holders.topHolders.length === 0) {
     return { ...holders, ...emptyHolderClassificationSummary(0) };
@@ -207,7 +243,7 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
   const offCurveOwners = [];
   const offCurveSet = new Set();
   for (const h of top10) {
-    if (h.owner && !isOnEd25519Curve(h.owner) && !offCurveSet.has(h.owner)) {
+    if (h.owner && !isOnEd25519CurveSolana(h.owner) && !offCurveSet.has(h.owner)) {
       offCurveSet.add(h.owner);
       offCurveOwners.push(h.owner);
     }
@@ -261,13 +297,25 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
       const txRes = await fetchParsedTransactionRpc(h.fundedByTx, { rpcUrl: opts.rpcUrl, timeoutMs: 3500 });
       const matched = txRes.ok ? extractVerifiedProtocolFromTx(txRes.transaction, h.owner) : null;
       if (matched) {
+        let lockTerms = null;
+        if (matched.requiresLockTermsVerification && matched.programId === STREAMFLOW_PROGRAM_ID) {
+          lockTerms = await probeStreamflowLockTerms(h.owner, mintInfo.mint, matched.instructionAccounts, opts);
+        }
         const upgraded = classifyHolderOwner({
           owner: h.owner,
           knownLabel: h.knownLabel,
           ownerAccount: h.owner ? (ownerAccountMap.get(h.owner) ?? null) : null,
-          verifiedInitProgramId: matched.programId
+          verifiedInitProgramId: matched.programId,
+          lockTerms
         });
-        Object.assign(h, upgraded, { verifiedViaTx: h.fundedByTx });
+        Object.assign(h, upgraded, {
+          verifiedViaTx: h.fundedByTx,
+          ...(lockTerms ? {
+            cancelableBySender: lockTerms.cancelableBySender,
+            cancelableByRecipient: lockTerms.cancelableByRecipient,
+            unlockTs: lockTerms.endTime
+          } : {})
+        });
         const reExcl = classifyHolderExclusionTags(h);
         h.isPoolOrDex = reExcl.isPoolOrDex;
         h.isCex = reExcl.isCex;
@@ -302,14 +350,14 @@ async function enrichHoldersWithPdaClassification(holders, mintInfo, opts, solsc
   for (const h of top10) {
     const amt = toBigIntAmount(h.amountRaw);
     sumTop10Big += amt;
-    const isCancelOrRevokePda = isCancelableOrRevocableHolder(h);
-    if (h.ownerType === "verified-protocol-pda" && !isCancelOrRevokePda) {
+    const isVerifiedSafePda = isRegistryVerifiedProtocolPda(h);
+    if (isVerifiedSafePda) {
       verifiedCount += 1;
       verifiedSumBig += amt;
     } else if (h.ownerType === "multisig-pda") {
       multisigCount += 1;
       multisigSumBig += amt;
-    } else if (h.ownerType === "unverified-pda" || (h.ownerType === "verified-protocol-pda" && isCancelOrRevokePda)) {
+    } else if (h.ownerType === "unverified-pda" || h.ownerType === "verified-protocol-pda") {
       unverifiedCount += 1;
       unverifiedSumBig += amt;
     } else if (h.ownerType === "eoa-wallet") {
@@ -892,7 +940,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     throw new Error(`Invalid Solana mint address or preset symbol: "${mintOrSymbol}"`);
   }
 
-  const cacheKey = `${mint}|${opts.rpcUrl || ""}|${opts.enableLiveQuotes !== false}|${opts.historyWindow || ""}|${hasSolscanApiKey()}|${hasBirdeyeApiKey()}|${opts.useVerifiedL2Proofs !== false}`;
+  const cacheKey = `${mint}|${opts.rpcUrl || ""}|${opts.enableLiveQuotes !== false}|${opts.historyWindow || ""}|${hasSolscanApiKey()}|${hasBirdeyeApiKey()}|${opts.useVerifiedL2Proofs !== false}|${opts.offlineCapture === true}`;
   if (!opts.fresh && !opts.lpAccounts) {
     const cached = reportCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
@@ -1108,7 +1156,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
       lockers: rugLockers,
       poolLiquidityUsd: poolsSummary.topPoolLiquidityUsd
     });
-    lpSafety = lpMarketRes?.lpSafety || null;
+    lpSafety = lpMarketRes?.lpSafety || (mintInfo.isNativeWrappedSol ? null : evaluateLpSafety({ poolLiquidityUsd: poolsSummary.topPoolLiquidityUsd, source: "none" }));
     // Tier 3: Bounded parallel <=1500ms on-chain LP-mint probe for AMM pools (Raydium V4 / CPMM / PumpSwap)
     const shouldProbeRpcLp =
       (!lpSafety || lpSafety.status === "unknown" || lpMarketRes?.needsRpcVerification === true) &&
@@ -1183,8 +1231,8 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
                 }
               }
             }
-            // 2nd-hop ownerProgram lookup for off-curve LP owners (e.g. Raydium Burn & Earn / Meteora Stake2Earn PDAs)
-            const offCurveOwners = [...new Set([...ownerByTa.values()].filter((o) => o && !isOnEd25519Curve(o)))];
+            // 2nd-hop ownerProgram lookup for off-curve LP owners (e.g. Raydium Burn & Earn / Meteora Stake2Earn / Streamflow escrow PDAs)
+            const offCurveOwners = [...new Set([...ownerByTa.values()].filter((o) => o && !isOnEd25519CurveSolana(o)))];
             const ownerProgramByAddr = new Map();
             if (offCurveOwners.length > 0) {
               try {
@@ -1199,12 +1247,62 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
                 // Non-fatal: off-curve owners stay unverified fail-closed
               }
             }
+            // LP-07: Probe up to 2 self-owned SPL token escrow PDAs to decode verified Streamflow lock proofs on-chain.
+            const lpEscrowProofByOwner = new Map();
+            const selfOwnedLpEscrows = offCurveOwners
+              .filter((o) => {
+                const op = ownerProgramByAddr.get(o);
+                return op === TOKEN_PROGRAM_ID || op === TOKEN_2022_PROGRAM_ID;
+              })
+              .slice(0, 2);
+            for (const escrowOwner of selfOwnedLpEscrows) {
+              try {
+                const sigRes = await fetchSignaturesForAddressRpc(escrowOwner, { limit: 25, rpcUrl: opts.rpcUrl, timeoutMs: 900 });
+                const okSigs = sigRes?.ok && Array.isArray(sigRes.signatures) ? sigRes.signatures.filter((s) => s && s.err == null) : [];
+                const oldest = okSigs.length > 0 ? okSigs[okSigs.length - 1] : null;
+                if (!oldest?.signature) continue;
+                const txRes = await fetchParsedTransactionRpc(oldest.signature, { rpcUrl: opts.rpcUrl, timeoutMs: 900 });
+                const matched = txRes?.ok ? extractVerifiedProtocolFromTx(txRes.transaction, escrowOwner) : null;
+                if (!matched) continue;
+                let lockProof = null;
+                let unlockTs = null;
+                if (matched.programId === STREAMFLOW_PROGRAM_ID) {
+                  const lt = await probeStreamflowLockTerms(escrowOwner, lpMint, matched.instructionAccounts, opts);
+                  if (lt) {
+                    unlockTs = lt.endTime || null;
+                    if (lt.nonCancelable === true) {
+                      lockProof = {
+                        programId: STREAMFLOW_PROGRAM_ID,
+                        escrowAccount: escrowOwner,
+                        streamAccount: lt.streamAccount,
+                        nonCancelable: true,
+                        cancelableBySender: false,
+                        cancelableByRecipient: false,
+                        unlockTs,
+                        verifiedViaTx: oldest.signature
+                      };
+                    }
+                  }
+                }
+                lpEscrowProofByOwner.set(escrowOwner, {
+                  pdaControllerProgram: matched.programId,
+                  lockProof,
+                  unlockTs
+                });
+              } catch {
+                // Fail-closed: self-owned escrow remains unverified-lock-state
+              }
+            }
             const enrichedLpHolders = lpAccounts.map((a) => {
               const resolvedOwner = ownerByTa.get(a.address) || a.address;
+              const escrowProof = lpEscrowProofByOwner.get(resolvedOwner) || null;
               return {
                 address: a.address,
                 owner: resolvedOwner,
                 ownerProgram: ownerProgramByAddr.get(resolvedOwner) || null,
+                ...(escrowProof?.pdaControllerProgram ? { pdaControllerProgram: escrowProof.pdaControllerProgram } : {}),
+                ...(escrowProof?.lockProof ? { lockProof: escrowProof.lockProof } : {}),
+                ...(escrowProof?.unlockTs ? { unlockTs: escrowProof.unlockTs } : {}),
                 amountRaw: String(a.amount || "0")
               };
             });
@@ -1256,7 +1354,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
   if (holders && Array.isArray(holders.topHolders) && holders.topHolders.length > 0) {
     const byOwner = new Map();
     for (const h of holders.topHolders) {
-      if (h.ownerType === "verified-protocol-pda" && !isCancelableOrRevocableHolder(h)) continue;
+      if (isRegistryVerifiedProtocolPda(h)) continue;
       const key = h.owner || h.tokenAccount || h.address;
       if (!key) continue;
       byOwner.set(key, (byOwner.get(key) || 0) + Number(h.pct || 0));
@@ -1268,16 +1366,18 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
 
   const hasSolscanFunders = (holders?.topHolders || []).some((h) => Boolean(h.fundedBy));
   const rpcEnrichment =
-    opts.enableClusterEnrichment !== false && (holders?.topHolders?.length || 0) >= 2 && !hasSolscanFunders
+    opts.enableClusterEnrichment !== false && (holders?.topHolders?.length || 0) >= 2
       ? await enrichHoldersViaRpc(holders.topHolders, {
           rpcUrl: opts.rpcUrl,
           maxWallets: opts.maxClusterWallets ?? 6,
-          budgetMs: opts.clusterBudgetMs ?? 3200
+          budgetMs: opts.clusterBudgetMs ?? 3200,
+          relayOnly: hasSolscanFunders,
+          enableTwoHop: opts.enableTwoHopCluster !== false
         }).catch(() => null)
       : null;
-  if (rpcEnrichment?.telemetry?.walletsProbed > 0) {
+  if (rpcEnrichment?.telemetry?.walletsProbed > 0 || rpcEnrichment?.telemetry?.relaysProbed > 0) {
     endpointsCalled.push("rpc:getSignaturesForAddress");
-    if (rpcEnrichment.telemetry.fundersResolved > 0) endpointsCalled.push("rpc:getTransaction");
+    if (rpcEnrichment.telemetry.fundersResolved > 0 || rpcEnrichment.telemetry.mastersResolved > 0) endpointsCalled.push("rpc:getTransaction");
   }
   let walletClusters = buildWalletClusterGraph({
     topHolders: holders?.topHolders || [],
@@ -1293,12 +1393,15 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     packSha256: null,
     snapshotSha256: null
   };
-  if (!hasSolscanApiKey() && opts.useVerifiedL2Proofs !== false && (walletClusters.verdict === "UNAVAILABLE" || walletClusters.verdict === "INCONCLUSIVE")) {
+  // LP-02: Never overwrite live UNAVAILABLE/INCONCLUSIVE verdicts with stale cached L2 snapshots by default.
+  // Retain verified snapshots strictly as separate non-verdict-driving cachedEvidence metadata unless caller explicitly passes offlineCapture: true.
+  let cachedEvidence = null;
+  if (!hasSolscanApiKey() && opts.useVerifiedL2Proofs !== false) {
     const l2Proof = loadVerifiedL2ProofForMint(mintInfo.mint);
     if (l2Proof?.token?.walletClusters) {
       const ts = String(l2Proof.capturedAtUtc || "").slice(0, 16).replace("T", " ");
       const normalizedL2 = reclassifyClusterVerdict(l2Proof.token.walletClusters);
-      walletClusters = {
+      const cachedSnapshot = {
         ...normalizedL2,
         sourceMode: "cached-solscan-l2-snapshot",
         snapshotSha256: l2Proof.token.snapshotSha256,
@@ -1312,7 +1415,18 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
           snapshotSha256: l2Proof.token.snapshotSha256
         }
       };
-      endpointsCalled.push("solscan-l2-cached-snapshot");
+      cachedEvidence = {
+        available: true,
+        appliedToVerdict: false,
+        reason: "Cached L2 snapshot retained as non-verdict historical metadata (pass offlineCapture: true for offline replay)",
+        walletClusters: cachedSnapshot
+      };
+      if (opts.offlineCapture === true && (walletClusters.verdict === "UNAVAILABLE" || walletClusters.verdict === "INCONCLUSIVE")) {
+        walletClusters = cachedSnapshot;
+        cachedEvidence.appliedToVerdict = true;
+        cachedEvidence.reason = "Explicit offlineCapture: true replay";
+        endpointsCalled.push("solscan-l2-cached-snapshot");
+      }
     }
   }
 
@@ -1324,7 +1438,8 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     slippage,
     lpSafety,
     walletClusters,
-    jupiterMeta
+    jupiterMeta,
+    birdeye: birdeyeBundle
   });
 
   const signals = evaluateTokenSignals({
@@ -1333,7 +1448,8 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     holders,
     pools: poolsSummary,
     solscan: solscanBundle,
-    walletClusters
+    walletClusters,
+    birdeye: birdeyeBundle
   });
 
   const report = {
@@ -1354,6 +1470,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     risk,
     signals,
     walletClusters,
+    cachedEvidence,
     solscan: {
       enabled: solscanBundle.enabled,
       mode: solscanBundle.mode,
@@ -1370,6 +1487,7 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
       security: birdeyeBundle.security,
       holders: birdeyeBundle.holders,
       topTraders24h: birdeyeBundle.topTraders24h,
+      washMetrics: birdeyeBundle.washMetrics || null,
       provenance: birdeyeBundle.provenance
     },
     crossCheck: detectSourceDivergence({ mintInfo, pools: poolsSummary, birdeye: birdeyeBundle, solscan: solscanBundle }),
@@ -1409,7 +1527,8 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     signals,
     walletClusters: report.walletClusters,
     transferHookProgram: report.transferHookProgram,
-    lpSafety: report.lpSafety
+    lpSafety: report.lpSafety,
+    birdeye: birdeyeBundle
   });
   report.lazorkitGuard = evaluateLazorKitGuard(report, { amountUsd: 1000, action: "swap", preset: "agent-wallet" });
   report.microscopeAlert = buildMicroscopeAlert(report);

@@ -244,7 +244,7 @@ test("v1.4.8 [14/15] P2-7/P2-8 Casebook parity, SKILL 97.3%, .env.example v1.4.8
   const lrn = fs.readFileSync(path.resolve("LEARNINGS.md"), "utf8");
   assert.ok(appSrc.includes("KolMas") && appSrc.includes("GTR") && appSrc.includes("Coinbase HW2"), "Tab 4 populateCasebook must match MAINNET_CASEBOOK");
   assert.ok(cb.includes("Binance 2, Coinbase Hot Wallet 2") && cb.includes("07:09 UTC"), "MAINNET_CASEBOOK must stamp capture time and both WHOOPZEE CEX exclusions");
-  assert.ok(skill.includes("96.84%–97.23%") && !skill.includes("96.4"), "SKILL.md must cite exact live measured 96.84%–97.23% range");
+  assert.ok(skill.includes("97.00%–97.35%") && !skill.includes("96.4"), "SKILL.md must cite exact live measured 97.00%–97.35% range");
   assert.ok(envEx.includes(`v${VERSION}`), `.env.example must be stamped v${VERSION}`);
   assert.ok(lrn.includes("269 bps") && !lrn.includes("of **`420 bps` (4.20%)**."), "LEARNINGS.md must reflect epoch-aware 269 bps active on BERN");
 });
@@ -259,6 +259,6 @@ test("v1.4.8 [15/15] Uniform v1.4.8 version freeze, 555 / 555 PASS badges & rese
   for (const f of ["README.md", "docs/index.html", "docs/live-app.js", "docs/deck.html", "docs/MAINNET_CASEBOOK.md", "public/index.html"]) {
     assert.ok(fs.readFileSync(path.resolve(f), "utf8").includes(VERSION), `${f} must include ${VERSION}`);
   }
-  assert.match(fs.readFileSync(path.resolve("README.md"), "utf8"), /Tests-6[0-9]{2}%2F6[0-9]{2}_PASS/);
-  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /6[0-9]{2} \/ 6[0-9]{2} PASS/);
+  assert.match(fs.readFileSync(path.resolve("README.md"), "utf8"), /Tests-[67][0-9]{2}%2F[67][0-9]{2}_PASS/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /[67][0-9]{2} \/ [67][0-9]{2} PASS/);
 });

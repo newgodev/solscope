@@ -2,9 +2,11 @@
 // Implements R-05, R-20 (live LP acquisition & pool decoders), R-23 (monotonic unlocked-share scoring),
 // and R-35 (fail-closed cancelable/expired lock verification).
 
-import { encodeBase58 } from "./base58.js";
+import { encodeBase58, isValidSolanaAddress } from "./base58.js";
 import { toBigIntAmount } from "./bigint-math.js";
 import { decodeBase64 } from "./bytes.js";
+import { isOnEd25519CurveSolana } from "./ed25519-curve.js";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "./program-ids.js";
 import { MAJOR_QUOTE_MINTS } from "./risk-constants.js";
 
 export const INCINERATOR_ADDRESS = "1nc1nerator11111111111111111111111111111111";
@@ -42,6 +44,29 @@ export const FUNGIBLE_POOL_PROGRAMS = Object.freeze({
 const CLMM_MARKET_TYPE_RE = /(clmm|whirlpool|concentrated|\bwp\b|dlmm|damm_v2|dammv2|lifinity|phoenix|openbook|orderbook)/i;
 const SYSTEM_ID = "11111111111111111111111111111111";
 
+// Canonical Anchor account discriminators (sha256("account:<Name>")[0..8])
+const DISC_POOL_STATE = [247, 237, 227, 245, 215, 195, 222, 70]; // Raydium CPMM & CLMM PoolState
+const DISC_POOL = [241, 154, 109, 4, 17, 177, 109, 188];         // PumpSwap, Meteora AMM v1, Meteora DAMM v2 Pool
+const DISC_WHIRLPOOL = [63, 149, 209, 12, 225, 128, 99, 9];      // Orca Whirlpool
+const DISC_LB_PAIR = [33, 11, 49, 98, 181, 101, 177, 13];        // Meteora DLMM LbPair
+
+function hasDisc(u8, disc) {
+  if (u8.length < disc.length) return false;
+  for (let i = 0; i < disc.length; i++) if (u8[i] !== disc[i]) return false;
+  return true;
+}
+
+function readU64LE(u8, offset) {
+  let v = 0n;
+  for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(u8[offset + i]);
+  return v;
+}
+
+function hasNonZeroSlice(u8, start, end) {
+  for (let i = start; i < end && i < u8.length; i++) if (u8[i] !== 0) return true;
+  return false;
+}
+
 const parseNonNegativeBigIntOrNull = (val) => {
   if (val === null || val === undefined) return null;
   if (typeof val === "bigint") return val >= 0n ? val : null;
@@ -73,32 +98,114 @@ const ceilPct = (num, den) => {
  * Decode LP mint pubkey from raw on-chain Solana AMM pool account bytes (zero RPC dependencies).
  */
 export function decodePoolLpMint(bytesOrB64, ownerProgram, expectedMint = null) {
-  if (CLMM_POOL_PROGRAMS.has(ownerProgram)) {
-    return { kind: "concentrated-lp", lpMint: null, protocol: "clmm-nft" };
-  }
-  const kind = Object.hasOwn(FUNGIBLE_POOL_PROGRAMS, ownerProgram) ? FUNGIBLE_POOL_PROGRAMS[ownerProgram] : null;
-  if (!kind) return { kind: "unknown", lpMint: null, protocol: null };
   const u8 = (ArrayBuffer.isView(bytesOrB64) && bytesOrB64.BYTES_PER_ELEMENT === 1)
     ? new Uint8Array(bytesOrB64.buffer, bytesOrB64.byteOffset, bytesOrB64.byteLength)
     : (typeof bytesOrB64 === "string" ? decodeBase64(bytesOrB64) : new Uint8Array(0));
 
-  let mintAOff = -1, mintBOff = -1, lpOff = -1, minLen = 0;
-  if (kind === "raydium-amm-v4") { minLen = 496; mintAOff = 400; mintBOff = 432; lpOff = 464; }
-  else if (kind === "raydium-cpmm") { minLen = 232; lpOff = 136; mintAOff = 168; mintBOff = 200; }
-  else if (kind === "pumpswap") { minLen = 139; mintAOff = 43; mintBOff = 75; lpOff = 107; }
-  else if (kind === "meteora-amm-v1") { minLen = 104; lpOff = 8; mintAOff = 40; mintBOff = 72; }
+  if (CLMM_POOL_PROGRAMS.has(ownerProgram)) {
+    if (ownerProgram === "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc") {
+      if (u8.length < 653) return { kind: "unknown", lpMint: null, protocol: "orca-whirlpool", error: "truncated_pool_state" };
+      if (!hasDisc(u8, DISC_WHIRLPOOL)) return { kind: "unknown", lpMint: null, protocol: "orca-whirlpool", error: "invalid_discriminator" };
+      const mintA = encodeBase58(u8.subarray(101, 133));
+      const vaultA = encodeBase58(u8.subarray(133, 165));
+      const mintB = encodeBase58(u8.subarray(181, 213));
+      const vaultB = encodeBase58(u8.subarray(213, 245));
+      if (mintA === SYSTEM_ID || mintB === SYSTEM_ID || mintA === mintB || vaultA === SYSTEM_ID || vaultB === SYSTEM_ID || vaultA === vaultB) {
+        return { kind: "unknown", lpMint: null, protocol: "orca-whirlpool", error: "invalid_pool_mints_or_vaults" };
+      }
+      if (expectedMint && mintA !== expectedMint && mintB !== expectedMint) {
+        return { kind: "unknown", lpMint: null, protocol: "orca-whirlpool", error: "mint_mismatch" };
+      }
+      return { kind: "concentrated-lp", lpMint: null, mintA, mintB, protocol: "orca-whirlpool" };
+    }
+    if (ownerProgram === "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK") {
+      if (u8.length < 1544) return { kind: "unknown", lpMint: null, protocol: "raydium-clmm", error: "truncated_pool_state" };
+      if (!hasDisc(u8, DISC_POOL_STATE)) return { kind: "unknown", lpMint: null, protocol: "raydium-clmm", error: "invalid_discriminator" };
+      const mintA = encodeBase58(u8.subarray(73, 105));
+      const mintB = encodeBase58(u8.subarray(105, 137));
+      const vaultA = encodeBase58(u8.subarray(137, 169));
+      const vaultB = encodeBase58(u8.subarray(169, 201));
+      if (mintA === SYSTEM_ID || mintB === SYSTEM_ID || mintA === mintB || vaultA === SYSTEM_ID || vaultB === SYSTEM_ID || vaultA === vaultB) {
+        return { kind: "unknown", lpMint: null, protocol: "raydium-clmm", error: "invalid_pool_mints_or_vaults" };
+      }
+      if (expectedMint && mintA !== expectedMint && mintB !== expectedMint) {
+        return { kind: "unknown", lpMint: null, protocol: "raydium-clmm", error: "mint_mismatch" };
+      }
+      return { kind: "concentrated-lp", lpMint: null, mintA, mintB, protocol: "raydium-clmm" };
+    }
+    if (ownerProgram === "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo") {
+      if (u8.length < 904) return { kind: "unknown", lpMint: null, protocol: "meteora-dlmm", error: "truncated_pool_state" };
+      if (!hasDisc(u8, DISC_LB_PAIR)) return { kind: "unknown", lpMint: null, protocol: "meteora-dlmm", error: "invalid_discriminator" };
+      const mintA = encodeBase58(u8.subarray(88, 120));
+      const mintB = encodeBase58(u8.subarray(120, 152));
+      const vaultA = encodeBase58(u8.subarray(152, 184));
+      const vaultB = encodeBase58(u8.subarray(184, 216));
+      if (mintA === SYSTEM_ID || mintB === SYSTEM_ID || mintA === mintB || vaultA === SYSTEM_ID || vaultB === SYSTEM_ID || vaultA === vaultB) {
+        return { kind: "unknown", lpMint: null, protocol: "meteora-dlmm", error: "invalid_pool_mints_or_vaults" };
+      }
+      if (expectedMint && mintA !== expectedMint && mintB !== expectedMint) {
+        return { kind: "unknown", lpMint: null, protocol: "meteora-dlmm", error: "mint_mismatch" };
+      }
+      return { kind: "concentrated-lp", lpMint: null, mintA, mintB, protocol: "meteora-dlmm" };
+    }
+    if (ownerProgram === "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG") {
+      if (u8.length < 500) return { kind: "unknown", lpMint: null, protocol: "meteora-damm-v2", error: "truncated_pool_state" };
+      if (!hasDisc(u8, DISC_POOL)) return { kind: "unknown", lpMint: null, protocol: "meteora-damm-v2", error: "invalid_discriminator" };
+      return { kind: "concentrated-lp", lpMint: null, protocol: "meteora-damm-v2" };
+    }
+    if (u8.length < 256 || !hasNonZeroSlice(u8, 0, 8) || !hasNonZeroSlice(u8, 8, 128)) {
+      return { kind: "unknown", lpMint: null, protocol: "clmm-nft", error: "invalid_clmm_pool_state" };
+    }
+    return { kind: "concentrated-lp", lpMint: null, protocol: "clmm-nft" };
+  }
 
-  if (u8.length < minLen) return { kind: "unknown", lpMint: null, protocol: kind, error: "truncated_pool_state" };
+  const kind = Object.hasOwn(FUNGIBLE_POOL_PROGRAMS, ownerProgram) ? FUNGIBLE_POOL_PROGRAMS[ownerProgram] : null;
+  if (!kind) return { kind: "unknown", lpMint: null, protocol: null };
+
+  let mintAOff = -1, mintBOff = -1, lpOff = -1, vaultAOff = -1, vaultBOff = -1, minLen = 0, exactLen = 0, disc = null;
+  if (kind === "raydium-amm-v4") {
+    exactLen = 752; minLen = 752; vaultAOff = 336; vaultBOff = 368; mintAOff = 400; mintBOff = 432; lpOff = 464;
+  } else if (kind === "raydium-cpmm") {
+    minLen = 637; disc = DISC_POOL_STATE; vaultAOff = 72; vaultBOff = 104; lpOff = 136; mintAOff = 168; mintBOff = 200;
+  } else if (kind === "pumpswap") {
+    minLen = 211; disc = DISC_POOL; mintAOff = 43; mintBOff = 75; lpOff = 107; vaultAOff = 139; vaultBOff = 171;
+  } else if (kind === "meteora-amm-v1") {
+    minLen = 200; disc = DISC_POOL; lpOff = 8; mintAOff = 40; mintBOff = 72; vaultAOff = 104; vaultBOff = 136;
+  }
+
+  if (u8.length < minLen || (exactLen > 0 && u8.length !== exactLen)) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "truncated_pool_state" };
+  }
+  if (disc && !hasDisc(u8, disc)) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_discriminator" };
+  }
+  if (kind === "raydium-amm-v4") {
+    const status = readU64LE(u8, 0);
+    const nonce = readU64LE(u8, 8);
+    const baseDec = readU64LE(u8, 32);
+    const quoteDec = readU64LE(u8, 40);
+    if (status < 1n || status > 7n || nonce > 255n || baseDec > 18n || quoteDec > 18n) {
+      return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_pool_status" };
+    }
+  }
+  const vaultA = encodeBase58(u8.subarray(vaultAOff, vaultAOff + 32));
+  const vaultB = encodeBase58(u8.subarray(vaultBOff, vaultBOff + 32));
   const mintA = encodeBase58(u8.subarray(mintAOff, mintAOff + 32));
   const mintB = encodeBase58(u8.subarray(mintBOff, mintBOff + 32));
   const lpMint = encodeBase58(u8.subarray(lpOff, lpOff + 32));
+  if (vaultA === SYSTEM_ID || vaultB === SYSTEM_ID || vaultA === vaultB) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_pool_vaults" };
+  }
+  if (mintA === SYSTEM_ID || mintB === SYSTEM_ID || mintA === mintB) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_pool_mints" };
+  }
   if (expectedMint && mintA !== expectedMint && mintB !== expectedMint) {
     return { kind: "unknown", lpMint: null, protocol: kind, error: "mint_mismatch" };
   }
-  if (!lpMint || lpMint === SYSTEM_ID) {
-    return { kind: "concentrated-lp", lpMint: null, protocol: kind };
+  if (!lpMint || lpMint === SYSTEM_ID || lpMint === mintA || lpMint === mintB) {
+    return { kind: "unknown", lpMint: null, protocol: kind, error: "invalid_lp_mint" };
   }
-  return { kind: "fungible-lp", lpMint, mintA, mintB, protocol: kind };
+  return { kind: "fungible-lp", lpMint, mintA, mintB, vaultA, vaultB, protocol: kind };
 }
 
 function normalizeTsSec(raw) {
@@ -121,6 +228,109 @@ function normalizeTsSec(raw) {
   return null;
 }
 
+function isValidNonSystemAddress(addr) {
+  return typeof addr === "string" && addr.length >= 32 && addr !== SYSTEM_ID && isValidSolanaAddress(addr);
+}
+
+function isCancelableOrRevocableObj(obj) {
+  if (!obj || typeof obj !== "object") return false;
+  if (
+    obj.cancelable === true ||
+    obj.cancellable === true ||
+    obj.is_cancelable === true ||
+    obj.isCancelable === true ||
+    obj.revocable === true ||
+    obj.can_cancel === true ||
+    obj.pausable === true ||
+    obj.cancelableBySender === true ||
+    obj.cancelable_by_sender === true ||
+    obj.cancelableByRecipient === true ||
+    obj.cancelable_by_recipient === true ||
+    obj.withdrawable === true ||
+    obj.mutable === true
+  ) {
+    return true;
+  }
+  for (const authCandidate of [
+    obj.cancelAuthority, obj.cancel_authority,
+    obj.withdrawAuthority, obj.withdraw_authority,
+    obj.lockAuthority, obj.lock_authority
+  ]) {
+    if (typeof authCandidate === "string") {
+      const trimmed = authCandidate.trim();
+      if (trimmed && trimmed !== INCINERATOR_ADDRESS && trimmed !== SYSTEM_ID) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isOnCurveEoaOwner(owner, ownerOnCurveFlag) {
+  if (!owner) return false;
+  if (Object.hasOwn(KNOWN_LP_LOCKER_META, owner) || owner === INCINERATOR_ADDRESS) return false;
+  if (ownerOnCurveFlag === true) return true;
+  return isValidSolanaAddress(owner) && isOnEd25519CurveSolana(owner);
+}
+
+function validatePositionCustodyProof(proof, { nowSec = null, minLockSeconds = 0, requireVerifiedLockState = true } = {}) {
+  if (!proof || typeof proof !== "object" || Array.isArray(proof)) {
+    return { ok: false, sanitizedProof: null };
+  }
+  if (isCancelableOrRevocableObj(proof)) {
+    return { ok: false, sanitizedProof: null };
+  }
+  const proofPid = String(proof.programId || proof.lockerProgram || "").trim();
+  const suppliedAddrs = [proof.escrowAccount, proof.positionAccount, proof.vaultAccount, proof.positionMint]
+    .filter((v) => v !== undefined && v !== null && String(v).trim().length > 0)
+    .map((v) => String(v).trim());
+  if (suppliedAddrs.length === 0 || suppliedAddrs.some((addr) => !isValidNonSystemAddress(addr))) {
+    return { ok: false, sanitizedProof: null };
+  }
+  const proofEscrow = suppliedAddrs[0];
+  if (proof.owner && isOnCurveEoaOwner(String(proof.owner).trim(), proof.ownerOnCurve)) {
+    return { ok: false, sanitizedProof: null };
+  }
+  const now = normalizeTsSec(nowSec) ?? Math.floor(Date.now() / 1000);
+  const rawUnlock = proof.unlockTs ?? proof.unlock_ts ?? proof.unlockTime ?? proof.unlock_time ?? proof.unlockDate ?? proof.unlock_date ?? proof.endTime ?? proof.end_time ?? proof.expiresAt ?? proof.expires_at ?? null;
+  if (rawUnlock !== null && rawUnlock !== undefined && rawUnlock !== "") {
+    const unlockSec = normalizeTsSec(rawUnlock);
+    if (unlockSec === null || unlockSec <= now) {
+      return { ok: false, sanitizedProof: null };
+    }
+    if (minLockSeconds > 0 && unlockSec < now + minLockSeconds) {
+      return { ok: false, sanitizedProof: null };
+    }
+  }
+  if (proofPid === INCINERATOR_ADDRESS) {
+    return {
+      ok: true,
+      sanitizedProof: { programId: proofPid, escrowAccount: proofEscrow, nonCancelable: true }
+    };
+  }
+  if (proofPid && Object.hasOwn(KNOWN_LP_LOCKER_META, proofPid)) {
+    const lockerInfo = KNOWN_LP_LOCKER_META[proofPid];
+    const senderFalse = proof.cancelableBySender === false || proof.cancelable_by_sender === false;
+    const recipientFalse = proof.cancelableByRecipient === false || proof.cancelable_by_recipient === false;
+    const normalizedProof = {
+      ...proof,
+      programId: proofPid,
+      escrowAccount: proofEscrow,
+      nonCancelable: proof.nonCancelable === true || (senderFalse && recipientFalse) || lockerInfo.permanentPrincipal === true
+    };
+    const pt = evaluateLockAccountTerms({
+      ...proof,
+      address: proofEscrow,
+      ownerProgram: proofPid,
+      lockProof: normalizedProof
+    }, { nowSec: now, minLockSeconds, requireVerifiedLockState });
+    if (pt.qualified) {
+      return { ok: true, sanitizedProof: normalizedProof };
+    }
+  }
+  return { ok: false, sanitizedProof: null };
+}
+
 /**
  * Evaluate whether a lock/escrow account has verified, non-cancelable, non-expired lock terms.
  */
@@ -129,47 +339,42 @@ export function evaluateLockAccountTerms(acc, { nowSec = null, minLockSeconds = 
   const reasons = [];
   if (!acc || typeof acc !== "object") return { qualified: false, reasons: ["invalid-account"] };
 
-  if (
-    acc.cancelable === true ||
-    acc.cancellable === true ||
-    acc.revocable === true ||
-    acc.can_cancel === true ||
-    acc.pausable === true ||
-    acc.cancelableBySender === true ||
-    acc.cancelable_by_sender === true ||
-    acc.cancelableByRecipient === true ||
-    acc.cancelable_by_recipient === true ||
-    acc.withdrawable === true ||
-    acc.mutable === true
-  ) {
+  const proofObj = (acc.lockProof && typeof acc.lockProof === "object" && !Array.isArray(acc.lockProof))
+    ? acc.lockProof
+    : ((acc.custodyProof && typeof acc.custodyProof === "object" && !Array.isArray(acc.custodyProof)) ? acc.custodyProof : null);
+
+  if (isCancelableOrRevocableObj(acc) || isCancelableOrRevocableObj(proofObj)) {
     reasons.push("cancelable-lock");
   }
 
-  for (const authCandidate of [
-    acc.cancelAuthority, acc.cancel_authority,
-    acc.withdrawAuthority, acc.withdraw_authority,
-    acc.lockAuthority, acc.lock_authority
-  ]) {
-    if (typeof authCandidate === "string") {
-      const trimmed = authCandidate.trim();
-      if (trimmed && trimmed !== INCINERATOR_ADDRESS && trimmed !== SYSTEM_ID) {
-        reasons.push("cancelable-lock");
-        break;
-      }
-    }
+  const owner = String(acc.owner ?? "").trim();
+  const ownerProg = String(acc.ownerProgram ?? acc.owner_program ?? "").trim();
+  const ctrlProg = String(acc.pdaControllerProgram ?? proofObj?.programId ?? proofObj?.lockerProgram ?? "").trim();
+  const ownerIsKnownLocker = Boolean(owner && Object.hasOwn(KNOWN_LP_LOCKER_META, owner));
+  const ownerProgIsKnownLocker = Boolean(ownerProg && Object.hasOwn(KNOWN_LP_LOCKER_META, ownerProg));
+
+  // Stage-1A BLOCKER 1A + Stage-2A S2A-2a: Reject non-empty invalid owners & on-curve EOA token owners fail-closed!
+  if (owner && !ownerIsKnownLocker && owner !== INCINERATOR_ADDRESS && !isValidNonSystemAddress(owner)) {
+    reasons.push("invalid-owner-not-locker");
+  }
+  if (isOnCurveEoaOwner(owner, acc.ownerOnCurve)) {
+    reasons.push("eoa-owner-not-locker");
   }
 
-  const owner = String(acc.owner ?? "");
-  const ownerProg = String(acc.ownerProgram ?? acc.owner_program ?? "");
-  const lockerMeta = Object.hasOwn(KNOWN_LP_LOCKER_META, owner)
-    ? KNOWN_LP_LOCKER_META[owner]
-    : (Object.hasOwn(KNOWN_LP_LOCKER_META, ownerProg) ? KNOWN_LP_LOCKER_META[ownerProg] : null);
+  const lockerProgramId = ownerIsKnownLocker
+    ? owner
+    : (ownerProgIsKnownLocker
+        ? ownerProg
+        : (Object.hasOwn(KNOWN_LP_LOCKER_META, ctrlProg) ? ctrlProg : null));
+  const lockerMeta = lockerProgramId ? KNOWN_LP_LOCKER_META[lockerProgramId] : null;
 
   if (!lockerMeta) {
     reasons.push("untrusted-locker-program");
+  } else if (ownerProg && ownerProg !== TOKEN_PROGRAM_ID && ownerProg !== TOKEN_2022_PROGRAM_ID && ownerProg !== lockerProgramId) {
+    reasons.push("untrusted-locker-program");
   }
 
-  const rawUnlock = acc.unlockTs ?? acc.unlock_ts ?? acc.unlockTime ?? acc.unlock_time ?? acc.unlockDate ?? acc.unlock_date ?? acc.endTime ?? acc.end_time ?? acc.expiresAt ?? acc.expires_at ?? null;
+  const rawUnlock = acc.unlockTs ?? acc.unlock_ts ?? acc.unlockTime ?? acc.unlock_time ?? acc.unlockDate ?? acc.unlock_date ?? acc.endTime ?? acc.end_time ?? acc.expiresAt ?? acc.expires_at ?? proofObj?.unlockTs ?? proofObj?.unlock_ts ?? proofObj?.unlockTime ?? proofObj?.unlock_time ?? proofObj?.unlockDate ?? proofObj?.unlock_date ?? proofObj?.endTime ?? proofObj?.end_time ?? proofObj?.expiresAt ?? proofObj?.expires_at ?? null;
   const unlockSec = normalizeTsSec(rawUnlock);
   if (rawUnlock !== null && rawUnlock !== undefined && rawUnlock !== "") {
     if (unlockSec === null || unlockSec <= now) {
@@ -181,12 +386,31 @@ export function evaluateLockAccountTerms(acc, { nowSec = null, minLockSeconds = 
     reasons.push("unverified-lock-state");
   }
 
-  const stateVerified = acc.lockStateVerified === true || acc.lock_state_verified === true;
+  // LP-07 + Stage-1A BLOCKER 1B: Strict structured custody/lock proof verification (rejects System Program & arbitrary vaultAccount bypasses!)
+  const hasStructuredLockProof = (() => {
+    if (!proofObj) return false;
+    const pid = String(proofObj.programId || proofObj.lockerProgram || "").trim();
+    const escrowCandidates = [proofObj.escrowAccount, proofObj.vaultAccount, proofObj.tokenAccount]
+      .filter((v) => typeof v === "string" && v.trim().length > 0)
+      .map((v) => v.trim());
+    if (!pid || !Object.hasOwn(KNOWN_LP_LOCKER_META, pid)) return false;
+    if (lockerProgramId && pid !== lockerProgramId) return false;
+    if (escrowCandidates.length === 0) return false;
+    if (escrowCandidates.some((addr) => !isValidNonSystemAddress(addr))) return false;
+    const accAddrs = [acc.address, acc.tokenAccount, acc.owner]
+      .filter((a) => typeof a === "string" && a.trim().length > 0)
+      .map((a) => a.trim());
+    if (accAddrs.length === 0 || !escrowCandidates.some((addr) => accAddrs.includes(addr))) return false;
+    const senderFalse = proofObj.cancelableBySender === false || proofObj.cancelable_by_sender === false;
+    const recipientFalse = proofObj.cancelableByRecipient === false || proofObj.cancelable_by_recipient === false;
+    const nonCancelOk = proofObj.nonCancelable === true || (senderFalse && recipientFalse) || (lockerMeta?.permanentPrincipal === true && !isCancelableOrRevocableObj(proofObj));
+    if (!nonCancelOk) return false;
+    return true;
+  })();
   if (
-    requireVerifiedLockState &&
     lockerMeta &&
-    lockerMeta.requiresStateVerification &&
-    !stateVerified
+    ((requireVerifiedLockState && lockerMeta.requiresStateVerification) || (!ownerIsKnownLocker && !ownerProgIsKnownLocker)) &&
+    !hasStructuredLockProof
   ) {
     reasons.push("unverified-lock-state");
   }
@@ -247,7 +471,7 @@ const parsePctOrNull = (v) => {
   return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
 };
 
-export function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null) {
+export function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null, nowUnixSec = null) {
   if (!lpSafety || typeof lpSafety !== "object") return null;
   const parsedUnlocked = parsePctOrNull(lpSafety.unlockedPct);
   const parsedTop1 = parsePctOrNull(lpSafety.top1LpPct);
@@ -269,7 +493,14 @@ export function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null) {
     const parsedLockedC = parsePctOrNull(lpSafety.lockedPct);
     const parsedSecuredC = parsePctOrNull(lpSafety.securedPct);
     const contradictsZeroSecured = (parsedBurnedC === 0 && parsedLockedC === 0 && parsedSecuredC === 0 && lpSafety.positionCustodyVerified !== true);
-    const custodyVerified = !hasDisqLockers && !contradictsZeroSecured && (lpSafety.positionCustodyVerified === true || lpSafety.status === "clmm-nft-verified");
+    // Stage-2A S2A-1: Never allow untrusted lpSafety.evaluatedAtSec to backdate clock and bypass expired CLMM locks!
+    const effNowSec = normalizeTsSec(nowUnixSec) ?? Math.floor(Date.now() / 1000);
+    const validatedClmm = validatePositionCustodyProof(lpSafety.positionCustodyProof, {
+      nowSec: effNowSec,
+      requireVerifiedLockState: true
+    });
+    const hasValidClmmProof = validatedClmm.ok;
+    const custodyVerified = !hasDisqLockers && !contradictsZeroSecured && hasValidClmmProof && (lpSafety.positionCustodyVerified === true || lpSafety.status === "clmm-nft-verified");
     if (custodyVerified && !hasExplicitUnlocked && !hasExplicitTop) {
       return {
         ...lpSafety,
@@ -305,7 +536,8 @@ export function normalizeLpMetrics(lpSafety, poolLiquidityUsd = null) {
   ) {
     return {
       ...lpSafety,
-      unlockedPct: 0,
+      status: "unknown",
+      unlockedPct: null,
       top1LpPct: null,
       top3LpPct: null,
       top5LpPct: null,
@@ -396,25 +628,21 @@ export const evaluateLpSafety = ({
 } = {}) => {
   if (poolArchitecture === "clmm-nft-positions" || poolArchitecture === "position-nft") {
     const t1 = parsePctOrNull(top1PositionPct);
-    let proofOk = true;
-    if (positionCustodyProof !== null && positionCustodyProof !== undefined) {
-      if (!positionCustodyProof || typeof positionCustodyProof !== "object" || !positionCustodyProof.lockerProgram || !Object.hasOwn(KNOWN_LP_LOCKER_META, positionCustodyProof.lockerProgram)) {
-        proofOk = false;
-      } else {
-        const pt = evaluateLockAccountTerms({
-          ...positionCustodyProof,
-          ownerProgram: positionCustodyProof.lockerProgram,
-          lockStateVerified: positionCustodyProof.lockStateVerified === true
-        }, { nowSec: normalizeTsSec(nowUnixSec ?? nowSec) ?? undefined, minLockSeconds, requireVerifiedLockState });
-        proofOk = pt.qualified;
-      }
-    }
+    // LP-06 + Stage-1A BLOCKER 2: Reject bare verifiedPositionCustody:true, System Program, or invalid/cancelable/expired custody proofs!
+    const clmmProofRes = validatePositionCustodyProof(positionCustodyProof, {
+      nowSec: normalizeTsSec(nowUnixSec ?? nowSec) ?? undefined,
+      minLockSeconds,
+      requireVerifiedLockState
+    });
+    const proofOk = clmmProofRes.ok;
+    const sanitizedProof = clmmProofRes.sanitizedProof;
     const custVerified = verifiedPositionCustody === true && proofOk && !(t1 !== null && t1 >= 50);
     const singleDominant = !custVerified && t1 !== null && t1 >= 50;
     return {
       status: custVerified ? "clmm-nft-verified" : "clmm-nft-unverified",
       poolArchitecture: "clmm-nft-positions",
       positionCustodyVerified: custVerified,
+      positionCustodyProof: custVerified ? sanitizedProof : null,
       isFungibleLp: false,
       burnedPct: 0,
       lockedPct: custVerified ? 100 : 0,
@@ -501,11 +729,21 @@ export const evaluateLpSafety = ({
     observedSupply += amt;
 
     const owner = String(acc.owner ?? "");
-    const ownerProgram = String(acc.ownerProgram ?? "");
+    const ownerProgram = String(acc.ownerProgram ?? acc.owner_program ?? "");
+    const ctrlProgram = String(acc.pdaControllerProgram ?? acc.lockProof?.programId ?? acc.lockProof?.lockerProgram ?? "");
     const isIncinerator = owner === INCINERATOR_ADDRESS;
     const lockerLabel = Object.hasOwn(KNOWN_LP_LOCKERS, owner)
       ? KNOWN_LP_LOCKERS[owner]
-      : (Object.hasOwn(KNOWN_LP_LOCKERS, ownerProgram) ? KNOWN_LP_LOCKERS[ownerProgram] : null);
+      : (Object.hasOwn(KNOWN_LP_LOCKERS, ownerProgram)
+          ? KNOWN_LP_LOCKERS[ownerProgram]
+          : (Object.hasOwn(KNOWN_LP_LOCKERS, ctrlProgram) ? KNOWN_LP_LOCKERS[ctrlProgram] : null));
+    const isSelfOwnedTokenEscrowPda = Boolean(
+      !lockerLabel &&
+      owner &&
+      isValidSolanaAddress(owner) &&
+      !isOnEd25519CurveSolana(owner) &&
+      (ownerProgram === TOKEN_PROGRAM_ID || ownerProgram === TOKEN_2022_PROGRAM_ID)
+    );
 
     if (isIncinerator) {
       incineratorBurned += amt;
@@ -519,14 +757,34 @@ export const evaluateLpSafety = ({
         usedSet.add(lockerLabel);
         continue;
       }
+      const onlyUnverifiedState = terms.reasons.length > 0 && terms.reasons.every((r) => r === "unverified-lock-state");
       if (terms.reasons.includes("cancelable-lock")) cancelableLocked += amt;
       else if (terms.reasons.includes("expired-lock") || terms.reasons.includes("expiring-soon")) expiredLocked += amt;
       else unverifiedLocked += amt;
       disqualifiedLockers.push({
         locker: lockerLabel,
-        owner: owner || ownerProgram,
+        owner: owner || ownerProgram || ctrlProgram,
         reasons: terms.reasons
       });
+      if (onlyUnverifiedState) {
+        // LP-07: Unverified locker escrow stays unlocked/LIMIT fail-closed without falsely flagging as confirmed EOA deployer-withdrawable BLOCK
+        continue;
+      }
+    } else if (isSelfOwnedTokenEscrowPda) {
+      const hasExplicitCancel = Boolean(
+        acc.cancelable === true || acc.cancellable === true || acc.is_cancelable === true ||
+        acc.cancelableBySender === true || acc.cancelableByRecipient === true ||
+        acc.revocable === true || acc.withdrawable === true || acc.cancelAuthority || acc.withdrawAuthority
+      );
+      if (!hasExplicitCancel) {
+        unverifiedLocked += amt;
+        disqualifiedLockers.push({
+          locker: "Self-owned SPL Token Escrow PDA",
+          owner,
+          reasons: ["unverified-lock-state"]
+        });
+        continue;
+      }
     }
 
     // Unlocked or disqualified LP: aggregate by controller/owner so multi-ATA splits cannot evade concentration checks
@@ -580,9 +838,14 @@ export const evaluateLpSafety = ({
   const top3Raw = sortedUnlocked.slice(0, 3).reduce((s, v) => s + v, 0n);
   const top5Raw = sortedUnlocked.slice(0, 5).reduce((s, v) => s + v, 0n);
 
-  const top1LpPct = Math.min(unlockedPct, ceilPct(top1Raw, denomSupply));
-  const top3LpPct = Math.min(unlockedPct, ceilPct(top3Raw, denomSupply));
-  const top5LpPct = Math.min(unlockedPct, ceilPct(top5Raw, denomSupply));
+  const unverifiedEscrowOnly = unlockedByOwner.size === 0 && unverifiedLocked > 0n;
+  const top1LpPctVal = Math.min(unlockedPct, ceilPct(top1Raw, denomSupply));
+  const top3LpPctVal = Math.min(unlockedPct, ceilPct(top3Raw, denomSupply));
+  const top5LpPctVal = Math.min(unlockedPct, ceilPct(top5Raw, denomSupply));
+  const top1LpKnown = denomSupply > 0n && list.length > 0 && !unverifiedEscrowOnly;
+  const top1LpPct = top1LpKnown ? Number(top1LpPctVal.toFixed(2)) : null;
+  const top3LpPct = top1LpKnown ? Number(top3LpPctVal.toFixed(2)) : null;
+  const top5LpPct = top1LpKnown ? Number(top5LpPctVal.toFixed(2)) : null;
 
   let status = "unknown";
   if (burnedPct >= 90) status = "burned";
@@ -593,9 +856,9 @@ export const evaluateLpSafety = ({
   const riskDelta = computeLpRiskDelta({
     status,
     unlockedPct,
-    top1LpPct,
-    top3LpPct,
-    top5LpPct,
+    top1LpPct: top1LpPct ?? 0,
+    top3LpPct: top3LpPct ?? 0,
+    top5LpPct: top5LpPct ?? 0,
     poolLiquidityUsd
   });
 
@@ -610,9 +873,11 @@ export const evaluateLpSafety = ({
     summary = `${securedPct.toFixed(1)}% LP burned/locked (${unlockedPct.toFixed(1)}% unlocked)`;
     if (lockersUsed.length > 0) summary += ` [${lockersUsed.join(", ")}]`;
   } else if (status === "unlocked") {
-    summary = disqualifiedLockers.length > 0
-      ? `LP tokens withdrawable (${disqualifiedLockers.map((d) => d.reasons.join("/")).join(", ")}; top1 ${top1LpPct.toFixed(1)}%)`
-      : `LP tokens unlocked (${unlockedPct.toFixed(1)}% circulating; top1 ${top1LpPct.toFixed(1)}%)`;
+    summary = unverifiedEscrowOnly
+      ? `LP escrow lock state unverified (${disqualifiedLockers.map((d) => d.locker).join(", ")}; fail-closed LIMIT)`
+      : disqualifiedLockers.length > 0
+        ? `LP tokens withdrawable (${disqualifiedLockers.map((d) => d.reasons.join("/")).join(", ")}; top1 ${(top1LpPct ?? 0).toFixed(1)}%)`
+        : `LP tokens unlocked (${unlockedPct.toFixed(1)}% circulating; top1 ${(top1LpPct ?? 0).toFixed(1)}%)`;
   } else {
     summary = "LP safety could not be determined";
   }
@@ -633,11 +898,11 @@ export const evaluateLpSafety = ({
     cancelableLockedPct: Number(floorPct(cancelableLocked, denomSupply).toFixed(2)),
     expiredLockedPct: Number(floorPct(expiredLocked, denomSupply).toFixed(2)),
     unverifiedLockedPct: Number(floorPct(unverifiedLocked, denomSupply).toFixed(2)),
-    top1LpPct: Number(top1LpPct.toFixed(2)),
-    top3LpPct: Number(top3LpPct.toFixed(2)),
-    top5LpPct: Number(top5LpPct.toFixed(2)),
-    top1LpKnown: denomSupply > 0n && list.length > 0,
-    isAggregateOnly: !(denomSupply > 0n && list.length > 0),
+    top1LpPct,
+    top3LpPct,
+    top5LpPct,
+    top1LpKnown,
+    isAggregateOnly: !top1LpKnown,
     unlockedHolderCount: unlockedByOwner.size,
     unlockedSharesByOwner,
     lockersUsed,
@@ -888,7 +1153,12 @@ export function evaluateLpSafetyFromMarkets({
     const dex = m.pubkey ? dexByPair.get(m.pubkey) : null;
     const ray = m.pubkey ? rayByPair.get(m.pubkey) : null;
     const lp = m.lp && typeof m.lp === "object" ? m.lp : {};
-    const rawLiq = Number(dex?.liquidityUsd ?? m.liquidityUsd ?? (Number(lp.baseUSD || 0) + Number(lp.quoteUSD || 0)) ?? 0) || 0;
+    const dexLiqVal = parseNonNegNumOrNull(dex?.liquidityUsd);
+    const mLiqVal = parseNonNegNumOrNull(m.liquidityUsd);
+    const sideLiqVal = Math.max(0, Number(lp.baseUSD || 0)) + Math.max(0, Number(lp.quoteUSD || 0));
+    const rawLiq = (dexLiqVal !== null && dexLiqVal > 0)
+      ? dexLiqVal
+      : ((mLiqVal !== null && mLiqVal > 0) ? mLiqVal : (sideLiqVal > 0 ? sideLiqVal : (dexLiqVal ?? mLiqVal ?? 0)));
     const mType = String(m.marketType || dex?.dexId || "");
     const dexLabels = Array.isArray(dex?.labels) ? dex.labels.join(" ") : "";
     const lpMint = m.mintLP && m.mintLP !== SYSTEM_ID ? m.mintLP : (ray?.lpMint || null);
@@ -1140,7 +1410,7 @@ export function evaluateLpSafetyFromMarkets({
             unlockTime: h.unlockTime ?? h.unlock_time ?? matchedLocker?.unlockTime ?? matchedLocker?.unlock_time,
             endTime: h.endTime ?? h.end_time ?? matchedLocker?.endTime ?? matchedLocker?.end_time,
             expiresAt: h.expiresAt ?? h.expires_at ?? matchedLocker?.expiresAt ?? matchedLocker?.expires_at,
-            lockStateVerified: h.lockStateVerified ?? h.lock_state_verified ?? matchedLocker?.lockStateVerified ?? matchedLocker?.lock_state_verified
+            lockProof: h.lockProof ?? matchedLocker?.lockProof ?? null
           };
         }),
         poolLiquidityUsd: poolLiqArg,
@@ -1327,6 +1597,11 @@ export function evaluateLpSafetyFromMarkets({
     const riskDelta = clmmSharePct > 20 ? Math.max(baseRiskDelta, 8) : baseRiskDelta;
     // Target the deepest UNSECURED / UNVERIFIED fungible pool for Tier-3 RPC probing (never an already-burned pool!)
     const targetPool = evals.find((e) => Number(e.res.securedPct || 0) < 80 || (e.res.disqualifiedLockers || []).some((d) => d.reasons?.includes("unverified-lock-state")))?.item || best;
+    const multiUnlockedSharesByOwner = {};
+    for (const [k, v] of crossPoolOwnerPct.entries()) {
+      const safeKey = (k === "__proto__" || k === "constructor" || k === "prototype") ? `__owner_${k}` : k;
+      multiUnlockedSharesByOwner[safeKey] = Math.min(unlockedPct, Math.round(v * 100) / 100);
+    }
     const multiRes = {
       status,
       poolArchitecture: "fungible-lp",
@@ -1342,6 +1617,7 @@ export function evaluateLpSafetyFromMarkets({
       top1LpPct,
       top3LpPct,
       top5LpPct,
+      unlockedSharesByOwner: multiUnlockedSharesByOwner,
       lockersUsed: [...lockersSet].sort(),
       riskDelta,
       lpMint: targetPool.lpMint,

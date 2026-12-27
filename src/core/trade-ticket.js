@@ -9,6 +9,15 @@ function pct2(bps) {
   return (Number(bps || 0) / 100).toFixed(2);
 }
 
+function fmtUsdShortTicket(v) {
+  const n = Number(v || 0);
+  if (!Number.isFinite(n) || n <= 0) return "$0";
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}K`;
+  return `$${Math.round(n)}`;
+}
+
 const HARD_BLOCK_LABELS = Object.freeze({
   "cabal-alert": "coordinated wallet cabal / shared-funder cluster",
   "liquidity-none": "zero indexed Solana DEX liquidity",
@@ -17,6 +26,8 @@ const HARD_BLOCK_LABELS = Object.freeze({
   "slippage-cliff": "extreme $10K exit slippage (>=15%)",
   "lp-deployer-withdrawable": "single unlocked LP holder controls >=50% of pool liquidity",
   "lp-concentrated-withdrawable": "top unlocked LP holders control withdrawable liquidity",
+  "lp-safety-unverified": "LP lock/burn safety could not be verified (fail-closed)",
+  "wash-volume-sybil": "Birdeye wash-bot volume ring combined with Sybil holder concentration",
   "unverified-pda-young": "high supply concentration in unverified off-curve PDAs",
   "concentration-extreme-young": "extreme top-10 holder concentration (>=60%)",
   "freeze-authority-active": "live non-regulated freeze authority (can lock holder exits)",
@@ -51,6 +62,7 @@ const LATENT_KEY_LABELS = Object.freeze({
   groupMemberPtr: "GroupMemberPointer authority",
   groupUpdate: "TokenGroup update authority",
   metadataPtr: "MetadataPointer authority",
+  metadataUpdate: "TokenMetadata update authority",
   permDel: "PermanentDelegate",
   scale: "ScaledUiAmount authority",
   fee: "TransferFeeConfig authority",
@@ -75,6 +87,9 @@ const LIMIT_REASON_LABELS = Object.freeze({
   "lp-unlocked": "unlocked fungible LP tokens",
   "lp-partial-unlocked": "partially unlocked LP tokens",
   "lp-clmm-unverified": "CLMM/DLMM position-NFT custody & lock status unverified",
+  "lp-safety-unverified": "LP lock/burn safety unverified (fail-closed)",
+  "wash-volume-detected": "Birdeye wash-bot / concentrated volume ring detected",
+  "t22-interest-bearing-accrued": "Token-2022 InterestBearingConfig accrued pre-update UI multiplier",
   "concentration-sybil-split": "Sybil multi-wallet supply split beyond top-10",
   "holder-coverage-top10-only": "only top-10 accounts inspected (supply outside top-10 unassessed for Sybil splits)",
   "concentration-high-young": "elevated top-10 concentration (>=45%)",
@@ -346,6 +361,9 @@ export function buildTradeTicketCore(rawInp) {
   const m10 = typeof e.model10kBps === "number" && Number.isFinite(e.model10kBps) && e.model10kBps >= 0 ? e.model10kBps : null;
   const eff10FromRisk = typeof e.effective10kBps === "number" && Number.isFinite(e.effective10kBps) && e.effective10kBps >= 0 ? e.effective10kBps : null;
   const topLiq = Number(e.topPoolLiquidityUsd || 0);
+  const totalTrackedLiq = Number(e.totalLiquidityUsd || 0);
+  const trackedPoolCount = Number(e.poolCount || 0);
+  const nonMajorQuoteSym = e.nonMajorQuoteSymbol ? sanitizeUntrustedText(String(e.nonMajorQuoteSymbol), 16) : "";
   const eff10 = eff10FromRisk ?? rawL10 ?? m10;
   let exitCost;
   const isOfflineQuote = Boolean(inp.mockMode || e.liveSource === "offline-fixture");
@@ -357,7 +375,20 @@ export function buildTradeTicketCore(rawInp) {
     model: { rt1kBps: m1, rt10kBps: m10 },
     live: { rt1kBps: rawL1, rt10kBps: rawL10, source: liveSource }
   };
-  if (topLiq <= 0 && rawL10 === null && m10 === null) {
+  const hasNonMajorOnlyRoute = topLiq <= 0 && rawL10 === null && m10 === null && (totalTrackedLiq > 0 || hardBlocks.includes("liquidity-nonmajor-quote-only"));
+  if (hasNonMajorOnlyRoute) {
+    const nPools = Math.max(1, trackedPoolCount || 1);
+    const quoteTag = nonMajorQuoteSym ? `, quoted in ${nonMajorQuoteSym}` : "";
+    const detailStr = totalTrackedLiq > 0
+      ? `No major-quote exit route (${fmtUsdShortTicket(totalTrackedLiq)} tracked across ${nPools} non-major pool(s)${quoteTag}) — $0 SOL/USD exit depth.`
+      : "No major-quote exit route (non-major quote pool(s) only; $0 SOL/USD exit depth).";
+    exitCost = {
+      status: "danger",
+      value: "NO MAJOR-QUOTE EXIT ROUTE",
+      detail: detailStr,
+      ...exitMeta
+    };
+  } else if (topLiq <= 0 && rawL10 === null && m10 === null) {
     exitCost = {
       status: "danger",
       value: "NO DEX LIQUIDITY",
@@ -409,6 +440,8 @@ export function buildTradeTicketCore(rawInp) {
     } else if (cabal.status === "danger") {
       const hasTsInVal = Boolean(cachedTs && String(cabal.value || "").includes(cachedTs));
       bottomLine = `DO NOT BUY — Cabal / coordinated cluster detected${isCachedL2 && cachedTs && !hasTsInVal ? ` in cached L2 capture (${cachedTs})` : ""} (${cabal.value}); high insider-dump risk.`;
+    } else if (exitCost.value === "NO MAJOR-QUOTE EXIT ROUTE") {
+      bottomLine = `DO NOT BUY — ${exitCost.detail}`;
     } else if (exitCost.value === "NO DEX LIQUIDITY") {
       bottomLine = "DO NOT BUY — Zero indexed Solana DEX liquidity; you cannot exit this token.";
     } else if (hardBlocks.length > 0) {
@@ -543,6 +576,7 @@ export function ticketInputFromReport(report, opts = {}) {
     holders: report?.holders,
     slippage: report?.slippage,
     jupiterMeta: effJupiterMeta,
+    birdeye: report?.birdeye || null,
     nowUnixSec: effNowUnixSec
   });
   const issuer = classifyRegulatedIssuer(mintInfo, { jupiterMeta: effJupiterMeta });
@@ -621,6 +655,10 @@ export function ticketInputFromReport(report, opts = {}) {
     },
     exit: {
       topPoolLiquidityUsd: report?.pools?.topPoolLiquidityUsd ?? null,
+      totalLiquidityUsd: report?.pools?.totalLiquidityUsd ?? null,
+      poolCount: report?.pools?.poolCount ?? null,
+      majorQuotePoolCount: report?.pools?.majorQuotePoolCount ?? null,
+      nonMajorQuoteSymbol: report?.pools?.topPools?.[0]?.quoteSymbol || null,
       model1kBps: rowBps(report, 1000, "model"),
       model10kBps: rowBps(report, 10000, "model"),
       live1kBps: rowBps(report, 1000, "live"),

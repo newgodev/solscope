@@ -685,8 +685,8 @@ test("v1.4.5.4 [34/36] Zero stale 9-Tool / 14-rule / 260 / 278 counts across REA
     const s = readFileSync(rel, "utf8");
     assert.doesNotMatch(s, /9-Tool|9-tool|9 MCP tools|14-rule|14 transparent risk signals|260 \/ 260|260\/260|278 \/ 278|278\/278/, `Stale count found in ${rel}`);
   }
-  assert.match(readFileSync("docs/index.html", "utf8"), /6[0-9]{2} \/ 6[0-9]{2} PASS/);
-  assert.match(readFileSync("README.md", "utf8"), /6[0-9]{2}%2F6[0-9]{2}_PASS|6[0-9]{2} \/ 6[0-9]{2}/);
+  assert.match(readFileSync("docs/index.html", "utf8"), /[67][0-9]{2} \/ [67][0-9]{2} PASS/);
+  assert.match(readFileSync("README.md", "utf8"), /[67][0-9]{2}%2F[67][0-9]{2}_PASS|[67][0-9]{2} \/ [67][0-9]{2}/);
 });
 
 test("v1.4.5.4 [35/36] MAINNET_CASEBOOK has ONE canonical Solscan L2 section matching solscan-l2-proofs.json", () => {

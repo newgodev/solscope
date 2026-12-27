@@ -4,77 +4,168 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag https://pro-api.solscan.io; object-src 'none'; base-uri 'none'; form-action 'self';" />
-  <meta name="theme-color" content="#090b10" />
-  <title>SolScope — Privacy Policy</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%276%27 fill=%27%23090b10%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%278.5%27 stroke=%27%2310b981%27 stroke-width=%271.7%27 stroke-opacity=%270.48%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%274.5%27 stroke=%27%2334d399%27 stroke-width=%271.5%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%271.8%27 fill=%27%2310b981%27/%3E%3Cpath d=%27M12 3V6M12 18V21M3 12H6M18 12H21%27 stroke=%27%2310b981%27 stroke-width=%271.5%27 stroke-linecap=%27round%27/%3E%3C/svg%3E" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag https://pro-api.solscan.io; object-src 'none'; base-uri 'none'; form-action 'self';" />
+  <meta name="theme-color" content="#FFFFFF" />
+  <title>SolScope | Privacy Policy</title>
+  <link rel="canonical" href="https://solanasolscope.com/privacy.html" />
+  <link rel="preload" href="./fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./fonts/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./fonts/IBMPlexMono-Regular.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%275%27 fill=%27%23111318%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%277.5%27 stroke=%27%23FFFFFF%27 stroke-width=%271.6%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%272.8%27 stroke=%27%23FFFFFF%27 stroke-width=%271.5%27/%3E%3Cpath d=%27M12 2.5V6.5M12 17.5V21.5M2.5 12H6.5M17.5 12H21.5%27 stroke=%27%23FFFFFF%27 stroke-width=%271.6%27 stroke-linecap=%27square%27/%3E%3C/svg%3E" />
   <style>
-    :root { color-scheme: dark; }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("./fonts/IBMPlexSans-Regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("./fonts/IBMPlexSans-Medium.woff2") format("woff2");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("./fonts/IBMPlexSans-SemiBold.woff2") format("woff2");
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: url("./fonts/IBMPlexMono-Regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    :root {
+      color-scheme: light;
+      --bg: #FFFFFF;
+      --surface: #F6F7F9;
+      --border: #E2E6ED;
+      --ink: #0E1116;
+      --ink-2: #475467;
+      --ink-3: #5A6475;
+      --link: #1D4ED8;
+      --link-hover: #1E40AF;
+      --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 36px 20px 64px;
-      background: #090b10;
-      color: #f3f4f6;
-      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 15px;
       line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
     }
-    .wrap {
-      max-width: 780px;
+    a { color: var(--link); text-decoration: none; }
+    a:hover { color: var(--link-hover); text-decoration: underline; }
+    .topbar-wrap { border-bottom: 1px solid var(--border); background: var(--bg); }
+    .topbar {
+      max-width: 1120px;
       margin: 0 auto;
-      background: #10131b;
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      border-radius: 16px;
-      padding: 32px 28px;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+      padding: 0 24px;
+      min-height: 52px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
     }
-    .badge {
-      display: inline-block;
-      padding: 4px 12px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: #14f195;
-      background: rgba(20, 241, 149, 0.1);
-      border: 1px solid rgba(20, 241, 149, 0.35);
-      margin-bottom: 14px;
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 15.5px;
+      letter-spacing: -0.02em;
     }
-    h1 { margin: 0 0 8px; font-size: 28px; color: #f8fafc; }
-    h2 { margin: 26px 0 8px; font-size: 18px; color: #14f195; }
-    p, li { color: #cbd5e1; font-size: 15px; }
+    .brand:hover { text-decoration: none; color: var(--ink); }
+    .ver { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); }
+    .nav-links { display: inline-flex; align-items: center; gap: 18px; flex-wrap: wrap; font-size: 13.5px; font-weight: 500; }
+    .nav-links a { color: var(--ink-2); display: inline-flex; align-items: center; min-height: 52px; border-bottom: 2px solid transparent; }
+    .nav-links a:hover { color: var(--ink); text-decoration: none; }
+    .nav-links a.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+
+    .wrap {
+      max-width: 740px;
+      margin: 0 auto;
+      padding: 36px 24px 64px;
+    }
+    h1 { margin: 0 0 8px; font-size: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--ink); }
+    .meta {
+      font-size: 13px;
+      color: var(--ink-3);
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+    h2 { margin: 26px 0 8px; font-size: 17px; font-weight: 600; color: var(--ink); }
+    p, li { color: var(--ink-2); font-size: 15px; }
+    strong { color: var(--ink); font-weight: 600; }
     ul { padding-left: 20px; }
     li { margin-bottom: 6px; }
     code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-family: var(--mono);
       font-size: 13px;
-      padding: 2px 6px;
-      border-radius: 6px;
-      background: rgba(15, 23, 42, 0.9);
-      color: #38bdf8;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink);
     }
-    a { color: #38bdf8; text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    .meta { font-size: 13px; color: #94a3b8; margin-bottom: 22px; }
     .foot {
-      margin-top: 28px;
+      margin-top: 36px;
       padding-top: 16px;
-      border-top: 1px solid rgba(148, 163, 184, 0.16);
-      font-size: 13px;
-      color: #94a3b8;
+      border-top: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--ink-3);
       display: flex;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 10px;
     }
+    @media (max-width: 640px) {
+      .topbar { padding: 6px 14px; }
+      .nav-links a { min-height: 38px; }
+      .wrap { padding: 24px 14px 48px; }
+      h1 { font-size: 24px; }
+    }
   </style>
 </head>
 <body>
+  <div class="topbar-wrap">
+    <header class="topbar">
+      <a class="brand" href="./">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.7"/>
+          <circle cx="12" cy="12" r="3.2" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M12 2V6.5M12 17.5V22M2 12H6.5M17.5 12H22" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/>
+        </svg>
+        <span>SolScope</span>
+        <span class="ver">v2.3.2</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="./">Scanner</a>
+        <a href="./about.html">About</a>
+        <a href="./press.html">Press</a>
+        <a href="./privacy.html" class="active" aria-current="page">Privacy</a>
+        <a href="https://github.com/newgodev/solscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </header>
+  </div>
+
   <main class="wrap">
-    <div class="badge">Zero-Tracking · Local-Only Verification</div>
     <h1>SolScope Privacy Policy</h1>
-    <div class="meta">Effective Date: December 26, 2026 · Applies to <strong>solanasolscope.com</strong> (Web App / PWA) and the <strong>SolScope Chrome / Brave Extension (MV3)</strong>.</div>
+    <div class="meta">Effective Date: December 26, 2026. Applies to <strong>solanasolscope.com</strong> (Web App / PWA) and the <strong>SolScope Chrome / Brave Extension (MV3)</strong>.</div>
 
     <h2>1. Core Privacy Principle</h2>
     <p>SolScope is an open-source, read-only Solana pre-execution risk inspector and transaction drainer firewall. SolScope <strong>never collects, stores, sells, or transmits personal data, browsing history, private keys, seed phrases, or wallet signatures</strong>.</p>
@@ -89,7 +180,7 @@
     <h2>3. Local Processing &amp; Read-Only Public Blockchain Requests</h2>
     <p>When you inspect a Solana token mint address (or visit a supported Solana DEX/explorer page with the Chrome extension installed), SolScope reads only the public Solana mint address from the page URL or your explicit input, then queries public, read-only blockchain and DEX market APIs directly from your browser:</p>
     <ul>
-      <li><code>solana-rpc.publicnode.com</code> and <code>api.mainnet-beta.solana.com</code> (public Solana JSON-RPC endpoints for raw SPL / Token-2022 mint bytes &amp; holder accounts)</li>
+      <li><code>solana-rpc.publicnode.com</code> and <code>api.mainnet-beta.solana.com</code> (public Solana JSON-RPC endpoints for raw SPL / Token-2022 mint bytes and holder accounts)</li>
       <li><code>api.dexscreener.com</code> (public DEX pool liquidity and 24h volume)</li>
       <li><code>api.rugcheck.xyz</code> (public LP market metadata)</li>
       <li><code>lite-api.jup.ag</code> (public Jupiter token metadata and read-only exit-slippage quotes)</li>
@@ -109,12 +200,12 @@
     </ul>
 
     <h2>6. Open-Source Verification &amp; Contact</h2>
-    <p>SolScope is licensed under the MIT License. You can inspect every line of source code or open a security/privacy inquiry on GitHub at <a href="https://github.com/newgodev/solscope/issues" target="_blank" rel="noopener">github.com/newgodev/solscope/issues</a> or via <a href="https://x.com/Solana_SolScope" target="_blank" rel="noopener">@Solana_SolScope</a>.</p>
+    <p>SolScope is licensed under the MIT License. You can inspect every line of source code or open a security/privacy inquiry on GitHub at <a href="https://github.com/newgodev/solscope/issues" target="_blank" rel="noopener noreferrer">github.com/newgodev/solscope/issues</a> or via <a href="https://x.com/Solana_SolScope" target="_blank" rel="noopener noreferrer">@Solana_SolScope</a>.</p>
 
-    <div class="foot">
-      <span><a href="./">&larr; Back to SolScope Live Scanner</a></span>
-      <span>MIT Open Source · SolScope v2.3.1</span>
-    </div>
+    <footer class="foot">
+      <span><a href="./">Back to SolScope Scanner</a></span>
+      <span>MIT Open Source, SolScope v2.3.2</span>
+    </footer>
   </main>
 </body>
 </html>

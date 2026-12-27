@@ -12,8 +12,8 @@
     "minimal-ui"
   ],
   "orientation": "any",
-  "background_color": "#090b10",
-  "theme_color": "#090b10",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF",
   "lang": "en",
   "dir": "ltr",
   "categories": [
@@ -45,14 +45,14 @@
   "screenshots": [
     {
       "src": "./assets/preview_mainnet_graph.png",
-      "sizes": "2408x1544",
+      "sizes": "1120x860",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "Live Mainnet 3-Second Trade Ticket & Token-2022 TLV Byte-Map X-Ray"
+      "label": "Live Mainnet 3-Second Trade Ticket & Token-2022 TLV Byte-Map X-Ray (USDG)"
     },
     {
       "src": "./assets/preview_tx_firewall.png",
-      "sizes": "1896x1174",
+      "sizes": "1120x840",
       "type": "image/png",
       "form_factor": "wide",
       "label": "Pre-Sign Transaction Drainer Firewall, Agent Policy Gate & 12/12 Tamper-Evident Replay"

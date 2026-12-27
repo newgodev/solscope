@@ -9,6 +9,7 @@
 //  - static files are confined to PUBLIC_DIR and served with a strict Content-Security-Policy
 
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,8 +53,43 @@ import { runJudgeReplaySuite } from "./replay-suite.js";
 import { VERSION } from "./version.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
-const PUBLIC_DIR = resolve(__dirname, "..", "public");
-const DOCS_DIR = resolve(__dirname, "..", "docs");
+const REPO_ROOT = resolve(__dirname, "..");
+const PUBLIC_DIR = resolve(REPO_ROOT, "public");
+const DOCS_DIR = resolve(REPO_ROOT, "docs");
+
+/** SF-04: Safe zero-dependency .env autoloader (non-overwriting; silent if absent). */
+function loadLocalDotEnv() {
+  if (process.env.SOLSCOPE_DISABLE_DOTENV === "1") return;
+  const candidates = [...new Set([resolve(process.cwd(), ".env"), resolve(REPO_ROOT, ".env")])];
+  for (const envPath of candidates) {
+    let raw;
+    try {
+      raw = readFileSync(envPath, "utf8");
+    } catch {
+      continue;
+    }
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const stripped = line.startsWith("export ") ? line.slice(7).trim() : line;
+      const eq = stripped.indexOf("=");
+      if (eq <= 0) continue;
+      const key = stripped.slice(0, eq).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+      if (Object.prototype.hasOwnProperty.call(process.env, key)) continue;
+      let val = stripped.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      } else {
+        const hashIdx = val.indexOf(" #");
+        if (hashIdx >= 0) val = val.slice(0, hashIdx).trim();
+      }
+      process.env[key] = val;
+    }
+    break;
+  }
+}
+loadLocalDotEnv();
 
 export const BODY_LIMITS = Object.freeze({ batch: 16 * 1024, policy: 256 * 1024, audit: 256 * 1024 });
 const MAX_DISCARD_BYTES = 1024 * 1024;
@@ -62,6 +98,12 @@ const MAX_TX_INPUT_CHARS = 4096;
 /** v1.4.0 — explicit allowlist of files served under /live/ (docs/). Nothing else in docs/ is reachable. */
 export const LIVE_STATIC_FILES = Object.freeze([
   "index.html",
+  "about.html",
+  "press.html",
+  "privacy.html",
+  "robots.txt",
+  "sitemap.xml",
+  ".well-known/security.txt",
   "live-core.js",
   "live-app.js",
   "live-styles.css",
@@ -72,12 +114,20 @@ export const LIVE_STATIC_FILES = Object.freeze([
   "trend-chart.js",
   "demo.mp4",
   "deck.pdf",
-  "privacy.html",
   "manifest.webmanifest",
+  "fonts/IBMPlexSans-Regular.woff2",
+  "fonts/IBMPlexSans-Medium.woff2",
+  "fonts/IBMPlexSans-SemiBold.woff2",
+  "fonts/IBMPlexSans-Bold.woff2",
+  "fonts/IBMPlexMono-Regular.woff2",
+  "fonts/IBMPlexMono-Medium.woff2",
+  "fonts/IBMPlexMono-SemiBold.woff2",
   "assets/apple-touch-icon.png",
   "assets/icon-512.png",
   "assets/preview_mainnet_graph.png",
-  "assets/preview_tx_firewall.png"
+  "assets/preview_tx_firewall.png",
+  "assets/preview_cabal_collapse.png",
+  "assets/preview_ai_brief.png"
 ]);
 
 const RPC_DISABLED_MESSAGE = "Custom RPC URL is disabled on HTTP routes; set SOLANA_RPC_URL server env instead";
@@ -119,6 +169,9 @@ const MIME_TYPES = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
   ".mp4": "video/mp4",
   ".pdf": "application/pdf",
   ".webmanifest": "application/manifest+json; charset=utf-8"
@@ -670,12 +723,16 @@ export function createSolScopeServer(overrides = {}) {
         throw new HttpError(400, "tradesCsv must be a string when provided");
       }
       try {
-        const audit = await runCsvAuditIsolated({
-          signalsCsv: body.signalsCsv,
-          tradesCsv: body.tradesCsv || ""
-        });
+        const audit = await runCsvAuditIsolated(
+          {
+            signalsCsv: body.signalsCsv,
+            tradesCsv: body.tradesCsv || ""
+          },
+          { timeoutMs: 8000 }
+        );
         return sendJson(res, 200, audit);
       } catch (err) {
+        if (err?.code === "CSV_TIME_BUDGET_EXCEEDED") throw new HttpError(408, err.message);
         if (err instanceof CsvAuditLimitError || err?.name === "CsvAuditLimitError") throw new HttpError(413, err.message);
         if (err instanceof CsvAuditInputError || err?.name === "CsvAuditInputError") throw new HttpError(400, err.message);
         if (err instanceof CsvAuditBusyError || err?.name === "CsvAuditBusyError") throw new HttpError(429, err.message);
@@ -805,7 +862,7 @@ export function createSolScopeServer(overrides = {}) {
     return /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(h);
   };
   const LIVE_SEC_HEADERS = {
-    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; form-action 'self'; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag https://pro-api.solscan.io; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; object-src 'none'; form-action 'self'; connect-src 'self' https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com https://api.dexscreener.com https://api.rugcheck.xyz https://lite-api.jup.ag https://tokens.jup.ag https://pro-api.solscan.io; frame-ancestors 'none'; base-uri 'none'",
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer"
@@ -890,14 +947,24 @@ export function createSolScopeServer(overrides = {}) {
         res.writeHead(302, { Location: `/live/${url.search}`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
         return res.end();
       }
-      const liveName = pathname === "/live/" ? "index.html" : pathname.startsWith("/live/") ? pathname.slice("/live/".length) : null;
+      const rootMetaMap = {
+        "/robots.txt": "robots.txt",
+        "/sitemap.xml": "sitemap.xml",
+        "/.well-known/security.txt": ".well-known/security.txt"
+      };
+      const liveName = pathname === "/live/"
+        ? "index.html"
+        : pathname.startsWith("/live/")
+          ? pathname.slice("/live/".length)
+          : (Object.hasOwn(rootMetaMap, pathname) ? rootMetaMap[pathname] : null);
       if (liveName !== null && LIVE_STATIC_FILES.includes(liveName)) {
         if (!isStaticReadMethod) return sendJson(res, 405, { error: "Method Not Allowed (use GET or HEAD)" }, { Allow: "GET, HEAD" });
         const fname = liveName;
         const fpath = resolve(DOCS_DIR, fname);
         const body = await readFile(fpath);
         const ext = extname(fname);
-        res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream", "Cache-Control": "no-store", ...LIVE_SEC_HEADERS });
+        const cacheCtrl = ext === ".woff2" ? "public, max-age=31536000, immutable" : "no-store";
+        res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream", "Cache-Control": cacheCtrl, ...LIVE_SEC_HEADERS });
         return res.end(req.method === "HEAD" ? "" : body);
       }
 

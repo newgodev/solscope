@@ -1,4 +1,4 @@
-// SolScope v2.3.1 — Zero-Dependency Client-Signer Middleware for LazorKit / AI Agent Wallets.
+// SolScope v2.3.2 — Zero-Dependency Client-Signer Middleware for LazorKit / AI Agent Wallets.
 // Composes token risk guard (evaluateLazorKitGuard) + wire tx firewall (inspectRawTransactionBase64)
 // + atomic session budget reservation (createSessionReservationManager) in a fail-closed
 // reserve -> signAndSend -> commit/release flow.
@@ -18,6 +18,7 @@ export function createGuardedLazorKitSigner({
   policy = {},
   initialSession = {},
   reservationManager = null,
+  clockFn = undefined,
   guardPreset = "agent-wallet",
   inspectTokenFn = inspectToken,
   inspectTxFn = inspectRawTransactionBase64,
@@ -27,12 +28,19 @@ export function createGuardedLazorKitSigner({
   if (!signer || typeof signer.signAndSendTransaction !== "function") {
     throw new TypeError("createGuardedLazorKitSigner requires a signer with signAndSendTransaction(base64Tx, opts)");
   }
-  const mgr = reservationManager || createSessionReservationManager(initialSession);
+  // TX-02: Enforce trusted monotonic clock at the signer boundary (caller per-call nowIso cannot reset daily caps).
+  const mgr = reservationManager || createSessionReservationManager(initialSession, {
+    ...(typeof clockFn === "function" ? { clockFn } : {}),
+    useTrustedClock: true
+  });
 
   return {
     advisoryOnly: true,
     enforcementMode: "client-signer-middleware",
     getSessionState: () => mgr.getState(),
+    setKillSwitch: (active, reason) => mgr.setKillSwitch(active, reason),
+    activateKillSwitch: (reason) => mgr.activateKillSwitch(reason),
+    deactivateKillSwitch: () => mgr.deactivateKillSwitch(),
 
     /**
      * Evaluate optional token mint + raw wire transaction, atomically reserve session budget,
@@ -41,9 +49,11 @@ export function createGuardedLazorKitSigner({
     async guardedSignAndSend({
       rawTxBase64,
       mint = null,
-      amountUsd = 0,
+      amountUsd = undefined,
       action = "swap",
       tokenReport = null,
+      resolvedAltKeys = undefined,
+      tokenAccountMeta = undefined,
       nowIso = undefined,
       simulateTx = simulate
     } = {}) {
@@ -51,11 +61,24 @@ export function createGuardedLazorKitSigner({
         return { ok: false, stage: "input", decision: "DENY", allowSign: false, reason: "MISSING_RAW_TX_BASE64", advisoryOnly: true };
       }
 
-      // 1) Optional Token Risk Guard (if mint or tokenReport supplied)
+      // 1) Optional Token Risk Guard (if mint or tokenReport supplied) — TX-06: handle default/0 amountUsd & return structured DENY on invalid inputs
       let tokenGuard = null;
       if (mint || tokenReport) {
-        const rep = tokenReport || await inspectTokenFn(mint, { rpcUrl });
-        tokenGuard = evaluateLazorKitGuard(rep, { amountUsd, action, preset: guardPreset });
+        try {
+          const rep = tokenReport || await inspectTokenFn(mint, { rpcUrl });
+          const effAmountUsd = amountUsd === 0 ? undefined : amountUsd;
+          tokenGuard = evaluateLazorKitGuard(rep, { amountUsd: effAmountUsd, action, preset: guardPreset });
+        } catch (err) {
+          return {
+            ok: false,
+            stage: "token-guard",
+            decision: "DENY",
+            allowSign: false,
+            tokenGuard: null,
+            reason: err?.name === "GuardInputError" ? `TOKEN_GUARD_INPUT_INVALID: ${err.message}` : (err?.message || "TOKEN_GUARD_ERROR"),
+            advisoryOnly: true
+          };
+        }
         if (!tokenGuard.allow || tokenGuard.decision !== "ALLOW") {
           return {
             ok: false,
@@ -72,10 +95,15 @@ export function createGuardedLazorKitSigner({
       // 2) Wire Transaction Firewall (+ optional live simulateTransaction)
       const txReport = await inspectTxFn(rawTxBase64, { simulate: Boolean(simulateTx), rpcUrl });
 
-      // 3) Atomic Policy Gate + Session Reservation (fail-closed, rawTxBase64 wire-bound)
+      // 3) Atomic Policy Gate + Session Reservation (TX-01 wire-bound + TX-02 trusted clock — ignore untrusted caller nowIso)
+      const effResolvedAlts = resolvedAltKeys !== undefined
+        ? resolvedAltKeys
+        : (Array.isArray(txReport?.resolvedAltKeys) && txReport.resolvedAltKeys.length > 0 ? txReport.resolvedAltKeys : undefined);
+      const effTokenMeta = tokenAccountMeta !== undefined ? tokenAccountMeta : undefined;
       const reservation = await mgr.evaluateAndReserve(txReport, policy, {
         rawTxBase64,
-        nowIso
+        ...(effResolvedAlts !== undefined ? { resolvedAltKeys: effResolvedAlts } : {}),
+        ...(effTokenMeta !== undefined ? { tokenAccountMeta: effTokenMeta } : {})
       });
       if (!reservation.allowSign || reservation.decision !== "ALLOW" || !reservation.reservationId) {
         return {
@@ -109,7 +137,8 @@ export function createGuardedLazorKitSigner({
           tokenGuard,
           txReport,
           gate: reservation,
-          session: committed.session,
+          // TX-05: commitReservation returns the committed session state directly (not { session })
+          session: committed,
           advisoryOnly: true
         };
       } catch (err) {

@@ -16,7 +16,7 @@ import {
   writeU64LE
 } from "./bytes.js";
 import { canonicalJson, isPlainCanonicalObject, sha256BytesHex, sha256Hex } from "./canonical.js";
-import { deriveAssociatedTokenAddress, isOnEd25519Curve } from "./ed25519-curve.js";
+import { deriveAssociatedTokenAddress, isOnEd25519CurveSolana } from "./ed25519-curve.js";
 import {
   ADDRESS_LOOKUP_TABLE_PROGRAM_ID,
   ATOKEN_PROGRAM_ID,
@@ -134,6 +134,8 @@ export const TRUSTED_DEX_PROGRAMS = new Set([
 const HIGH_MAGNITUDE_RAW_TOKEN_UNITS = 10_000_000_000n;
 const UNLIMITED_APPROVE_THRESHOLD = 1_000_000_000_000_000n;
 const LARGE_SOL_LAMPORTS = 1_000_000_000n;
+const VERY_LARGE_SOL_LAMPORTS = 10_000_000_000n;
+const CRITICAL_SOL_LAMPORTS = 50_000_000_000n;
 const SEEDED_SOL_WARN_LAMPORTS = 100_000_000n;
 const JITO_TIP_WARN_LAMPORTS = 50_000_000n;
 const JITO_TIP_BLOCK_LAMPORTS = 250_000_000n;
@@ -387,7 +389,7 @@ function classifyDustMinOut(inAmt, outAmt) {
  */
 function isCanonicalAtaOf(candidateAddr, ownerAddr, mintAddr) {
   if (!candidateAddr || !ownerAddr || !mintAddr) return false;
-  if (isOnEd25519Curve(candidateAddr)) return false;
+  if (isOnEd25519CurveSolana(candidateAddr)) return false;
   try {
     const splAta = deriveAssociatedTokenAddress(ownerAddr, mintAddr, TOKEN_PROGRAM_ID).address;
     if (candidateAddr === splAta) return true;
@@ -833,6 +835,68 @@ export function decodeDexInstruction(programId, data, accounts = [], signers = n
         authority
       });
     }
+    // TX-04: Raydium AMM v4 canonical SwapBaseInV2 (tag 16) & SwapBaseOutV2 (tag 17), 8-account layout:
+    // [0: token_program, 1: amm, 2: amm_authority, 3: pool_coin_vault, 4: pool_pc_vault, 5: user_source, 6: user_dest, 7: user_owner]
+    if ((op === 16 || op === 17) && bytes.length >= 17) {
+      const a1 = readU64LE(bytes, 1);
+      const a2 = readU64LE(bytes, 9);
+      // Both SwapBaseInV2 (op=16: amount_in, min_out) and SwapBaseOutV2 (op=17: max_amount_in, amount_out) encode input FIRST at offset 1
+      const inAmt = a1;
+      const minOut = a2;
+      const preDustSev = classifyDustMinOut(inAmt, minOut);
+      if (accts.length < 8) {
+        if (inAmt >= UNLIMITED_APPROVE_THRESHOLD || preDustSev === "CRITICAL") {
+          const cf = normalizeFinding({
+            id: "DRN-010",
+            severity: "CRITICAL",
+            points: 60,
+            title: `Unbounded Raydium AMM v4 V2 Swap (in=${inAmt.toString()}, minOut=${minOut.toString()})`,
+            detail: `Raydium AMM v4 V2 swap specifies zero/dust minimum output or extreme input (${accts.length} accts).`
+          });
+          findings.push(cf);
+          return { decoded: true, opaque: true, reason: "truncated_unbounded_raydium_swap_v2", action: "RaydiumAMM::SwapV2", detail: cf.detail, inAmountRaw: inAmt.toString(), minOutRaw: minOut.toString(), accounts: [...accts], findings };
+        }
+        const f = normalizeFinding({
+          id: "DRN-007",
+          severity: "HIGH",
+          points: 35,
+          title: `Opaque / Truncated Raydium AMM v4 V2 Account Layout (${accts.length} < 8)`,
+          detail: `Raydium AMM v4 V2 swap carries only ${accts.length} accounts (expected >=8) — fail-closed.`
+        });
+        findings.push(f);
+        return { decoded: false, opaque: true, reason: "truncated_raydium_v2_accounts", action: "RaydiumAMM::OpaqueSwap", detail: f.detail, accounts: [...accts], findings };
+      }
+      const sourceAccount = accts[5];
+      const destinationAccount = accts[6];
+      const authority = accts[7];
+      const dustSev = classifyDustMinOut(inAmt, minOut);
+      if (inAmt >= UNLIMITED_APPROVE_THRESHOLD || dustSev === "CRITICAL") {
+        findings.push(normalizeFinding({
+          id: "DRN-010",
+          severity: "CRITICAL",
+          points: 60,
+          title: `Unbounded Raydium AMM v4 V2 Swap (in=${inAmt.toString()}, minOut=${minOut.toString()})`,
+          detail: `Raydium AMM v4 op=${op} sets zero/dust output floor or extreme input amount, exposing wallet balance to drain.`
+        }));
+      } else if (dustSev === "HIGH") {
+        findings.push(normalizeFinding({
+          id: "DRN-010",
+          severity: "HIGH",
+          points: 35,
+          title: `Extreme Raydium AMM v4 V2 Swap Ratio (in=${inAmt.toString()}, minOut=${minOut.toString()})`,
+          detail: `Raydium AMM v4 op=${op} sets suspiciously wide in/minOut ratio.`
+        }));
+      }
+      return checkDestAndEmit({
+        action: op === 16 ? "RaydiumAMM::SwapBaseInV2" : "RaydiumAMM::SwapBaseOutV2",
+        detail: `Raydium AMM v4 V2 op=${op} in=${inAmt.toString()} minOut=${minOut.toString()}`,
+        inAmount: inAmt,
+        minOut,
+        sourceAccount,
+        destinationAccount,
+        authority
+      });
+    }
     if (op === 4) {
       const hasSigner = signerSet.size === 0 || accts.some((a) => signerSet.has(a));
       const f = normalizeFinding({
@@ -1216,6 +1280,11 @@ export function decodeDexInstruction(programId, data, accounts = [], signers = n
       }
     } else if (isOrca) {
       if (isOrcaTwoHopV2) {
+        // Verified against official orca_whirlpools_client 2.0.2 / instructions/v2/two_hop_swap.rs:
+        // 0 whirlpool_one, 1 whirlpool_two, 2 token_mint_input, 3 token_mint_intermediate, 4 token_mint_output,
+        // 5 token_program_input, 6 token_program_intermediate, 7 token_program_output, 8 token_owner_account_input,
+        // 9 token_vault_one_input, 10 token_vault_one_intermediate, 11 token_vault_two_intermediate,
+        // 12 token_vault_two_output, 13 token_owner_account_output, 14 token_authority (signer)
         authority = accts[14];
         sourceAccount = accts[8];
         destinationAccount = accts[13];
@@ -2992,13 +3061,18 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
         if (lamports >= LARGE_SOL_LAMPORTS || (isAltHidden && lamports > 0n) || (isCosignerDrain && lamports > 0n)) {
           const cosigCrit = isCosignerDrain && lamports >= 2_000_000_000n;
           const cosigHigh = isCosignerDrain && lamports >= LARGE_SOL_LAMPORTS;
-          const sev = cosigCrit ? "CRITICAL" : (isAltHidden || cosigHigh ? "HIGH" : "MEDIUM");
-          const pts = cosigCrit ? 60 : (isAltHidden || cosigHigh ? 35 : 20);
+          // TX-03: Escalate >=10 SOL unverified fee-payer transfers to HIGH/50 (DRAINER_BLOCK) & >=50 SOL to CRITICAL/60
+          const massiveCrit = !isAltHidden && !isCosignerDrain && lamports >= CRITICAL_SOL_LAMPORTS;
+          const massiveHigh = !isAltHidden && !isCosignerDrain && lamports >= VERY_LARGE_SOL_LAMPORTS;
+          const sev = (cosigCrit || massiveCrit) ? "CRITICAL" : (isAltHidden || cosigHigh || massiveHigh ? "HIGH" : "MEDIUM");
+          const pts = (cosigCrit || massiveCrit) ? 60 : (massiveHigh ? 50 : (isAltHidden || cosigHigh ? 35 : 20));
+          const code = isAltHidden || isCosignerDrain ? undefined : (massiveHigh ? "LARGE_SOL_DRAIN" : "LARGE_SOL_OUTFLOW");
           findings.push(normalizeFinding({
             id: "DRN-006",
+            ...(code ? { code } : {}),
             severity: sev,
             points: pts,
-            title: isAltHidden ? `SOL Transfer to Unresolved ALT Account (${sol.toFixed(2)} SOL)` : isCosignerDrain ? `Co-Signer SOL Outflow (${sol.toFixed(4)} SOL)` : `Large SOL Transfer (${sol.toFixed(2)} SOL)`,
+            title: isAltHidden ? `SOL Transfer to Unresolved ALT Account (${sol.toFixed(2)} SOL)` : isCosignerDrain ? `Co-Signer SOL Outflow (${sol.toFixed(4)} SOL)` : massiveHigh ? `High-Value SOL Drain Transfer (${sol.toFixed(2)} SOL)` : `Large SOL Transfer (${sol.toFixed(2)} SOL)`,
             detail
           }));
         } else if (isExternalOut && lamports > 0n && !isBenignAtaRent && !isSmallKnownMevTip) {
@@ -3225,17 +3299,21 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
                 detail
               }));
             } else if (estUsd === null && op === 12) {
+              // TX-03: Unpriced TransferChecked escalates cleanly by magnitude (CRITICAL >=10^15, HIGH/50 DRAINER_BLOCK >=10^10, HIGH/35 WARN smaller)
+              const isHugeUnpriced = amount >= UNLIMITED_APPROVE_THRESHOLD;
+              const isLargeUnpriced = amount >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
               findings.push(normalizeFinding({
                 id: "DRN-006",
                 code: "UNPRICED_TOKEN_OUTFLOW",
-                severity: isInnerCpi ? "HIGH" : "MEDIUM",
-                points: isInnerCpi ? 35 : 20,
-                title: `Unpriced Token Outflow (${action})`,
+                severity: isHugeUnpriced ? "CRITICAL" : "HIGH",
+                points: isHugeUnpriced ? 60 : (isLargeUnpriced ? 50 : 35),
+                title: (isHugeUnpriced || isLargeUnpriced) ? `Large Unpriced Token Outflow (${action})` : `Unpriced Token Outflow (${action})`,
                 detail
               }));
             } else {
               findings.push(normalizeFinding({
                 id: "DRN-006",
+                code: isInnerCpi ? "CPI_TOKEN_OUTFLOW" : "VERIFIED_MINT_TOKEN_OUTFLOW",
                 severity: isInnerCpi ? "HIGH" : "MEDIUM",
                 points: isInnerCpi ? 35 : 20,
                 title: `Token Transfer Outflow (${action})`,
@@ -3901,9 +3979,21 @@ export function analyzeParsedInstruction(ix, feePayer, opts = {}) {
             title: `Large Token Outflow (~$${estUsd.toFixed(2)}) (${t})`,
             detail: `Transfers ${amtStr} token units to ${shortAddr(dest)}. Verify recipient before signing.`
           });
+        } else if (estUsd === null && t === "transferChecked") {
+          const isHugeUnpriced = rawBig >= UNLIMITED_APPROVE_THRESHOLD;
+          const isLargeUnpriced = rawBig >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
+          ixFindings.push({
+            id: "DRN-006",
+            code: "UNPRICED_TOKEN_OUTFLOW",
+            severity: isHugeUnpriced ? "CRITICAL" : "HIGH",
+            points: isHugeUnpriced ? 60 : (isLargeUnpriced ? 50 : 35),
+            title: (isHugeUnpriced || isLargeUnpriced) ? `Large Unpriced Token Outflow (${t})` : `Unpriced Token Outflow (${t})`,
+            detail: `Transfers ${amtStr} unpriced token units to ${shortAddr(dest)}. Verify recipient before signing.`
+          });
         } else {
           ixFindings.push({
             id: "DRN-006",
+            code: isInnerCpi ? "CPI_TOKEN_OUTFLOW" : "VERIFIED_MINT_TOKEN_OUTFLOW",
             severity: isInnerCpi ? "HIGH" : "MEDIUM",
             points: isInnerCpi ? 35 : 20,
             title: `SPL Token Outflow (${t})`,
@@ -3939,11 +4029,14 @@ export function analyzeParsedInstruction(ix, feePayer, opts = {}) {
       } else if (!isInnerCpi && ((lam >= LARGE_SOL_LAMPORTS && dest !== src && (isFromSigner || !feePayer)) || (isCosigner && lam > 0n))) {
         const cosigCrit = isCosigner && lam >= 2_000_000_000n;
         const cosigHigh = isCosigner && lam >= LARGE_SOL_LAMPORTS;
+        const massiveCrit = !isCosigner && lam >= CRITICAL_SOL_LAMPORTS;
+        const massiveHigh = !isCosigner && lam >= VERY_LARGE_SOL_LAMPORTS;
         ixFindings.push({
           id: "DRN-006",
-          severity: cosigCrit ? "CRITICAL" : (cosigHigh ? "HIGH" : "MEDIUM"),
-          points: cosigCrit ? 60 : (cosigHigh ? 35 : 20),
-          title: isCosigner ? `Co-Signer Native SOL Outflow (${sol.toFixed(4)} SOL)` : `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
+          ...(!isCosigner ? { code: massiveHigh ? "LARGE_SOL_DRAIN" : "LARGE_SOL_OUTFLOW" } : {}),
+          severity: (cosigCrit || massiveCrit) ? "CRITICAL" : (cosigHigh || massiveHigh ? "HIGH" : "MEDIUM"),
+          points: (cosigCrit || massiveCrit) ? 60 : (massiveHigh ? 50 : (cosigHigh ? 35 : 20)),
+          title: isCosigner ? `Co-Signer Native SOL Outflow (${sol.toFixed(4)} SOL)` : massiveHigh ? `High-Value SOL Drain Transfer (${sol.toFixed(2)} SOL)` : `Direct Native SOL Outflow (${sol.toFixed(2)} SOL)`,
           detail
         });
       }
@@ -4032,6 +4125,7 @@ export function analyzeParsedRpcTransaction(tx, signature) {
   const analyzedIxs = [];
   const findings = [];
   let aggSolOut = 0n;
+  let aggSolOutCount = 0;
   let aggJitoTip = 0n;
   let aggCreateAcctSol = 0n;
   let aggSeededSol = 0n;
@@ -4081,6 +4175,7 @@ export function analyzeParsedRpcTransaction(tx, signature) {
         const fromSigner = Boolean(src && (src === feePayer || signerSet.has(src)));
         if (lam > 0n && dest !== src && (fromSigner || isSeededOrNonce || !feePayer)) {
           aggSolOut += lam;
+          aggSolOutCount += 1;
           if (isCreate) aggCreateAcctSol += lam;
           if (isSeededOrNonce) aggSeededSol += lam;
           if (dest && MEV_TIP_ACCOUNTS.has(dest)) aggJitoTip += lam;
@@ -4134,6 +4229,7 @@ export function analyzeParsedRpcTransaction(tx, signature) {
           const fromSigner = Boolean(src && (src === feePayer || signerSet.has(src)));
           if (lam > 0n && dest !== src && (fromSigner || isSeededOrNonce || !feePayer)) {
             aggSolOut += lam;
+            aggSolOutCount += 1;
             if (isCreate) aggCreateAcctSol += lam;
             if (isSeededOrNonce) aggSeededSol += lam;
             if (dest && MEV_TIP_ACCOUNTS.has(dest)) aggJitoTip += lam;
@@ -4207,8 +4303,22 @@ export function analyzeParsedRpcTransaction(tx, signature) {
   if (aggSeededSol >= LARGE_SOL_LAMPORTS && !findings.some((f) => f.code === "AGGREGATE_SEEDED_SOL")) {
     findings.push(normalizeFinding({ id: "DRN-006", code: "AGGREGATE_SEEDED_SOL", severity: "CRITICAL", points: 60, title: `Aggregate Seeded/Nonce SOL Outflow (${lamportsToSolNumber(aggSeededSol).toFixed(2)} SOL)`, detail: `Split TransferWithSeed/WithdrawNonceAccount calls drain ${lamportsToSolNumber(aggSeededSol).toFixed(4)} SOL (>= 1 SOL critical threshold).` }));
   }
-  if (aggSolOut >= LARGE_SOL_LAMPORTS && !findings.some((f) => f.id === "DRN-006")) {
-    findings.push(normalizeFinding({ id: "DRN-006", severity: "MEDIUM", points: 20, title: `Cumulative SOL Outflow (${lamportsToSolNumber(aggSolOut).toFixed(2)} SOL)`, detail: `Cumulative decoded SOL outflow is ${lamportsToSolNumber(aggSolOut).toFixed(4)} SOL.` }));
+  // TX-10: Cumulative split-SOL check (never dead-coded by per-transfer LOW/MEDIUM DRN-006)
+  if (
+    aggSolOut >= LARGE_SOL_LAMPORTS &&
+    !findings.some((f) => f.id === "DRN-006" && (f.severity === "HIGH" || f.severity === "CRITICAL")) &&
+    (aggSolOutCount >= 2 || !findings.some((f) => f.id === "DRN-006"))
+  ) {
+    const isCritSplit = aggSolOut >= VERY_LARGE_SOL_LAMPORTS;
+    const isHighSplit = !isCritSplit && (aggSolOut >= 5_000_000_000n || (aggSolOutCount >= 2 && aggSolOut >= 2_000_000_000n));
+    findings.push(normalizeFinding({
+      id: "DRN-006",
+      code: "CUMULATIVE_SOL_OUTFLOW",
+      severity: isCritSplit ? "CRITICAL" : (isHighSplit ? "HIGH" : "MEDIUM"),
+      points: isCritSplit ? 60 : (isHighSplit ? 50 : 20),
+      title: `Cumulative Split SOL Outflow (${lamportsToSolNumber(aggSolOut).toFixed(2)} SOL${aggSolOutCount >= 2 ? ` across ${aggSolOutCount} transfers` : ""})`,
+      detail: `Cumulative decoded SOL outflow is ${lamportsToSolNumber(aggSolOut).toFixed(4)} SOL.`
+    }));
   }
   const cbAnomaly = cbMalformed || cbUnitsSeen > 1 || cbPriceSeen > 1 || cbLegacySeen > 0;
   if (cbAnomaly && !findings.some((f) => f.code === "COMPUTE_BUDGET_MALFORMED" || f.code === "COMPUTE_BUDGET_DEPRECATED")) {
@@ -4817,14 +4927,24 @@ export function analyzeRawTransactionBase64Sync(base64Tx, { simulationFixture = 
   } else if (aggSeededSol >= SEEDED_SOL_WARN_LAMPORTS && !findings.some((f) => f.id === "DRN-006" && (f.severity === "HIGH" || f.severity === "CRITICAL"))) {
     findings.push(normalizeFinding({ id: "DRN-006", code: "AGGREGATE_SEEDED_SOL", severity: "HIGH", points: 35, title: `Aggregate Seeded/Nonce SOL Outflow (${lamportsToSolNumber(aggSeededSol).toFixed(2)} SOL)`, detail: `Split TransferWithSeed/WithdrawNonceAccount instructions total ${lamportsToSolNumber(aggSeededSol).toFixed(4)} SOL.` }));
   }
-  // Cumulative split SOL outflow >= 1 SOL (catches split-sweep transfers like 3 x 0.45 = 1.35 SOL)
-  if (BigInt(decodedOutflow.solOutLamports || "0") >= LARGE_SOL_LAMPORTS && !findings.some((f) => f.id === "DRN-006")) {
-    const cumSol = Number(BigInt(decodedOutflow.solOutLamports)) / 1e9;
+  // TX-10: Cumulative split SOL outflow >= 1 SOL (catches split-sweep transfers like 3 x 0.45 = 1.35 SOL or 10 x 0.99 = 9.9 SOL).
+  // Never dead-coded by per-transfer LOW/MEDIUM DRN-006 findings!
+  const cumSolLam = BigInt(decodedOutflow.solOutLamports || "0");
+  const splitSolXferCount = (decodedOutflow.solTransfers || []).filter((st) => st && st.countedAsOutflow && safeParseBigInt(st.lamports, 0n) > 0n).length;
+  if (
+    cumSolLam >= LARGE_SOL_LAMPORTS &&
+    !findings.some((f) => f.id === "DRN-006" && (f.severity === "HIGH" || f.severity === "CRITICAL")) &&
+    (splitSolXferCount >= 2 || !findings.some((f) => f.id === "DRN-006"))
+  ) {
+    const cumSol = Number(cumSolLam) / 1e9;
+    const isCritSplit = cumSolLam >= VERY_LARGE_SOL_LAMPORTS;
+    const isHighSplit = !isCritSplit && (cumSolLam >= 5_000_000_000n || (splitSolXferCount >= 2 && cumSolLam >= 2_000_000_000n));
     findings.push(normalizeFinding({
       id: "DRN-006",
-      severity: "MEDIUM",
-      points: 20,
-      title: `Cumulative SOL Outflow (${cumSol.toFixed(2)} SOL)`,
+      code: "CUMULATIVE_SOL_OUTFLOW",
+      severity: isCritSplit ? "CRITICAL" : (isHighSplit ? "HIGH" : "MEDIUM"),
+      points: isCritSplit ? 60 : (isHighSplit ? 50 : 20),
+      title: `Cumulative Split SOL Outflow (${cumSol.toFixed(2)} SOL${splitSolXferCount >= 2 ? ` across ${splitSolXferCount} transfers` : ""})`,
       detail: `Cumulative decoded SOL outflow across instructions is ${cumSol.toFixed(4)} SOL (>= 1.00 SOL threshold). Verify all recipients before signing.`
     }));
   }

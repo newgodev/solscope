@@ -1,10 +1,10 @@
-// SolScope v1.4.2 — 1-Click Shareable 1200x630 Audit Receipt Card (pure code, zero dependencies).
+// SolScope v2.3.2 — Deterministic 1200x630 Swiss Forensic Audit Receipt Card + CSP-Safe Theme Controller.
 // Classic script (no module syntax) exposing `globalThis.SolScopeReceipt`, so it loads before live-app.js in
 // the browser AND runs inside Node `vm` for unit tests.
 //   buildReceiptSvgString(ticketData) -> deterministic standalone SVG string (pure; no DOM access)
 //   formatSocialShareText(ticketData) -> clean X / Telegram post with a ?mint= deep link
-//   downloadReceiptSvg / downloadReceiptPng -> Blob downloads (PNG is rasterized on an offscreen canvas)
-// DOM is only ever touched through document.createElement — markup-injection sinks are never used.
+//   downloadReceiptSvg / downloadReceiptPng -> Blob downloads (PNG rasterized on an offscreen canvas)
+// DOM is only ever touched through safe DOM APIs — markup-injection sinks are never used.
 (function (root) {
   "use strict";
 
@@ -12,10 +12,37 @@
   var RECEIPT_HEIGHT = 630;
   var SITE_URL = "https://solanasolscope.com/";
   var SITE_LABEL = "solanasolscope.com";
-  var TONES = Object.assign(Object.create(null), { ok: "#10b981", warn: "#f59e0b", danger: "#ef4444", unknown: "#9ca3af" });
-  var VERDICT_TONE = Object.assign(Object.create(null), { ALLOW: "ok", SAFE: "ok", LIMIT: "warn", WARN: "warn", POLICY_WARN: "warn", BLOCK: "danger", DRAINER_BLOCK: "danger", POLICY_DENY: "danger", REJECTED: "danger" });
-  var MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  var SANS = "Inter, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif";
+  var TONES = Object.assign(Object.create(null), {
+    ok: "#15803D",
+    warn: "#92400E",
+    danger: "#B91C1C",
+    unknown: "#5A6475"
+  });
+  var TONE_BG = Object.assign(Object.create(null), {
+    ok: "#F0FDF4",
+    warn: "#FEFCE8",
+    danger: "#FEF2F2",
+    unknown: "#F6F7F9"
+  });
+  var TONE_BORDER = Object.assign(Object.create(null), {
+    ok: "#BBF7D0",
+    warn: "#FDE68A",
+    danger: "#FECACA",
+    unknown: "#E2E6ED"
+  });
+  var VERDICT_TONE = Object.assign(Object.create(null), {
+    ALLOW: "ok",
+    SAFE: "ok",
+    LIMIT: "warn",
+    WARN: "warn",
+    POLICY_WARN: "warn",
+    BLOCK: "danger",
+    DRAINER_BLOCK: "danger",
+    POLICY_DENY: "danger",
+    REJECTED: "danger"
+  });
+  var MONO = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  var SANS = "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
   function esc(v) {
     return String(v === undefined || v === null ? "" : v)
@@ -23,11 +50,13 @@
       // strip control + bidi-override characters so a spoofed token name cannot reorder receipt text
       .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "");
   }
+
   /** Unicode code-point-safe truncation so emoji / surrogate pairs are NEVER split into lone surrogates (BR-07). */
   function clip(v, max) {
     var cps = Array.from(String(v === undefined || v === null ? "" : v));
     return cps.length > max ? cps.slice(0, Math.max(1, max - 1)).join("") + "…" : cps.join("");
   }
+
   /** Greedy word wrap into at most `maxLines` lines of `maxChars` characters (last line is clipped). */
   function wrapText(text, maxChars, maxLines) {
     var words = String(text === undefined || text === null ? "" : text).split(/\s+/).filter(Boolean);
@@ -45,6 +74,7 @@
     if (lines.length === maxLines && i < words.length) lines[maxLines - 1] = clip(lines[maxLines - 1] + " …", maxChars);
     return lines;
   }
+
   function toneOf(status) { return typeof status === "string" && Object.prototype.hasOwnProperty.call(TONES, status) ? status : "unknown"; }
 
   /** Pure-JS deterministic SHA-256 (FIPS 180-4) so every receipt PNG is cryptographically anchored even before Tab 4 bundle export. */
@@ -147,7 +177,7 @@
     var cells = Array.isArray(t.cells)
       ? t.cells.filter(function (c) { return c && typeof c === "object"; }).slice(0, 4)
       : [];
-    while (cells.length < 4) cells.push({ label: "—", value: "UNAVAILABLE", status: "unknown", detail: "" });
+    while (cells.length < 4) cells.push({ label: "-", value: "UNAVAILABLE", status: "unknown", detail: "" });
     var rawVerdict = String(t.verdict || "BLOCK").trim().toUpperCase();
     var verdict = Object.prototype.hasOwnProperty.call(VERDICT_TONE, rawVerdict) ? rawVerdict : "BLOCK";
     return {
@@ -172,95 +202,101 @@
   }
 
   /**
-   * Pure deterministic 1200x630 SVG ("Bloomberg terminal x Solana neon receipt").
+   * Pure deterministic 1200x630 Swiss Forensic Daylight Receipt SVG.
    * Same input -> byte-identical string. Every interpolated value is XML-escaped.
    */
   function buildReceiptSvgString(ticketData) {
     var t = normalize(ticketData);
     var toneCol = TONES[t.tone];
+    var toneBg = TONE_BG[t.tone];
+    var toneBorder = TONE_BORDER[t.tone];
     var W = RECEIPT_WIDTH, H = RECEIPT_HEIGHT;
     var p = [];
     p.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="SolScope audit receipt">');
-    p.push('<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0d111a"/><stop offset="1" stop-color="#090b10"/></linearGradient>' +
-      '<linearGradient id="brand" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs>');
-    p.push('<rect width="' + W + '" height="' + H + '" fill="url(#bg)"/>');
-    for (var gx = 60; gx < W; gx += 60) p.push('<line x1="' + gx + '" y1="0" x2="' + gx + '" y2="' + H + '" stroke="#0e1628" stroke-width="1"/>');
-    p.push('<rect x="0" y="0" width="' + W + '" height="12" fill="' + toneCol + '" data-strip="' + t.tone + '"/>');
-    p.push('<rect x="24" y="36" width="' + (W - 48) + '" height="' + (H - 60) + '" rx="18" fill="#060a14" fill-opacity="0.72" stroke="#1e293b" stroke-width="1.5"/>');
+    p.push('<rect width="' + W + '" height="' + H + '" fill="#FFFFFF"/>');
+    p.push('<rect x="0" y="0" width="' + W + '" height="8" fill="' + toneCol + '" data-strip="' + t.tone + '"/>');
+    p.push('<rect x="28" y="32" width="' + (W - 56) + '" height="' + (H - 56) + '" rx="8" fill="#FFFFFF" stroke="#E2E6ED" stroke-width="1.5"/>');
+    p.push('<line x1="28" y1="104" x2="' + (W - 28) + '" y2="104" stroke="#E2E6ED" stroke-width="1"/>');
 
-    // Header
-    p.push('<text x="56" y="88" font-family="' + SANS + '" font-size="30" font-weight="800" fill="url(#brand)" letter-spacing="1">SOLSCOPE</text>');
-    p.push('<text x="232" y="86" font-family="' + MONO + '" font-size="15" fill="#94a3b8" letter-spacing="2">' + (t.kind === "tx" ? "PRE-SIGN TX FIREWALL RECEIPT" : "PRE-EXECUTION AUDIT RECEIPT") + "</text>");
-    p.push('<rect x="' + (W - 56 - 250) + '" y="58" width="250" height="44" rx="22" fill="' + toneCol + '" fill-opacity="0.16" stroke="' + toneCol + '" stroke-width="2"/>');
-    p.push('<text x="' + (W - 56 - 125) + '" y="87" text-anchor="middle" font-family="' + MONO + '" font-size="20" font-weight="800" fill="' + toneCol + '" data-verdict="' + esc(t.verdict) + '">' + esc(clip(t.verdict, 15)) + "</text>");
+    // Header: Monochrome crosshair mark + solid single-ink SOLSCOPE + restrained verdict badge
+    p.push('<g transform="translate(56, 54)">' +
+      '<circle cx="14" cy="14" r="10.5" fill="none" stroke="#0E1116" stroke-width="2"/>' +
+      '<circle cx="14" cy="14" r="4" fill="none" stroke="#0E1116" stroke-width="1.8"/>' +
+      '<path d="M14 1V6.5M14 21.5V27M1 14H6.5M21.5 14H27" stroke="#0E1116" stroke-width="2" stroke-linecap="square"/></g>');
+    p.push('<text x="96" y="76" font-family="' + SANS + '" font-size="24" font-weight="700" fill="#0E1116" letter-spacing="-0.4">SolScope</text>');
+    p.push('<text x="218" y="75" font-family="' + MONO + '" font-size="13.5" fill="#5A6475" letter-spacing="0.8">' + (t.kind === "tx" ? "PRE-SIGN TX FIREWALL RECEIPT" : "PRE-EXECUTION AUDIT RECEIPT") + "</text>");
+    p.push('<rect x="' + (W - 56 - 230) + '" y="48" width="230" height="40" rx="6" fill="' + toneBg + '" stroke="' + toneBorder + '" stroke-width="1.5"/>');
+    p.push('<text x="' + (W - 56 - 115) + '" y="74" text-anchor="middle" font-family="' + MONO + '" font-size="18" font-weight="700" fill="' + toneCol + '" data-verdict="' + esc(t.verdict) + '">' + esc(clip(t.verdict, 15)) + "</text>");
 
-    // Identity (v1.4.2 NR-07: scale symbol font so even 16 wide glyphs NEVER collide with the right risk dial)
+    // Identity block (scales font size for long symbols so text never collides with score dial)
     var symDisp = clip(t.symbol, 16);
     var symLen = Array.from(symDisp).length;
-    var symSize = symLen > 13 ? 34 : symLen > 9 ? 44 : 56;
-    p.push('<text x="56" y="168" font-family="' + SANS + '" font-size="' + symSize + '" font-weight="800" fill="#f8fafc">' + esc(symDisp) + "</text>");
-    p.push('<text x="56" y="204" font-family="' + SANS + '" font-size="18.5" fill="#cbd5e1">' + esc(clip(t.name, 56)) + "</text>");
-    p.push('<text x="56" y="238" font-family="' + MONO + '" font-size="16" fill="#7dd3fc">' + esc(t.kind === "tx" ? "FEE PAYER " : "MINT ") + esc(clip(t.mint || "n/a", 60)) + "</text>");
+    var symSize = symLen > 13 ? 34 : symLen > 9 ? 42 : 50;
+    p.push('<text x="56" y="164" font-family="' + SANS + '" font-size="' + symSize + '" font-weight="700" fill="#0E1116">' + esc(symDisp) + "</text>");
+    p.push('<text x="56" y="198" font-family="' + SANS + '" font-size="17" fill="#475467">' + esc(clip(t.name, 56)) + "</text>");
+    p.push('<text x="56" y="232" font-family="' + MONO + '" font-size="15" fill="#1D4ED8">' + esc(t.kind === "tx" ? "FEE PAYER " : "MINT ") + esc(clip(t.mint || "n/a", 60)) + "</text>");
     var isCachedL2Receipt = /CACHED L2/i.test(t.modeLabel) || t.cells.some(function (c) { return /\[Cached L2/i.test(c.value || ""); });
     var modeClipLen = isCachedL2Receipt ? 48 : 34;
-    p.push('<text x="56" y="264" font-family="' + MONO + '" font-size="14" fill="' + (isCachedL2Receipt ? "#fde68a" : "#94a3b8") + '">SLOT ' + esc(clip(t.slot, 14)) + " · UTC " + esc(clip(t.utc || "n/a", 26)) + " · " + esc(clip(t.modeLabel, modeClipLen)) + "</text>");
+    p.push('<text x="56" y="258" font-family="' + MONO + '" font-size="13.5" fill="' + (isCachedL2Receipt ? "#92400E" : "#5A6475") + '">SLOT ' + esc(clip(t.slot, 14)) + " | UTC " + esc(clip(t.utc || "n/a", 26)) + " | " + esc(clip(t.modeLabel, modeClipLen)) + "</text>");
     if (isCachedL2Receipt) {
       var cachedLabel = /CACHED L2/i.test(t.modeLabel) ? t.modeLabel : "CACHED L2 SNAPSHOT OVERLAY";
-      p.push('<rect x="56" y="272" width="380" height="20" rx="6" fill="#f59e0b" fill-opacity="0.16" stroke="#f59e0b" stroke-opacity="0.65" stroke-width="1"/>');
-      p.push('<text x="66" y="286" font-family="' + MONO + '" font-size="11.5" font-weight="800" fill="#fde68a" data-badge="CACHED_L2">' + esc(clip(cachedLabel, 50)) + "</text>");
+      p.push('<rect x="56" y="268" width="380" height="22" rx="4" fill="#FEFCE8" stroke="#FDE68A" stroke-width="1"/>');
+      p.push('<text x="66" y="283" font-family="' + MONO + '" font-size="11.5" font-weight="600" fill="#92400E" data-badge="CACHED_L2">' + esc(clip(cachedLabel, 50)) + "</text>");
     }
 
-    // Risk dial (v1.4.1: split score / /100 / tier cleanly inside r=66 inner chord so text NEVER crosses the arc)
-    var cx = W - 146, cy = 196, r = 66;
+    // Risk dial (clean Swiss technical ring on light canvas)
+    var cx = W - 146, cy = 196, r = 64;
     var circ = 2 * Math.PI * r;
     var frac = t.riskScore === null ? 0 : Math.max(0, Math.min(100, t.riskScore)) / 100;
     var dialTier = t.kind === "tx" ? "TX RISK" : (t.riskTier || "RISK");
-    p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="#1e293b" stroke-width="11"/>');
-    p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + toneCol + '" stroke-width="11" stroke-linecap="round" stroke-dasharray="' + (circ * frac).toFixed(2) + " " + (circ * (1 - frac)).toFixed(2) + '" transform="rotate(-90 ' + cx + " " + cy + ')"/>');
-    p.push('<text x="' + cx + '" y="' + (cy - 6) + '" text-anchor="middle" font-family="' + MONO + '" font-size="38" font-weight="800" fill="#f8fafc" data-risk="' + (t.riskScore === null ? "n/a" : t.riskScore) + '">' + (t.riskScore === null ? "n/a" : t.riskScore) + "</text>");
-    p.push('<text x="' + cx + '" y="' + (cy + 15) + '" text-anchor="middle" font-family="' + MONO + '" font-size="11.5" fill="#94a3b8">/100</text>');
-    p.push('<text x="' + cx + '" y="' + (cy + 34) + '" text-anchor="middle" font-family="' + MONO + '" font-size="10.5" font-weight="700" fill="' + toneCol + '">' + esc(clip(dialTier, 10)) + "</text>");
+    p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="#F6F7F9" stroke="#E2E6ED" stroke-width="10"/>');
+    p.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + toneCol + '" stroke-width="10" stroke-linecap="butt" stroke-dasharray="' + (circ * frac).toFixed(2) + " " + (circ * (1 - frac)).toFixed(2) + '" transform="rotate(-90 ' + cx + " " + cy + ')"/>');
+    p.push('<text x="' + cx + '" y="' + (cy - 4) + '" text-anchor="middle" font-family="' + MONO + '" font-size="36" font-weight="700" fill="#0E1116" data-risk="' + (t.riskScore === null ? "n/a" : t.riskScore) + '">' + (t.riskScore === null ? "n/a" : t.riskScore) + "</text>");
+    p.push('<text x="' + cx + '" y="' + (cy + 16) + '" text-anchor="middle" font-family="' + MONO + '" font-size="11.5" fill="#5A6475">/100</text>');
+    p.push('<text x="' + cx + '" y="' + (cy + 34) + '" text-anchor="middle" font-family="' + MONO + '" font-size="10.5" font-weight="600" fill="' + toneCol + '">' + esc(clip(dialTier, 10)) + "</text>");
 
-    // 4-box ticket
-    var boxY = 296, boxH = 196, gap = 16;
+    // 4-column forensic ledger strip
+    var boxY = 300, boxH = 192, gap = 14;
     var boxW = (W - 112 - gap * 3) / 4;
     for (var i = 0; i < 4; i++) {
       var c = t.cells[i];
       var x = 56 + i * (boxW + gap);
-      var col = TONES[toneOf(c.status)];
+      var st = toneOf(c.status);
+      var col = TONES[st];
+      var cBg = TONE_BG[st];
+      var cBrd = TONE_BORDER[st];
       p.push('<g data-cell="' + i + '" data-status="' + c.status + '">');
-      p.push('<rect x="' + x + '" y="' + boxY + '" width="' + boxW + '" height="' + boxH + '" rx="14" fill="' + col + '" fill-opacity="0.07" stroke="' + col + '" stroke-opacity="0.55" stroke-width="1.5"/>');
-      p.push('<rect x="' + x + '" y="' + boxY + '" width="6" height="' + boxH + '" rx="3" fill="' + col + '"/>');
-      p.push('<text x="' + (x + 22) + '" y="' + (boxY + 32) + '" font-family="' + MONO + '" font-size="13" font-weight="800" fill="#94a3b8" letter-spacing="1.5">' + esc(clip(c.label.toUpperCase(), 22)) + "</text>");
+      p.push('<rect x="' + x + '" y="' + boxY + '" width="' + boxW + '" height="' + boxH + '" rx="6" fill="' + cBg + '" stroke="' + cBrd + '" stroke-width="1.2"/>');
+      p.push('<rect x="' + x + '" y="' + boxY + '" width="4" height="' + boxH + '" rx="2" fill="' + col + '"/>');
+      p.push('<text x="' + (x + 18) + '" y="' + (boxY + 28) + '" font-family="' + MONO + '" font-size="12" font-weight="600" fill="#5A6475" letter-spacing="0.8">' + esc(clip(c.label.toUpperCase(), 22)) + "</text>");
       var unk = c.status === "unknown";
       if (unk) {
-        // Explicit UNKNOWN badge: missing telemetry is never rendered as a clean result.
-        p.push('<rect x="' + (x + 22) + '" y="' + (boxY + 44) + '" width="96" height="24" rx="6" fill="#94a3b8" fill-opacity="0.16" stroke="#94a3b8" stroke-width="1"/>');
-        p.push('<text x="' + (x + 70) + '" y="' + (boxY + 61) + '" text-anchor="middle" font-family="' + MONO + '" font-size="12" font-weight="800" fill="#cbd5e1" data-badge="UNKNOWN">UNKNOWN</text>');
+        p.push('<rect x="' + (x + 18) + '" y="' + (boxY + 40) + '" width="88" height="22" rx="4" fill="#FFFFFF" stroke="#C9D1DE" stroke-width="1"/>');
+        p.push('<text x="' + (x + 62) + '" y="' + (boxY + 55) + '" text-anchor="middle" font-family="' + MONO + '" font-size="11" font-weight="600" fill="#475467" data-badge="UNKNOWN">UNKNOWN</text>');
       }
-      var vTop = boxY + (unk ? 92 : 70);
+      var vTop = boxY + (unk ? 86 : 66);
       var vLines = wrapText(c.value, 20, 2);
       for (var v = 0; v < vLines.length; v++) {
-        p.push('<text x="' + (x + 22) + '" y="' + (vTop + v * 24) + '" font-family="' + MONO + '" font-size="17.5" font-weight="800" fill="' + col + '">' + esc(vLines[v]) + "</text>");
+        p.push('<text x="' + (x + 18) + '" y="' + (vTop + v * 23) + '" font-family="' + MONO + '" font-size="16.5" font-weight="700" fill="' + col + '">' + esc(vLines[v]) + "</text>");
       }
-      var dTop = boxY + (unk ? 148 : 132);
+      var dTop = boxY + (unk ? 142 : 126);
       var dLines = wrapText(c.detail, 36, 3);
       for (var d = 0; d < dLines.length; d++) {
-        p.push('<text x="' + (x + 22) + '" y="' + (dTop + d * 16.5) + '" font-family="' + SANS + '" font-size="11.8" fill="#94a3b8">' + esc(dLines[d]) + "</text>");
+        p.push('<text x="' + (x + 18) + '" y="' + (dTop + d * 16.5) + '" font-family="' + SANS + '" font-size="12" fill="#475467">' + esc(dLines[d]) + "</text>");
       }
       p.push("</g>");
     }
 
-    // Verification footer (v1.4.1: always cryptographically anchored via bundleSha256 or deterministic receiptSha256)
+    // Verification footer
     var rSha = computeReceiptSha256(t);
-    p.push('<line x1="56" y1="516" x2="' + (W - 56) + '" y2="516" stroke="#1e293b" stroke-width="1.5" stroke-dasharray="6 6"/>');
-    p.push('<text x="56" y="546" font-family="' + MONO + '" font-size="13.5" fill="#7dd3fc" data-bundle="' + (t.bundleSha256 || "none") + '" data-receipt-sha="' + rSha + '">' +
+    p.push('<line x1="56" y1="514" x2="' + (W - 56) + '" y2="514" stroke="#E2E6ED" stroke-width="1"/>');
+    p.push('<text x="56" y="542" font-family="' + MONO + '" font-size="13" fill="#0E1116" data-bundle="' + (t.bundleSha256 || "none") + '" data-receipt-sha="' + rSha + '">' +
       (t.bundleSha256
-        ? (t.bundleVerified ? "bundleSha256 " + t.bundleSha256 + "  [VERIFIED AUDIT BUNDLE]" : "bundleRef " + t.bundleSha256 + "  (unverified ref · receipt " + rSha.slice(0, 12) + "…)")
-        : "receiptSha256 " + rSha + "  (ticket digest · Tab 4 exports full bundle)") + "</text>");
+        ? (t.bundleVerified ? "bundleSha256 " + t.bundleSha256 + "  [VERIFIED AUDIT BUNDLE]" : "bundleRef " + t.bundleSha256 + "  (unverified ref, receipt " + rSha.slice(0, 12) + "…)")
+        : "receiptSha256 " + rSha + "  (ticket digest; Workbench exports full bundle)") + "</text>");
     var shareTail = buildShareUrl(ticketData).split(SITE_URL)[1] || "";
-    p.push('<text x="56" y="571" font-family="' + MONO + '" font-size="15" font-weight="800" fill="#34d399">' + esc(SITE_LABEL + (shareTail ? "/" + shareTail : "")) + "  ·  @Solana_SolScope  ·  Free Chrome Sidebar</text>");
-    p.push('<text x="56" y="593" font-family="' + SANS + '" font-size="12.5" fill="#9ca3af">Advisory research telemetry · not on-chain enforcement · not financial advice</text>');
+    p.push('<text x="56" y="567" font-family="' + MONO + '" font-size="14" font-weight="600" fill="#1D4ED8">' + esc(SITE_LABEL + (shareTail ? "/" + shareTail : "")) + "  |  @Solana_SolScope  |  Chrome Sidebar</text>");
+    p.push('<text x="56" y="589" font-family="' + SANS + '" font-size="12" fill="#5A6475">Advisory research telemetry. Not on-chain enforcement or financial advice.</text>');
     p.push("</svg>");
     return p.join("");
   }
@@ -268,19 +304,19 @@
   /** Clean plain-text post for X / Telegram (no markdown, deep link last). */
   function formatSocialShareText(ticketData) {
     var t = normalize(ticketData);
-    var icon = t.tone === "danger" ? "🛑" : t.tone === "warn" ? "⚠️" : t.tone === "ok" ? "✅" : "❔";
+    var tag = t.tone === "danger" ? "[BLOCK]" : t.tone === "warn" ? "[LIMIT]" : t.tone === "ok" ? "[ALLOW]" : "[UNKNOWN]";
     var lines = [];
     if (t.kind === "tx") {
-      lines.push(icon + " SolScope pre-sign firewall: " + t.verdict + (t.riskScore === null ? "" : " (" + t.riskScore + "/100)"));
+      lines.push(tag + " SolScope pre-sign firewall: " + t.verdict + (t.riskScore === null ? "" : " (" + t.riskScore + "/100)"));
     } else {
-      lines.push(icon + " SolScope audit: $" + t.symbol + " — " + t.verdict + (t.riskScore === null ? "" : " (" + t.riskScore + "/100 " + t.riskTier + ")"));
+      lines.push(tag + " SolScope audit: $" + t.symbol + " | " + t.verdict + (t.riskScore === null ? "" : " (" + t.riskScore + "/100 " + t.riskTier + ")"));
     }
     for (var i = 0; i < t.cells.length; i++) {
       var c = t.cells[i];
-      lines.push("• " + c.label + ": " + (c.status === "unknown" && !/^UNKNOWN|^UNAVAILABLE/i.test(c.value) ? "UNKNOWN — " : "") + c.value);
+      lines.push("- " + c.label + ": " + (c.status === "unknown" && !/^UNKNOWN|^UNAVAILABLE/i.test(c.value) ? "UNKNOWN: " : "") + c.value);
     }
     if (t.kind !== "tx" && t.mint) lines.push("Mint: " + t.mint);
-    if (t.isFixture) lines.push("(offline fixture — not live mainnet data)");
+    if (t.isFixture) lines.push("(offline fixture, not live mainnet data)");
     if (t.bundleSha256) lines.push("bundleSha256: " + t.bundleSha256.slice(0, 16) + "…");
     else lines.push("receiptSha256: " + computeReceiptSha256(t).slice(0, 16) + "…");
     lines.push("Checked with @Solana_SolScope (advisory, NFA).");
@@ -312,8 +348,8 @@
     return triggerDownload(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }), receiptFileBase(ticketData) + ".svg");
   }
 
-  /** Rasterize the SVG onto an offscreen 1200x630 canvas and download `solscope-receipt-<symbol>.png`. */
-  function downloadReceiptPng(ticketData) {
+  /** Rasterize the SVG onto an offscreen 1200x630 canvas and return { blob, filename }. */
+  function rasterizeReceiptPngBlob(ticketData) {
     var svg = buildReceiptSvgString(ticketData);
     var filename = receiptFileBase(ticketData) + ".png";
     return new Promise(function (resolve, reject) {
@@ -327,21 +363,39 @@
           ctx.drawImage(img, 0, 0, RECEIPT_WIDTH, RECEIPT_HEIGHT);
           canvas.toBlob(function (blob) {
             if (!blob) { reject(new Error("PNG encoding failed")); return; }
-            try {
-              if (typeof File === "function" && typeof navigator !== "undefined" && typeof navigator.canShare === "function" && typeof navigator.share === "function") {
-                var file = new File([blob], filename, { type: "image/png" });
-                if (navigator.canShare({ files: [file] })) {
-                  navigator.share({ files: [file], title: "SolScope Audit Receipt" }).then(function () { resolve(filename); }, function () { resolve(triggerDownload(blob, filename)); });
-                  return;
-                }
-              }
-            } catch (e) { /* fall back to Blob download */ }
-            resolve(triggerDownload(blob, filename));
+            resolve({ blob: blob, filename: filename });
           }, "image/png");
         } catch (err) { reject(err); }
       };
       img.onerror = function () { reject(new Error("Receipt SVG could not be rasterized in this browser")); };
       img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    });
+  }
+
+  /** SF-06: Deterministic direct Blob download for PNG receipts (never stalls on pending navigator.share). */
+  function downloadReceiptPng(ticketData) {
+    return rasterizeReceiptPngBlob(ticketData).then(function (res) {
+      return triggerDownload(res.blob, res.filename);
+    });
+  }
+
+  /** Separate timed Web Share helper (2s timeout -> automatic direct Blob download fallback). */
+  function shareReceiptPng(ticketData, timeoutMs) {
+    var limit = typeof timeoutMs === "number" && isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 2000;
+    return rasterizeReceiptPngBlob(ticketData).then(function (res) {
+      try {
+        if (typeof File === "function" && typeof navigator !== "undefined" && typeof navigator.canShare === "function" && typeof navigator.share === "function") {
+          var file = new File([res.blob], res.filename, { type: "image/png" });
+          if (navigator.canShare({ files: [file] })) {
+            var timed = new Promise(function (_, rej) { setTimeout(function () { rej(new Error("share-timeout")); }, limit); });
+            return Promise.race([
+              navigator.share({ files: [file], title: "SolScope Audit Receipt" }).then(function () { return res.filename; }),
+              timed
+            ]).catch(function () { return triggerDownload(res.blob, res.filename); });
+          }
+        }
+      } catch (e) { /* fall back to Blob download */ }
+      return triggerDownload(res.blob, res.filename);
     });
   }
 
@@ -353,6 +407,42 @@
     buildShareUrl: buildShareUrl,
     receiptFileBase: receiptFileBase,
     downloadReceiptSvg: downloadReceiptSvg,
-    downloadReceiptPng: downloadReceiptPng
+    downloadReceiptPng: downloadReceiptPng,
+    shareReceiptPng: shareReceiptPng
   };
+
+  // CSP-safe Daylight / Neutral Graphite theme controller (persisted in localStorage)
+  if (typeof document !== "undefined" && document.documentElement) {
+    var THEME_KEY = "solscope_theme";
+    var applyTheme = function (mode) {
+      var isDark = mode === "dark";
+      if (isDark) document.documentElement.setAttribute("data-theme", "dark");
+      else document.documentElement.removeAttribute("data-theme");
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", isDark ? "#101114" : "#FFFFFF");
+      var btn = document.getElementById("themeToggleBtn");
+      if (btn) {
+        btn.setAttribute("aria-pressed", String(isDark));
+        btn.setAttribute("aria-label", isDark ? "Switch to light theme" : "Switch to dark theme");
+      }
+    };
+    try {
+      if (typeof localStorage !== "undefined" && localStorage.getItem(THEME_KEY) === "dark") {
+        applyTheme("dark");
+      }
+    } catch (e) { /* ignore storage restrictions */ }
+    var bindToggle = function () {
+      var btn = document.getElementById("themeToggleBtn");
+      if (!btn || btn.getAttribute("data-bound") === "1") return;
+      btn.setAttribute("data-bound", "1");
+      applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light");
+      btn.addEventListener("click", function () {
+        var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        applyTheme(next);
+        try { if (typeof localStorage !== "undefined") localStorage.setItem(THEME_KEY, next); } catch (e) { /* ignore */ }
+      });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindToggle);
+    else bindToggle();
+  }
 })(typeof globalThis !== "undefined" ? globalThis : this);

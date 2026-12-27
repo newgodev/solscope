@@ -12,7 +12,7 @@ import {
   parseCsvRecords,
   parseTimestampSec
 } from "./csv-audit.js";
-import { deriveExtraAccountMetaListPda, isOnEd25519Curve } from "./ed25519-curve.js";
+import { deriveExtraAccountMetaListPda, isOnEd25519CurveSolana } from "./ed25519-curve.js";
 import {
   decodePoolLpMint,
   evaluateLpSafety,
@@ -141,7 +141,7 @@ export const REGULATED_STABLE_MINTS = REGULATED_STABLECOIN_MINTS;
 export const b64ToBytes = decodeBase64;
 export const bytesToB64 = encodeBase64;
 export const isValidBase58Address = isValidSolanaAddress;
-export const isOnEd25519CurveBrowser = isOnEd25519Curve;
+export const isOnEd25519CurveBrowser = isOnEd25519CurveSolana;
 export const sha256HexSync = sha256Hex;
 export const computeUnifiedRisk = computeExecutionRisk;
 export const buildTlvByteMap = buildTlvByteOffsetTable;
@@ -558,7 +558,7 @@ export function reclassifyClusterVerdict(cluster) {
       : [n.address].filter((a) => a !== undefined && a !== null && a !== "");
     if (addrs.length === 0) return false;
     for (const a of addrs) {
-      if (typeof a !== "string" || !isValidSolanaAddress(a) || isOnEd25519Curve(a)) return false;
+      if (typeof a !== "string" || !isValidSolanaAddress(a) || isOnEd25519CurveSolana(a)) return false;
     }
     const addr = addrs[0];
     const prog = n.pdaControllerProgram || null;
@@ -570,7 +570,7 @@ export function reclassifyClusterVerdict(cluster) {
     if (!n || typeof n !== "object") return false;
     const addr = n.wallet || n.owner || n.address || null;
     if (typeof addr === "string" && isValidSolanaAddress(addr)) {
-      return !isOnEd25519Curve(addr);
+      return !isOnEd25519CurveSolana(addr);
     }
     return n.ownerOnCurve === false || n.ownerType === "unverified-pda" || n.ownerType === "multisig-pda" || n.ownerType === "verified-protocol-pda";
   };

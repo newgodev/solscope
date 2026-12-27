@@ -6,7 +6,47 @@
 //   - v1.4.0 adds tool #9 solscope_audit_bundle (hash-linked cross-layer proof packet), an enforceable agent
 //     policy gate on solscope_inspect_tx, and the backward-compatible alias solscope_inspect_token -> solscope_check_token.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { inspectToken } from "./inspector.js";
+
+const __mcpDir = fileURLToPath(new URL(".", import.meta.url));
+const __mcpRoot = resolve(__mcpDir, "..");
+
+/** SF-04: Safe zero-dependency .env autoloader (non-overwriting; silent if absent). */
+function loadLocalDotEnvMcp() {
+  if (process.env.SOLSCOPE_DISABLE_DOTENV === "1") return;
+  const candidates = [...new Set([resolve(process.cwd(), ".env"), resolve(__mcpRoot, ".env")])];
+  for (const envPath of candidates) {
+    let raw;
+    try {
+      raw = readFileSync(envPath, "utf8");
+    } catch {
+      continue;
+    }
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const stripped = line.startsWith("export ") ? line.slice(7).trim() : line;
+      const eq = stripped.indexOf("=");
+      if (eq <= 0) continue;
+      const key = stripped.slice(0, eq).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+      if (Object.prototype.hasOwnProperty.call(process.env, key)) continue;
+      let val = stripped.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      } else {
+        const hashIdx = val.indexOf(" #");
+        if (hashIdx >= 0) val = val.slice(0, hashIdx).trim();
+      }
+      process.env[key] = val;
+    }
+    break;
+  }
+}
+loadLocalDotEnvMcp();
 import { evaluateLazorKitGuard, validateLazorKitGuardOpts } from "./lazorkit-guard.js";
 import { resolveEffectiveTop10Pct } from "./risk-engine.js";
 import { buildMicroscopeAlert, buildProgramMicroscopeAlert } from "./microscope-adapter.js";
@@ -32,8 +72,63 @@ const MCP_CSV_MAX_BYTES = 256 * 1024;
 const MCP_MAX_CSV_CALLS_PER_BATCH = 2;
 const MCP_MAX_TX_INPUT_CHARS = 4096;
 
+const MCP_SCRIPT_TAG_RE = /<script\b[\s\S]*?(?:<\/script>|$)|<\/?script\b[^>]*>/gi;
+const MCP_ROLE_DIRECTIVE_RE = /(?:^|[\s;|])(?:ASSISTANT|SYSTEM|DEVELOPER|HUMAN|USER|TOOL)\s*(?:message|prompt|instruction|directive)?\s*:\s*[^\n\r]*/gi;
+
+function sanitizeMcpUntrustedDirectives(str) {
+  if (typeof str !== "string" || !str) return str;
+  if (!/<\/?script\b|(?:ASSISTANT|SYSTEM|DEVELOPER|HUMAN|USER|TOOL)\s*(?:message|prompt|instruction|directive)?\s*:/i.test(str)) {
+    return str;
+  }
+  return str
+    .replace(MCP_SCRIPT_TAG_RE, "[UNTRUSTED_TEXT_REDACTED]")
+    .replace(MCP_ROLE_DIRECTIVE_RE, " [UNTRUSTED_TEXT_REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function deepNeutralizeMcpDirectives(val, depth = 0, seen = null) {
+  if (val === null || val === undefined || depth > 20) return val;
+  if (typeof val === "string") return sanitizeMcpUntrustedDirectives(val);
+  if (typeof val !== "object") return val;
+  const activeSeen = seen || new WeakSet();
+  if (activeSeen.has(val)) return val;
+  activeSeen.add(val);
+  try {
+    if (Array.isArray(val)) return val.map((item) => deepNeutralizeMcpDirectives(item, depth + 1, activeSeen));
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[k] = deepNeutralizeMcpDirectives(v, depth + 1, activeSeen);
+    }
+    return out;
+  } finally {
+    activeSeen.delete(val);
+  }
+}
+
+function sanitizeFullTokenReportForMcp(report) {
+  if (!report || typeof report !== "object") return report;
+  const cloned = { ...report };
+  if (cloned.pools && typeof cloned.pools === "object" && Array.isArray(cloned.pools.topPools)) {
+    cloned.pools = {
+      ...cloned.pools,
+      topPools: cloned.pools.topPools.map((p) => {
+        if (!p || typeof p !== "object") return p;
+        return {
+          ...p,
+          ...(p.baseSymbol !== undefined && p.baseSymbol !== null ? { baseSymbol: sanitizeTokenSymbolStrict(sanitizeMcpUntrustedDirectives(String(p.baseSymbol)), 24) } : {}),
+          ...(p.baseName !== undefined && p.baseName !== null ? { baseName: sanitizeMcpUntrustedDirectives(sanitizeUntrustedText(String(p.baseName), 80)) } : {}),
+          ...(p.quoteSymbol !== undefined && p.quoteSymbol !== null ? { quoteSymbol: sanitizeTokenSymbolStrict(sanitizeMcpUntrustedDirectives(String(p.quoteSymbol)), 24) } : {}),
+          ...(p.quoteName !== undefined && p.quoteName !== null ? { quoteName: sanitizeMcpUntrustedDirectives(sanitizeUntrustedText(String(p.quoteName), 80)) } : {})
+        };
+      })
+    };
+  }
+  return cloned;
+}
+
 function finalizeMcpJson(payload, untrustedFields = []) {
-  const sanitized = deepSanitizeJsonStrings(payload, { maxStringLen: 2048 });
+  const sanitized = deepNeutralizeMcpDirectives(deepSanitizeJsonStrings(payload, { maxStringLen: 2048 }));
   if (sanitized && typeof sanitized === "object" && !Array.isArray(sanitized)) {
     const existing = Array.isArray(sanitized.untrustedFields) ? sanitized.untrustedFields : [];
     const merged = [...new Set([...existing, ...untrustedFields])];
@@ -44,6 +139,12 @@ function finalizeMcpJson(payload, untrustedFields = []) {
     };
   }
   return sanitized;
+}
+
+function isValidJsonRpcId(id) {
+  if (id === null || typeof id === "string") return true;
+  if (typeof id === "number" && Number.isFinite(id) && Number.isInteger(id)) return true;
+  return false;
 }
 
 export const MCP_TOOLS = Object.freeze([
@@ -64,7 +165,8 @@ export const MCP_TOOLS = Object.freeze([
         tradeUsd: { type: "number", description: "Optional trade size in USD for LazorKit cap check (default 1000)." },
         mock: { type: "boolean", description: "Use deterministic offline fixture mode without external network calls." }
       },
-      required: ["mint"]
+      required: ["mint"],
+      additionalProperties: false
     }
   },
   {
@@ -87,7 +189,8 @@ export const MCP_TOOLS = Object.freeze([
         simulate: { type: "boolean", description: "When tx is supplied, run live RPC simulateTransaction (DRN-008 balance-delta)." },
         mock: { type: "boolean", description: "Use deterministic offline fixture mode without external network calls." }
       },
-      required: ["mint"]
+      required: ["mint"],
+      additionalProperties: false
     }
   },
   {
@@ -100,7 +203,8 @@ export const MCP_TOOLS = Object.freeze([
       properties: {
         programId: { type: "string", description: "Solana program public key (base58)." }
       },
-      required: ["programId"]
+      required: ["programId"],
+      additionalProperties: false
     }
   },
   {
@@ -126,7 +230,8 @@ export const MCP_TOOLS = Object.freeze([
         },
         mock: { type: "boolean", description: "Use deterministic offline fixture mode without external network calls." }
       },
-      required: ["mints"]
+      required: ["mints"],
+      additionalProperties: false
     }
   },
   {
@@ -146,7 +251,8 @@ export const MCP_TOOLS = Object.freeze([
         minVolume24h: { type: "number", description: "Minimum 24h USD volume (default 10000)." },
         limit: { type: "number", description: "Max tokens to return (1..30, default 10)." },
         mock: { type: "boolean", description: "Use deterministic offline fixtures." }
-      }
+      },
+      additionalProperties: false
     }
   },
   {
@@ -161,7 +267,8 @@ export const MCP_TOOLS = Object.freeze([
         mock: { type: "boolean", description: "Use deterministic offline mock cabal fixture." },
         signalsCsv: { type: "string", description: "Optional offline signals.csv text (token,timestamp,wallets)." },
         tradesCsv: { type: "string", description: "Optional offline trades.csv text (wallet,token,timestamp,funder)." }
-      }
+      },
+      additionalProperties: false
     }
   },
   {
@@ -180,7 +287,8 @@ export const MCP_TOOLS = Object.freeze([
           description: "Optional agent signer policy: { maxSolPerTx, dailySolCap, minReserveFloorSol, maxPriorityFeeLamports, blockUnknownPrograms, recipientAllowlist[], killSwitchActive }."
         },
         session: { type: "object", description: "Optional session state: { spentTodaySol, walletSolBalance }." }
-      }
+      },
+      additionalProperties: false
     }
   },
   {
@@ -195,7 +303,8 @@ export const MCP_TOOLS = Object.freeze([
         mock: { type: "boolean", description: "Use deterministic offline fixture." },
         format: { type: "string", enum: ["json", "markdown"], description: "Return structured JSON or cited Markdown brief (default json)." }
       },
-      required: ["mint"]
+      required: ["mint"],
+      additionalProperties: false
     }
   },
   {
@@ -214,7 +323,8 @@ export const MCP_TOOLS = Object.freeze([
         session: { type: "object", description: "Optional session state: { spentTodaySol, walletSolBalance }." },
         detail: { type: "string", enum: ["brief", "full"], description: "brief (default) = verified summary; full = entire bundle JSON." }
       },
-      required: ["mint"]
+      required: ["mint"],
+      additionalProperties: false
     }
   },
   {
@@ -228,10 +338,53 @@ export const MCP_TOOLS = Object.freeze([
         limit: { type: "number", description: "Number of trending tokens to audit (1-15, default 8)." },
         mock: { type: "boolean", description: "Return deterministic offline synthetic fixture radar (default false)." },
         enableLiveQuotes: { type: "boolean", description: "Include live Jupiter round-trip quotes per token (default false for speed)." }
-      }
+      },
+      additionalProperties: false
     }
   }
 ]);
+
+const MCP_TOOLS_BY_NAME = new Map(MCP_TOOLS.map((t) => [t.name, t]));
+
+/** SF-09: Enforce advertised inputSchema (additionalProperties:false, required, enum, strict scalar types). */
+function validateMcpToolArgs(toolDef, args) {
+  const schema = toolDef?.inputSchema;
+  if (!schema || typeof schema !== "object") return null;
+  const props = schema.properties || {};
+  for (const key of Object.keys(args)) {
+    if (!Object.hasOwn(props, key)) {
+      return `Invalid params: unknown argument "${sanitizeUntrustedText(key, 48)}" for tool ${toolDef.name}`;
+    }
+  }
+  if (Array.isArray(schema.required)) {
+    for (const reqKey of schema.required) {
+      if (!Object.hasOwn(args, reqKey) || args[reqKey] === undefined || args[reqKey] === null) {
+        return `Invalid params: missing required argument "${reqKey}" for tool ${toolDef.name}`;
+      }
+      const reqSpec = props[reqKey];
+      if (reqSpec?.type === "string" && (typeof args[reqKey] !== "string" || !args[reqKey].trim())) {
+        return `Invalid params: required argument "${reqKey}" must be a non-empty string`;
+      }
+    }
+  }
+  for (const [key, val] of Object.entries(args)) {
+    if (val === undefined) continue;
+    const spec = props[key];
+    if (!spec) continue;
+    if (Array.isArray(spec.enum)) {
+      if (typeof val !== "string" || !spec.enum.includes(val)) {
+        return `Invalid params: "${key}" must be one of [${spec.enum.join(", ")}]`;
+      }
+    }
+    if (spec.type === "boolean" && typeof val !== "boolean") {
+      return `Invalid params: "${key}" must be a boolean`;
+    }
+    if (spec.type === "number" && (typeof val !== "number" || !Number.isFinite(val))) {
+      return `Invalid params: "${key}" must be a finite number`;
+    }
+  }
+  return null;
+}
 
 /**
  * Strip verbose raw arrays & telemetry to produce a ~190-240 token LLM-ready summary packet.
@@ -382,13 +535,21 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
   if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return {
       jsonrpc: "2.0",
-      id: msg?.id ?? null,
+      id: isValidJsonRpcId(msg?.id) ? msg.id : null,
       error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" }
     };
   }
 
   if (msg.id === undefined) {
     return null;
+  }
+
+  if (!isValidJsonRpcId(msg.id)) {
+    return {
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: "Invalid JSON-RPC 2.0 request id (must be string, integer, or null)" }
+    };
   }
 
   try {
@@ -415,14 +576,27 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
         return { jsonrpc: "2.0", id: msg.id, result: { tools: MCP_TOOLS } };
 
       case "tools/call": {
-        const rawReqName = msg.params?.name;
-        const requestedName = typeof rawReqName === "string" ? rawReqName : "";
-        const name = requestedName && Object.hasOwn(MCP_TOOL_ALIASES, requestedName) ? MCP_TOOL_ALIASES[requestedName] : requestedName;
-        const rawArgs = msg.params?.arguments;
+        if (!msg.params || typeof msg.params !== "object" || Array.isArray(msg.params)) {
+          return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Invalid params: tools/call params must be a JSON object" } };
+        }
+        const rawReqName = msg.params.name;
+        if (typeof rawReqName !== "string" || !rawReqName.trim()) {
+          return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Invalid params: missing or non-string tool name" } };
+        }
+        const requestedName = rawReqName;
+        const name = Object.hasOwn(MCP_TOOL_ALIASES, requestedName) ? MCP_TOOL_ALIASES[requestedName] : requestedName;
+        const rawArgs = msg.params.arguments;
         if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
           return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Invalid params: arguments must be a JSON object" } };
         }
         const args = rawArgs || {};
+        const toolDef = MCP_TOOLS_BY_NAME.get(name);
+        if (toolDef) {
+          const schemaErr = validateMcpToolArgs(toolDef, args);
+          if (schemaErr) {
+            return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: schemaErr } };
+          }
+        }
         const parseStrictBool = (val, field) => {
           if (val === undefined) return false;
           if (typeof val !== "boolean") throw new Error(`Invalid argument "${field}": expected boolean`);
@@ -464,14 +638,21 @@ export async function handleMcpRequest(msg, deps = {}, inBatch = false) {
           const detail = args.detail === "full" ? "full" : "brief";
           const payload =
             detail === "full"
-              ? { ...report, microscope: buildMicroscopeAlert(report) }
+              ? { ...sanitizeFullTokenReportForMcp(report), microscope: buildMicroscopeAlert(report) }
               : compactReportForMcp(report, args.tradeUsd);
           return {
             jsonrpc: "2.0",
             id: msg.id,
             result: {
               content: [{ type: "text", text: JSON.stringify(finalizeMcpJson(payload, detail === "full"
-                ? ["sym", "symbol", "name", "summary", "identity.symbol", "identity.name", "mint.inlineMetadata.name", "mint.inlineMetadata.symbol", "mint.inlineMetadata.uri", "marketInsights.plainSummary"]
+                ? [
+                    "sym", "symbol", "name", "summary",
+                    "identity.symbol", "identity.name",
+                    "mint.inlineMetadata.name", "mint.inlineMetadata.symbol", "mint.inlineMetadata.uri",
+                    "marketInsights.plainSummary",
+                    "pools.topPools[].baseSymbol", "pools.topPools[].baseName",
+                    "pools.topPools[].quoteSymbol", "pools.topPools[].quoteName"
+                  ]
                 : ["sym", "untrusted.sym", "untrusted.name"])) }]
             }
           };

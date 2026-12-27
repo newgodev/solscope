@@ -1,4 +1,4 @@
-// SolScope v2.3.1 Chrome Extension MV3 Service Worker
+// SolScope v2.3.2 Chrome Extension MV3 Service Worker
 // Flagship Sider-Style Persistent Side Panel + 0ms Tab-Focus Sync + Zero-Drift Trade Ticket Bottom Line
 import "./lib/live-core.js";
 
@@ -17,6 +17,11 @@ const RECENT_HISTORY = [];
 const MAX_HISTORY = 8;
 let LATEST_RESULT = null;
 let LATEST_SEQ = 0;
+/** SF-02: Per-tab scan state & monotonic sequences so background tabs never overwrite the active tab. */
+const TAB_STATE = new Map();
+const TAB_LATEST_SEQ = new Map();
+const EXTENSION_TAB_IDS = new Set();
+let ACTIVE_WEB_TAB_ID = null;
 
 function configureSidePanelBehavior() {
   try {
@@ -53,13 +58,105 @@ function recordHistory(res) {
   if (RECENT_HISTORY.length > MAX_HISTORY) RECENT_HISTORY.length = MAX_HISTORY;
 }
 
-function broadcastLiveUpdate(res, origin) {
+async function resolveActiveWebTabId() {
+  try {
+    if (chrome.tabs && typeof chrome.tabs.query === "function") {
+      const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const active = Array.isArray(tabs) ? tabs[0] : null;
+      if (active && typeof active.id === "number") {
+        const isExt = EXTENSION_TAB_IDS.has(active.id) || (typeof active.url === "string" && active.url.startsWith("chrome-extension://"));
+        if (!isExt) {
+          ACTIVE_WEB_TAB_ID = active.id;
+          return active.id;
+        }
+      }
+    }
+  } catch {}
+  return ACTIVE_WEB_TAB_ID;
+}
+
+function broadcastLiveUpdate(res, origin, meta = {}) {
   try {
     chrome.runtime.sendMessage(
-      { type: "SOLSCOPE_LIVE_UPDATE", origin, result: res, history: RECENT_HISTORY.slice() },
+      {
+        type: "SOLSCOPE_LIVE_UPDATE",
+        origin,
+        tabId: meta.tabId ?? null,
+        activeTabId: meta.activeTabId ?? ACTIVE_WEB_TAB_ID,
+        requestSeq: meta.requestSeq ?? LATEST_SEQ,
+        result: res,
+        history: RECENT_HISTORY.slice()
+      },
       () => { void chrome.runtime.lastError; }
     );
   } catch {}
+}
+
+function clearTabState(tabId, broadcastIfActive = true) {
+  if (typeof tabId !== "number") return;
+  TAB_STATE.delete(tabId);
+  const nextSeq = ++LATEST_SEQ;
+  TAB_LATEST_SEQ.set(tabId, nextSeq);
+  updateActionBadge(tabId, null);
+  if (broadcastIfActive && tabId === ACTIVE_WEB_TAB_ID) {
+    broadcastLiveUpdate(null, "tab-clear", { tabId, activeTabId: ACTIVE_WEB_TAB_ID, requestSeq: nextSeq });
+  }
+}
+
+if (chrome.tabs?.onActivated) {
+  chrome.tabs.onActivated.addListener(({ tabId }) => {
+    if (typeof tabId !== "number" || EXTENSION_TAB_IDS.has(tabId)) return;
+    const applyActivation = () => {
+      ACTIVE_WEB_TAB_ID = tabId;
+      const entry = TAB_STATE.get(tabId);
+      const seq = ++LATEST_SEQ;
+      if (entry && entry.result && entry.result.ok) {
+        updateActionBadge(tabId, entry.result);
+        broadcastLiveUpdate(entry.result, "tab", { tabId, activeTabId: tabId, requestSeq: seq });
+      } else {
+        updateActionBadge(tabId, null);
+        broadcastLiveUpdate(null, "tab-clear", { tabId, activeTabId: tabId, requestSeq: seq });
+      }
+    };
+    if (typeof chrome.tabs.get === "function") {
+      chrome.tabs.get(tabId, (tab) => {
+        void chrome.runtime.lastError;
+        if (tab && typeof tab.url === "string" && tab.url.startsWith("chrome-extension://")) {
+          EXTENSION_TAB_IDS.add(tabId);
+          return;
+        }
+        applyActivation();
+      });
+    } else {
+      applyActivation();
+    }
+  });
+}
+
+if (chrome.tabs?.onUpdated) {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (typeof tabId !== "number" || EXTENSION_TAB_IDS.has(tabId)) return;
+    if (tab && typeof tab.url === "string" && tab.url.startsWith("chrome-extension://")) {
+      EXTENSION_TAB_IDS.add(tabId);
+      return;
+    }
+    if (changeInfo && changeInfo.status === "loading") {
+      clearTabState(tabId, true);
+    }
+  });
+}
+
+if (chrome.tabs?.onRemoved) {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    TAB_STATE.delete(tabId);
+    TAB_LATEST_SEQ.delete(tabId);
+    EXTENSION_TAB_IDS.delete(tabId);
+    if (ACTIVE_WEB_TAB_ID === tabId) {
+      ACTIVE_WEB_TAB_ID = null;
+      const seq = ++LATEST_SEQ;
+      broadcastLiveUpdate(null, "tab-clear", { tabId, activeTabId: null, requestSeq: seq });
+    }
+  });
 }
 
 function decodeB64(b64) {
@@ -565,6 +662,9 @@ function updateActionBadge(tabId, res) {
     const color = res.verdict === "BLOCK" ? "#ef4444" : res.verdict === "LIMIT" ? "#f59e0b" : "#10b981";
     chrome.action.setBadgeText({ tabId, text });
     chrome.action.setBadgeBackgroundColor({ tabId, color });
+    if (typeof chrome.action.setBadgeTextColor === "function") {
+      chrome.action.setBadgeTextColor({ tabId, color: "#ffffff" });
+    }
   } catch {}
 }
 
@@ -586,16 +686,43 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!sender || sender.id !== chrome.runtime.id) return false;
   if (!msg || typeof msg !== "object") return false;
 
+  if (isTrustedExtensionPage(sender) && typeof sender.tab?.id === "number") {
+    EXTENSION_TAB_IDS.add(sender.tab.id);
+  }
+
+  if (msg.type === "SOLSCOPE_NO_TOKEN_ON_TAB") {
+    const tabId = sender.tab?.id;
+    if (typeof tabId === "number") {
+      resolveActiveWebTabId().then((activeId) => {
+        if (activeId !== null) ACTIVE_WEB_TAB_ID = activeId;
+        clearTabState(tabId, true);
+        sendResponse({ ok: true });
+      });
+      return true;
+    }
+    sendResponse({ ok: false });
+    return false;
+  }
+
   if (msg.type === "SOLSCOPE_AUDIT_MINT") {
     const reqOrder = ++LATEST_SEQ;
     const verifiedHost = extractVerifiedWebHost(sender);
+    const senderTabId = typeof sender.tab?.id === "number" && !EXTENSION_TAB_IDS.has(sender.tab.id) ? sender.tab.id : null;
+    if (senderTabId !== null) {
+      TAB_LATEST_SEQ.set(senderTabId, reqOrder);
+      if (ACTIVE_WEB_TAB_ID === null) ACTIVE_WEB_TAB_ID = senderTabId;
+    }
     auditMintLive(msg.input, {
       forceRefresh: Boolean(msg.forceRefresh),
       sourceHost: verifiedHost
     })
-      .then((res) => {
-        const enriched = { ...res, sourceHost: verifiedHost };
-        if (sender.tab?.id !== undefined) updateActionBadge(sender.tab.id, enriched);
+      .then(async (res) => {
+        const enriched = { ...res, sourceHost: verifiedHost, tabId: senderTabId, requestSeq: reqOrder };
+        const isLatestForTab = senderTabId === null || TAB_LATEST_SEQ.get(senderTabId) === reqOrder;
+        if (senderTabId !== null && isLatestForTab) {
+          TAB_STATE.set(senderTabId, { result: enriched, seq: reqOrder, tabId: senderTabId });
+          updateActionBadge(senderTabId, enriched);
+        }
         if (reqOrder >= LATEST_SEQ || !LATEST_RESULT) {
           recordHistory(enriched);
         } else if (enriched && enriched.ok && enriched.mint) {
@@ -603,7 +730,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (exists < 0) RECENT_HISTORY.push({ mint: enriched.mint, symbol: enriched.symbol, verdict: enriched.verdict, score: enriched.score, sourceHost: enriched.sourceHost || null, fetchedAtUtc: enriched.fetchedAtUtc });
           if (RECENT_HISTORY.length > MAX_HISTORY) RECENT_HISTORY.length = MAX_HISTORY;
         }
-        if (verifiedHost) broadcastLiveUpdate(enriched, "tab");
+        if (verifiedHost && senderTabId !== null && isLatestForTab) {
+          const activeId = await resolveActiveWebTabId();
+          if (activeId === senderTabId) {
+            broadcastLiveUpdate(enriched, "tab", { tabId: senderTabId, activeTabId: activeId, requestSeq: reqOrder });
+          }
+        }
         sendResponse({ ...enriched, history: RECENT_HISTORY.slice() });
       })
       .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
@@ -612,25 +744,40 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === "SOLSCOPE_TAB_FOCUSED") {
     const verifiedHost = extractVerifiedWebHost(sender);
-    if (!verifiedHost || typeof msg.input !== "string" || !BASE58_RE.test(msg.input.trim())) {
+    const senderTabId = typeof sender.tab?.id === "number" ? sender.tab.id : null;
+    if (!verifiedHost || senderTabId === null || typeof msg.input !== "string" || !BASE58_RE.test(msg.input.trim())) {
       sendResponse({ ok: false });
       return false;
     }
+    ACTIVE_WEB_TAB_ID = senderTabId;
+    const reqOrder = ++LATEST_SEQ;
+    TAB_LATEST_SEQ.set(senderTabId, reqOrder);
     const clean = msg.input.trim();
     const resolvedCachedMint = PAIR_TO_MINT_CACHE.get(clean) || clean;
     const cached = CACHE.get(resolvedCachedMint);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS * 4) {
-      const enriched = { ...cached.result, sourceHost: verifiedHost };
+      const enriched = { ...cached.result, sourceHost: verifiedHost, tabId: senderTabId, requestSeq: reqOrder };
+      TAB_STATE.set(senderTabId, { result: enriched, seq: reqOrder, tabId: senderTabId });
+      updateActionBadge(senderTabId, enriched);
       recordHistory(enriched);
-      broadcastLiveUpdate(enriched, "tab");
+      broadcastLiveUpdate(enriched, "tab", { tabId: senderTabId, activeTabId: senderTabId, requestSeq: reqOrder });
       sendResponse({ ok: true, cached: true });
       return false;
     }
     auditMintLive(clean, { sourceHost: verifiedHost })
-      .then((res) => {
-        const enriched = { ...res, sourceHost: verifiedHost };
+      .then(async (res) => {
+        if (TAB_LATEST_SEQ.get(senderTabId) !== reqOrder) {
+          sendResponse({ ok: true, stale: true });
+          return;
+        }
+        const enriched = { ...res, sourceHost: verifiedHost, tabId: senderTabId, requestSeq: reqOrder };
+        TAB_STATE.set(senderTabId, { result: enriched, seq: reqOrder, tabId: senderTabId });
+        updateActionBadge(senderTabId, enriched);
         recordHistory(enriched);
-        broadcastLiveUpdate(enriched, "tab");
+        const activeId = await resolveActiveWebTabId();
+        if (activeId === senderTabId) {
+          broadcastLiveUpdate(enriched, "tab", { tabId: senderTabId, activeTabId: activeId, requestSeq: reqOrder });
+        }
         sendResponse({ ok: true, cached: false });
       })
       .catch(() => sendResponse({ ok: false }));
@@ -642,8 +789,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: false, error: "Restricted to SolScope extension pages" });
       return false;
     }
-    sendResponse({ ok: true, latest: LATEST_RESULT, history: RECENT_HISTORY.slice() });
-    return false;
+    resolveActiveWebTabId().then((activeId) => {
+      const entry = activeId !== null ? TAB_STATE.get(activeId) : null;
+      sendResponse({
+        ok: true,
+        activeTabId: activeId,
+        requestSeq: entry?.seq || LATEST_SEQ,
+        latest: entry && entry.result && entry.result.ok ? entry.result : null,
+        history: RECENT_HISTORY.slice()
+      });
+    });
+    return true;
   }
 
   if (msg.type === "SOLSCOPE_OPEN_SIDEPANEL") {

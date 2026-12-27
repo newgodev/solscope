@@ -824,12 +824,17 @@
     return typeof k === "string" && Object.prototype.hasOwnProperty.call(map, k);
   }
   function isForbiddenProtoKey(k) { return k === "__proto__" || k === "constructor" || k === "prototype"; }
+  var AUDIT_BUNDLE_INTEGRITY_MODE_UNSIGNED = "hash-linked-unsigned";
+  var AUDIT_BUNDLE_INTEGRITY_MODE_SIGNED = "hash-linked-ed25519-signed";
+  var AUDIT_BUNDLE_TRUST_NOTE_UNSIGNED = "Unkeyed 5-layer SHA-256 integrity checksum: detects accidental mutation and cross-layer semantic inconsistency, NOT cryptographic publisher authenticity unless accompanied by a verified detached Ed25519 signature.";
   var BUNDLE_TOP_KEYS = makeNullSet([
     "schema", "toolVersion", "generatedAt", "hashAlgorithm", "canonicalization",
+    "integrityMode", "trustNote", "signature",
     "subject", "mintLayer", "clusterLayer", "executionLayer", "partnerLayer",
     "notConfirmed", "notConfirmedSeal", "chain", "bundleSha256",
     "verification", "untrustedFields", "trustBoundary"
   ]);
+  var SIGNATURE_KEYS = makeNullSet(["algorithm", "publicKey", "signatureBase64"]);
   var SEAL_KEYS = makeNullSet(["prevLayerHash", "layerHash"]);
   var CHAIN_ITEM_KEYS = makeNullSet(["index", "name", "layerHash"]);
   function hasForbiddenProtoKey(obj, seen, depth) {
@@ -880,7 +885,7 @@
       if (!isPlainBundleObj(l)) throw new TypeError("sealAuditBundle requires a plain " + name + " object");
       return layerBody(l);
     }
-    var defaultVer = (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.VERSION === "string") ? globalThis.SolScopeCore.VERSION : "2.3.1";
+    var defaultVer = (typeof globalThis !== "undefined" && globalThis.SolScopeCore && typeof globalThis.SolScopeCore.VERSION === "string") ? globalThis.SolScopeCore.VERSION : "2.3.2";
     var toolVersion = o.toolVersion !== undefined ? o.toolVersion : defaultVer;
     var bodies = {
       mintLayer: cleanLayer(o.mintLayer, "mintLayer"),
@@ -900,12 +905,17 @@
       prev = hash;
     });
     var bundleSha256 = computeBundleSha256({ schema: AUDIT_BUNDLE_SCHEMA, toolVersion: toolVersion, generatedAt: o.generatedAt, subject: o.subject, layerHashes: chain.map(function (c) { return c.layerHash; }) });
-    return {
+    var hasSig = o.signature !== undefined && o.signature !== null;
+    var outBundle = {
       schema: AUDIT_BUNDLE_SCHEMA,
       toolVersion: toolVersion,
       generatedAt: o.generatedAt,
       hashAlgorithm: "sha256",
       canonicalization: "json-sorted-keys-utf8",
+      integrityMode: hasSig ? AUDIT_BUNDLE_INTEGRITY_MODE_SIGNED : AUDIT_BUNDLE_INTEGRITY_MODE_UNSIGNED,
+      trustNote: hasSig
+        ? "5-layer SHA-256 hash chain with detached Ed25519 signature over bundleSha256 (verify signature against trusted issuer publicKey)."
+        : AUDIT_BUNDLE_TRUST_NOTE_UNSIGNED,
       subject: o.subject,
       mintLayer: Object.assign({}, bodies.mintLayer, sealed.mintLayer),
       clusterLayer: Object.assign({}, bodies.clusterLayer, sealed.clusterLayer),
@@ -916,6 +926,8 @@
       chain: chain,
       bundleSha256: bundleSha256
     };
+    if (hasSig) outBundle.signature = o.signature;
+    return outBundle;
   }
   function verifyAuditBundle(bundle) {
     var errors = [];
@@ -970,6 +982,36 @@
     if (bundle.hashAlgorithm !== "sha256" || bundle.canonicalization !== "json-sorted-keys-utf8") {
       errors.push("Invalid bundle hashAlgorithm or canonicalization metadata");
       if (brokenAt === null) brokenAt = "metadata";
+    }
+    if (bundle.integrityMode !== undefined && bundle.integrityMode !== AUDIT_BUNDLE_INTEGRITY_MODE_UNSIGNED && bundle.integrityMode !== AUDIT_BUNDLE_INTEGRITY_MODE_SIGNED) {
+      errors.push('Invalid bundle integrityMode "' + safeDisp(bundle.integrityMode) + '"');
+      if (brokenAt === null) brokenAt = "metadata";
+    }
+    if (bundle.integrityMode === AUDIT_BUNDLE_INTEGRITY_MODE_SIGNED && !bundle.signature) {
+      errors.push("Bundle claims hash-linked-ed25519-signed integrityMode without a detached signature");
+      if (brokenAt === null) brokenAt = "signature";
+    }
+    if (bundle.trustNote !== undefined && typeof bundle.trustNote !== "string") {
+      errors.push("Bundle trustNote must be a string when present");
+      if (brokenAt === null) brokenAt = "metadata";
+    }
+    var signatureVerified = false;
+    if (bundle.signature !== undefined && bundle.signature !== null) {
+      if (!isPlainBundleObj(bundle.signature)) {
+        errors.push("Bundle signature must be a plain object");
+        if (brokenAt === null) brokenAt = "signature";
+      } else {
+        var sigKeys = Object.getOwnPropertyNames(bundle.signature);
+        if (sigKeys.length !== 3 || sigKeys.some(function (k) { return !hasKey(SIGNATURE_KEYS, k); })) {
+          errors.push("Bundle signature must contain exact keys: algorithm, publicKey, signatureBase64");
+          if (brokenAt === null) brokenAt = "signature";
+        } else if (bundle.signature.algorithm !== "ed25519" || typeof bundle.signature.publicKey !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(bundle.signature.publicKey) || typeof bundle.signature.signatureBase64 !== "string" || !bundle.signature.signatureBase64) {
+          errors.push("Bundle signature requires algorithm='ed25519', valid Solana Base58 publicKey, and signatureBase64");
+          if (brokenAt === null) brokenAt = "signature";
+        } else {
+          signatureVerified = null;
+        }
+      }
     }
     if (typeof bundle.toolVersion !== "string" || !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(bundle.toolVersion)) {
       errors.push("Invalid or missing bundle toolVersion");
@@ -1026,7 +1068,7 @@
     var trustLevel = !ok2
       ? "INVALID"
       : (bundle.subject && bundle.subject.mockMode ? "HASH_AND_SEMANTICS_VERIFIED_OFFLINE_MOCK" : "HASH_AND_SEMANTICS_VERIFIED_UNSIGNED");
-    return { ok: ok2, hashChainOk: hashChainOk, semanticOk: semanticOk, trustLevel: trustLevel, bundleSha256Matches: bundleSha256Matches, expectedBundleSha256: expectedBundle, brokenAt: brokenAt, layers: layers, errors: errors, semanticErrors: semanticErrors };
+    return { ok: ok2, hashChainOk: hashChainOk, semanticOk: semanticOk, integrityMode: AUDIT_BUNDLE_INTEGRITY_MODE_UNSIGNED, signatureVerified: signatureVerified, trustNote: AUDIT_BUNDLE_TRUST_NOTE_UNSIGNED, trustLevel: trustLevel, bundleSha256Matches: bundleSha256Matches, expectedBundleSha256: expectedBundle, brokenAt: brokenAt, layers: layers, errors: errors, semanticErrors: semanticErrors };
   }
   function validateAuditBundleSemantics(bundle) {
     var errs = [];

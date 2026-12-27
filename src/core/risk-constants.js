@@ -67,7 +67,9 @@ export const KNOWN_CANONICAL_VERIFIED = new Set([
 export const PINNED_LST_MINT_PROFILES = Object.freeze({
   J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn: Object.freeze({ symbol: "JitoSOL", mintAuthorities: Object.freeze(["6iQKfEyhr3bZMotVkW6beNZz5CPAkiwvgV2CTje9pVSS"]) }),
   mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So: Object.freeze({ symbol: "mSOL", mintAuthorities: Object.freeze(["3JLPCS1qM2zRw3Dp6V4hZnYHd4toMNPkNesXdX9tg6KM"]) }),
-  bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1: Object.freeze({ symbol: "bSOL", mintAuthorities: Object.freeze(["6WecYymEARvjG5ZyqkrVQ6YkhPfujNzWpSPwNKXHCbV2"]) })
+  bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1: Object.freeze({ symbol: "bSOL", mintAuthorities: Object.freeze(["6WecYymEARvjG5ZyqkrVQ6YkhPfujNzWpSPwNKXHCbV2"]) }),
+  jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v: Object.freeze({ symbol: "jupSOL", mintAuthorities: Object.freeze(["EMjuABxELpYWYEwjkKmQKBNCwdaFAy4QYAs6W9bDQDNw"]) }),
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm": Object.freeze({ symbol: "INF", mintAuthorities: Object.freeze(["AYhux5gJzCoeoc1PoJ1VxwPDe22RwcvpHviLDD1oCGvW"]) })
 });
 
 export const MAJOR_QUOTE_MINTS = new Set([
@@ -565,7 +567,7 @@ export function matchesRwaIssuerProfile(mintInfo) {
     if (!checkAuthoritiesAllowed([summary.scaledUiAmount?.authority, ...scaledExts.map((e) => e?.data?.authority)], profile.scaledUiAuthorities)) continue;
     if (!checkAuthoritiesAllowed([summary.transferHookAuthority, ...hookExts.map((e) => e?.data?.authority)], profile.adminAuthorities)) continue;
     if (!checkAuthoritiesAllowed([summary.confidentialTransfer?.authority, summary.confidentialTransfer?.feeAuthority, ...confMintExts.map((e) => e?.data?.authority), ...confFeeExts.map((e) => e?.data?.authority)], profile.adminAuthorities)) continue;
-    if (!checkAuthoritiesAllowed([summary.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], profile.adminAuthorities)) continue;
+    if (!checkAuthoritiesAllowed([summary.metadataPointer?.authority, summary.inlineMetadata?.updateAuthority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], profile.adminAuthorities)) continue;
     return profile;
   }
   return null;
@@ -637,7 +639,7 @@ export function classifyRegulatedIssuer(mintInfo, { jupiterMeta = null } = {}) {
       !checkAuthoritiesAllowed([ext.transferHookAuthority, ...hookExts.map((e) => e?.data?.authority)], stableProf.adminAuthorities) ||
       !checkAuthoritiesAllowed([ext.transferFeeConfigAuthority, ...feeExts.map((e) => e?.data?.transferFeeConfigAuthority)], stableProf.adminAuthorities) ||
       !checkAuthoritiesAllowed([ext.withdrawWithheldAuthority, ...feeExts.map((e) => e?.data?.withdrawWithheldAuthority)], stableProf.adminAuthorities) ||
-      !checkAuthoritiesAllowed([ext.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], stableProf.adminAuthorities) ||
+      !checkAuthoritiesAllowed([ext.metadataPointer?.authority, ext.inlineMetadata?.updateAuthority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], stableProf.adminAuthorities) ||
       !checkAuthoritiesAllowed([ext.confidentialTransfer?.authority, ...confMintExts.map((e) => e?.data?.authority)], stableProf.adminAuthorities) ||
       !checkAuthoritiesAllowed([ext.confidentialTransfer?.feeAuthority, ...confFeeExts.map((e) => e?.data?.authority)], stableProf.adminAuthorities)
     )
@@ -703,7 +705,7 @@ export function classifyRegulatedIssuer(mintInfo, { jupiterMeta = null } = {}) {
     !checkAuthoritiesAllowed([ext.scaledUiAmount?.authority, ...scaledExts.map((e) => e?.data?.authority)], backed.scaledUiAuthorities) ||
     !checkAuthoritiesAllowed([ext.transferHookAuthority, ...hookExts.map((e) => e?.data?.authority)], backed.adminAuthorities) ||
     !checkAuthoritiesAllowed([ext.confidentialTransfer?.authority, ext.confidentialTransfer?.feeAuthority, ...confMintExts.map((e) => e?.data?.authority), ...confFeeExts.map((e) => e?.data?.authority)], backed.adminAuthorities) ||
-    !checkAuthoritiesAllowed([ext.metadataPointer?.authority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], backed.adminAuthorities)
+    !checkAuthoritiesAllowed([ext.metadataPointer?.authority, ext.inlineMetadata?.updateAuthority, ...metaPtrExts.map((e) => e?.data?.authority), ...tokenMetaExts.map((e) => e?.data?.updateAuthority)], backed.adminAuthorities)
   );
   const hasHostileRwaViolation = Boolean(
     isPinnedRwa && (

@@ -1,0 +1,14 @@
+{
+  "name": "solscope-lazorkit-guarded-agent-example",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runnable reference pairing SolScope off-chain preflight (Token-2022 TLV + Tx Firewall + Wire-Bound Policy Gate) with LazorKit Protocol v1/v2 on-chain Session Key constraints.",
+  "scripts": {
+    "demo": "node index.mjs",
+    "start": "node index.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

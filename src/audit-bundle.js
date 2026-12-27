@@ -14,7 +14,9 @@
 //
 // Zero raw BigInt: every large integer is carried as a decimal string (assertNoBigInt enforced before sealing).
 
+import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { assertNoBigInt, canonicalJson, sha256BytesHex, sha256Hex } from "./canonical.js";
+import { decodeBase58, isValidSolanaAddress } from "./core/base58.js";
 import { decodeBase64Strict } from "./core/bytes.js";
 import { buildTlvByteOffsetTable as buildTlvByteOffsetTableCore } from "./core/mint-decoder.js";
 import { isRiskFactorActive, sanitizeUntrustedText } from "./report-utils.js";
@@ -24,6 +26,10 @@ import { buildTradeTicket } from "./trade-ticket.js";
 import { VERSION } from "./version.js";
 
 export const AUDIT_BUNDLE_SCHEMA = "solscope.audit-bundle.v1";
+export const AUDIT_BUNDLE_INTEGRITY_MODE_UNSIGNED = "hash-linked-unsigned";
+export const AUDIT_BUNDLE_INTEGRITY_MODE_SIGNED = "hash-linked-ed25519-signed";
+export const AUDIT_BUNDLE_TRUST_NOTE_UNSIGNED = "Unkeyed 5-layer SHA-256 integrity checksum: detects accidental mutation and cross-layer semantic inconsistency, NOT cryptographic publisher authenticity unless accompanied by a verified detached Ed25519 signature.";
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 export const GENESIS_HASH = "0".repeat(64);
 export const AUDIT_LAYER_ORDER = Object.freeze(["mintLayer", "clusterLayer", "executionLayer", "partnerLayer", "notConfirmed"]);
 export const DRN_RULE_IDS = Object.freeze(["DRN-001", "DRN-002", "DRN-003", "DRN-004", "DRN-005", "DRN-006", "DRN-007", "DRN-008", "DRN-009", "DRN-010", "DRN-011", "DRN-012", "DRN-013", "DRN-014"]);
@@ -102,8 +108,8 @@ function hexOf(bytes, start, end) {
  *   0..82 Mint header | 82..165 padding | 165 AccountType | 166..EOF TLV blocks (u16 type, u16 length, payload).
  * Pure function over raw bytes — proves offsets without any SDK.
  */
-export function buildTlvByteOffsetTable(rawBytes, ownerProgram) {
-  return buildTlvByteOffsetTableCore(rawBytes, ownerProgram);
+export function buildTlvByteOffsetTable(rawBytes, ownerProgram, mintAddress = null) {
+  return buildTlvByteOffsetTableCore(rawBytes, ownerProgram, mintAddress);
 }
 
 function tlvTableFromDecodedReport(mintInfo) {
@@ -168,7 +174,7 @@ export function buildMintLayer(tokenReport, rawMintAccount = null) {
     }
     rawAccountSha256 = sha256BytesHex(bytes);
     rawAccountHashSource = "live-rpc-account-bytes";
-    tlv = buildTlvByteOffsetTable(bytes, rawMintAccount.owner || mintInfo.programId);
+    tlv = buildTlvByteOffsetTable(bytes, rawMintAccount.owner || mintInfo.programId, mintInfo.mint || null);
   } else {
     // No raw bytes captured (offline fixture): hash the canonical decoded mint so the layer is still reproducible.
     rawAccountSha256 = sha256Hex(canonicalJson({
@@ -459,10 +465,12 @@ export function collectNotConfirmed({ tokenReport, mintLayer, clusterLayer, exec
 const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const BUNDLE_TOP_KEYS = new Set([
   "schema", "toolVersion", "generatedAt", "hashAlgorithm", "canonicalization",
+  "integrityMode", "trustNote", "signature",
   "subject", "mintLayer", "clusterLayer", "executionLayer", "partnerLayer",
   "notConfirmed", "notConfirmedSeal", "chain", "bundleSha256",
   "verification", "untrustedFields", "trustBoundary"
 ]);
+const SIGNATURE_KEYS = new Set(["algorithm", "publicKey", "signatureBase64"]);
 const SEAL_KEYS = new Set(["prevLayerHash", "layerHash"]);
 const CHAIN_ITEM_KEYS = new Set(["index", "name", "layerHash"]);
 
@@ -514,7 +522,7 @@ export function computeBundleSha256({ schema, toolVersion, generatedAt, subject,
 }
 
 /** Seal pre-built layer bodies into a hash-linked bundle (generic; mirrored by docs/audit-bundle.js). */
-export function sealAuditBundle({ subject, generatedAt, toolVersion = VERSION, mintLayer, clusterLayer, executionLayer, partnerLayer, notConfirmed }) {
+export function sealAuditBundle({ subject, generatedAt, toolVersion = VERSION, mintLayer, clusterLayer, executionLayer, partnerLayer, notConfirmed, signature = undefined }) {
   if (!isPlainBundleObj(subject)) throw new AuditBundleInputError("sealAuditBundle requires a plain subject object");
   if (!Array.isArray(notConfirmed)) throw new AuditBundleInputError("sealAuditBundle requires a notConfirmed array");
   const cleanLayer = (l, name) => {
@@ -545,12 +553,18 @@ export function sealAuditBundle({ subject, generatedAt, toolVersion = VERSION, m
     subject,
     layerHashes: chain.map((c) => c.layerHash)
   });
+  const hasSig = signature !== undefined && signature !== null;
   return {
     schema: AUDIT_BUNDLE_SCHEMA,
     toolVersion,
     generatedAt,
     hashAlgorithm: "sha256",
     canonicalization: "json-sorted-keys-utf8",
+    integrityMode: hasSig ? AUDIT_BUNDLE_INTEGRITY_MODE_SIGNED : AUDIT_BUNDLE_INTEGRITY_MODE_UNSIGNED,
+    trustNote: hasSig
+      ? "5-layer SHA-256 hash chain with detached Ed25519 signature over bundleSha256 (verify signature against trusted issuer publicKey)."
+      : AUDIT_BUNDLE_TRUST_NOTE_UNSIGNED,
+    ...(hasSig ? { signature } : {}),
     subject,
     mintLayer: { ...bodies.mintLayer, ...sealed.mintLayer },
     clusterLayer: { ...bodies.clusterLayer, ...sealed.clusterLayer },
@@ -593,7 +607,7 @@ export function buildAuditBundle(opts = {}) {
   if (!opts || typeof opts !== "object" || Array.isArray(opts)) {
     throw new AuditBundleInputError("buildAuditBundle requires an options object containing tokenReport");
   }
-  const { tokenReport, clusterReport, txReport = null, policyGate = null, partnerReplay = null, rawMintAccount = null, generatedAt } = opts;
+  const { tokenReport, clusterReport, txReport = null, policyGate = null, partnerReplay = null, rawMintAccount = null, generatedAt, signature = undefined } = opts;
   if (!tokenReport || typeof tokenReport !== "object" || !tokenReport.mint) {
     throw new AuditBundleInputError("buildAuditBundle requires a SolScope tokenReport");
   }
@@ -643,7 +657,8 @@ export function buildAuditBundle(opts = {}) {
     clusterLayer,
     executionLayer,
     partnerLayer,
-    notConfirmed
+    notConfirmed,
+    ...(signature !== undefined ? { signature } : {})
   });
 }
 
@@ -713,6 +728,53 @@ export function verifyAuditBundle(bundle) {
     errors.push("Invalid bundle hashAlgorithm or canonicalization metadata");
     if (brokenAt === null) brokenAt = "metadata";
   }
+  if (bundle.integrityMode !== undefined && bundle.integrityMode !== AUDIT_BUNDLE_INTEGRITY_MODE_UNSIGNED && bundle.integrityMode !== AUDIT_BUNDLE_INTEGRITY_MODE_SIGNED) {
+    errors.push(`Invalid bundle integrityMode "${safeDisp(bundle.integrityMode)}"`);
+    if (brokenAt === null) brokenAt = "metadata";
+  }
+  if (bundle.integrityMode === AUDIT_BUNDLE_INTEGRITY_MODE_SIGNED && !bundle.signature) {
+    errors.push("Bundle claims hash-linked-ed25519-signed integrityMode without a detached signature");
+    if (brokenAt === null) brokenAt = "signature";
+  }
+  if (bundle.trustNote !== undefined && typeof bundle.trustNote !== "string") {
+    errors.push("Bundle trustNote must be a string when present");
+    if (brokenAt === null) brokenAt = "metadata";
+  }
+  let signatureVerified = false;
+  if (bundle.signature !== undefined && bundle.signature !== null) {
+    if (!isPlainBundleObj(bundle.signature)) {
+      errors.push("Bundle signature must be a plain object");
+      if (brokenAt === null) brokenAt = "signature";
+    } else {
+      const sigKeys = Object.getOwnPropertyNames(bundle.signature);
+      if (sigKeys.length !== SIGNATURE_KEYS.size || sigKeys.some((k) => !SIGNATURE_KEYS.has(k))) {
+        errors.push("Bundle signature must contain exact keys: algorithm, publicKey, signatureBase64");
+        if (brokenAt === null) brokenAt = "signature";
+      } else if (bundle.signature.algorithm !== "ed25519" || !isValidSolanaAddress(bundle.signature.publicKey) || typeof bundle.signature.signatureBase64 !== "string") {
+        errors.push("Bundle signature requires algorithm='ed25519', valid Solana Base58 publicKey, and signatureBase64");
+        if (brokenAt === null) brokenAt = "signature";
+      } else if (bundleSha256Matches) {
+        try {
+          const pubRaw = decodeBase58(bundle.signature.publicKey);
+          const sigRaw = decodeBase64Strict(bundle.signature.signatureBase64, { maxBytes: 128 });
+          if (pubRaw.length !== 32 || sigRaw.length !== 64) {
+            throw new Error(`Invalid Ed25519 key/signature length (${pubRaw.length}B/${sigRaw.length}B)`);
+          }
+          const keyObj = createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(pubRaw)]), format: "der", type: "spki" });
+          const validSig = cryptoVerify(null, Buffer.from(bundle.bundleSha256, "utf8"), keyObj, Buffer.from(sigRaw));
+          if (!validSig) {
+            errors.push("Detached Ed25519 signature verification failed against bundleSha256");
+            if (brokenAt === null) brokenAt = "signature";
+          } else {
+            signatureVerified = true;
+          }
+        } catch (err) {
+          errors.push(`Detached Ed25519 signature error: ${safeDisp(err?.message || "verify failed")}`);
+          if (brokenAt === null) brokenAt = "signature";
+        }
+      }
+    }
+  }
   if (typeof bundle.toolVersion !== "string" || !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(bundle.toolVersion)) {
     errors.push("Invalid or missing bundle toolVersion");
     if (brokenAt === null) brokenAt = "metadata";
@@ -769,11 +831,20 @@ export function verifyAuditBundle(bundle) {
     ? "INVALID"
     : bundle.subject?.mockMode
       ? "HASH_AND_SEMANTICS_VERIFIED_OFFLINE_MOCK"
-      : "HASH_AND_SEMANTICS_VERIFIED_UNSIGNED";
+      : signatureVerified
+        ? "HASH_SEMANTICS_AND_ED25519_VERIFIED"
+        : "HASH_AND_SEMANTICS_VERIFIED_UNSIGNED";
+  const integrityMode = signatureVerified ? AUDIT_BUNDLE_INTEGRITY_MODE_SIGNED : AUDIT_BUNDLE_INTEGRITY_MODE_UNSIGNED;
+  const trustNote = signatureVerified
+    ? "5-layer SHA-256 hash chain, cross-layer semantics, and detached Ed25519 signature verified over bundleSha256."
+    : AUDIT_BUNDLE_TRUST_NOTE_UNSIGNED;
   return {
     ok,
     hashChainOk,
     semanticOk,
+    integrityMode,
+    signatureVerified,
+    trustNote,
     trustLevel,
     bundleSha256Matches,
     expectedBundleSha256: expectedBundle,

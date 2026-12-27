@@ -708,7 +708,7 @@ test("v1.5.0 [35/35] Uniform v2.0.0 freeze, 555 / 555 PASS badges & resealed L2 
   assert.equal(pack.version, "2.0.0");
   assert.equal(pack.packSha256, "16f59a70559e923994ef7f6c72430a43c64b7cb65098b7092aad029ef66fd4aa");
   assert.equal(B.verifyL2ProofPackRuntime().ok, true);
-  assert.match(fs.readFileSync(path.resolve("README.md"), "utf8"), /Tests-6[0-9]{2}%2F6[0-9]{2}_PASS/);
-  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /6[0-9]{2} \/ 6[0-9]{2} PASS/);
-  assert.match(fs.readFileSync(path.resolve("docs/deck.html"), "utf8"), /6[0-9]{2} \/ 6[0-9]{2}/);
+  assert.match(fs.readFileSync(path.resolve("README.md"), "utf8"), /Tests-[67][0-9]{2}%2F[67][0-9]{2}_PASS/);
+  assert.match(fs.readFileSync(path.resolve("docs/index.html"), "utf8"), /[67][0-9]{2} \/ [67][0-9]{2} PASS/);
+  assert.match(fs.readFileSync(path.resolve("docs/deck.html"), "utf8"), /[67][0-9]{2} \/ [67][0-9]{2}/);
 });

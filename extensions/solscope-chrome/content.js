@@ -1,4 +1,4 @@
-// SolScope v2.3.1 Sider-Style Docked Right-Edge Handle & 0ms Tab-Focus Auto-Sync
+// SolScope v2.3.2 Docked Right-Edge Handle & 0ms Tab-Focus Auto-Sync
 // Closed Shadow-DOM isolated, strict textContent-only DOM API, race-safe SPA auto-detection.
 (() => {
   if (window.__SOLSCOPE_OVERLAY_MOUNTED__) return;
@@ -112,24 +112,23 @@
       gap: 5px;
       padding: 10px 8px 10px 10px;
       border-radius: 14px 0 0 14px;
-      border: 1px solid rgba(16,185,129,0.5);
+      border: 1px solid #2e323b;
       border-right: none;
-      background: rgba(9,11,16,0.96);
-      color: #f3f4f6;
+      background: #111214;
+      color: #f4f4f5;
       cursor: pointer;
-      box-shadow: -6px 10px 28px rgba(0,0,0,0.55);
-      backdrop-filter: blur(14px);
+      box-shadow: -4px 8px 20px rgba(0,0,0,0.35);
       transition: transform 180ms cubic-bezier(.22,1,.36,1), padding 150ms ease, border-color 150ms ease;
     }
-    .edge-handle:hover { padding-right: 12px; border-color: #10b981; }
+    .edge-handle:hover { padding-right: 12px; border-color: #e4e4e7; }
     .edge-handle.shifted { transform: translate(calc(-1 * min(384px, 92vw)), -50%); }
-    .edge-handle.v-allow { border-color: rgba(16,185,129,0.8); }
-    .edge-handle.v-limit { border-color: rgba(245,158,11,0.9); }
-    .edge-handle.v-block { border-color: rgba(239,68,68,0.95); background: rgba(28,8,14,0.97); }
-    .dot { width: 9px; height: 9px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 8px #38bdf8; }
-    .v-allow .dot { background: #10b981; box-shadow: 0 0 10px #10b981; }
-    .v-limit .dot { background: #f59e0b; box-shadow: 0 0 10px #f59e0b; }
-    .v-block .dot { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
+    .edge-handle.v-allow { border-color: #2e323b; }
+    .edge-handle.v-limit { border-color: #b45309; }
+    .edge-handle.v-block { border-color: #b91c1c; background: #1c1214; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #a1a1aa; }
+    .v-allow .dot { background: #16a34a; }
+    .v-limit .dot { background: #d97706; }
+    .v-block .dot { background: #dc2626; }
     .edge-code { font-size: 10px; font-weight: 800; letter-spacing: 0.04em; color: #f8fafc; }
     .edge-score { font-size: 10px; font-weight: 700; color: #9ca3af; font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
     .edge-hide { position: absolute; top: -7px; left: -7px; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.22); background: #0f172a; color: #cbd5e1; font-size: 10px; line-height: 14px; text-align: center; opacity: 0; pointer-events: none; transition: opacity 140ms ease; padding: 0; cursor: pointer; }
@@ -177,8 +176,8 @@
     .r-item { font-size:11px; line-height:1.38; padding:6px 8px; border-radius:7px; background:rgba(239,68,68,0.11); border-left:3px solid #ef4444; color:#fecaca; }
     .r-item.warn { background:rgba(245,158,11,0.11); border-left-color:#f59e0b; color:#fde68a; }
     .actions { display:flex; gap:7px; margin-top:4px; }
-    .btn { flex:1; text-align:center; padding:8px 10px; border-radius:8px; font-size:11.5px; font-weight:700; text-decoration:none; cursor:pointer; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#34d399; }
-    .btn:hover { background:rgba(16,185,129,0.24); }
+    .btn { flex:1; text-align:center; padding:8px 10px; border-radius:6px; font-size:11.5px; font-weight:600; text-decoration:none; cursor:pointer; border:1px solid #fafafa; background:#fafafa; color:#09090b; }
+    .btn:hover { background:#e4e4e7; }
     .btn-ghost { flex:0 0 auto; border-color:rgba(255,255,255,0.16); background:#161b26; color:#e5e7eb; }
     .foot { margin-top:auto; padding-top:8px; border-top:1px solid rgba(255,255,255,0.09); font-size:10px; color:#8b95a5; text-align:center; }
     @media (prefers-reduced-motion: reduce) { .edge-handle, .sidebar { transition: none !important; } }
@@ -269,7 +268,7 @@
     const vClass = d.verdict === "BLOCK" ? "b-block" : d.verdict === "LIMIT" ? "b-limit" : "b-allow";
     const hdr = el("div", "hdr");
     const left = el("div");
-    left.appendChild(el("div", "title", `${d.symbol} — SolScope v${d.version || "2.3.1"}`));
+    left.appendChild(el("div", "title", `${d.symbol} — SolScope v${d.version || "2.3.2"}`));
     left.appendChild(el("div", "sub", `${d.mint.slice(0, 6)}...${d.mint.slice(-6)} · ${d.isToken2022 ? `Token-2022 (${d.extensionCount} TLV)` : "SPL Token"}`));
     const rightWrap = el("div");
     rightWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
@@ -352,8 +351,12 @@
   }
 
   function notifyTabFocused() {
-    if (!lastScanned || document.hidden) return;
+    if (document.hidden) return;
     try {
+      if (!lastScanned) {
+        chrome.runtime.sendMessage({ type: "SOLSCOPE_NO_TOKEN_ON_TAB" }, () => { void chrome.runtime.lastError; });
+        return;
+      }
       chrome.runtime.sendMessage({ type: "SOLSCOPE_TAB_FOCUSED", input: lastScanned }, () => { void chrome.runtime.lastError; });
     } catch {}
   }
@@ -371,6 +374,9 @@
       lastFailed = false;
       lastResult = null;
       scanSeq += 1;
+      try {
+        chrome.runtime.sendMessage({ type: "SOLSCOPE_NO_TOKEN_ON_TAB" }, () => { void chrome.runtime.lastError; });
+      } catch {}
       return;
     }
     if (!handleDismissed && !host.isConnected) document.documentElement.appendChild(host);
