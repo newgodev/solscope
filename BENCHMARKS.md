@@ -15,7 +15,8 @@
 - **Runtime Dependencies:** `0` npm packages (`node >= 20.0.0`, pure ESM).
 - **Measured Baseline (`v2.3.1` -> `v2.3.2`):**
   - `v2.3.1` baseline suite: **655 / 655 PASS** (`0 fail`, `0 skipped`) measured at `25.3s–27.4s` on Windows 11 / Node `v22.20.0`.
-  - `v2.3.2` adds dedicated regression and planted-trap positive-control tests in `test/v232.test.js` covering every finding documented in [SECURITY_FIXES.md](SECURITY_FIXES.md).
+  - `v2.3.2` adds `45` dedicated regression and planted-trap positive-control tests in `test/v232.test.js` covering every finding documented in [SECURITY_FIXES.md](SECURITY_FIXES.md).
+  - **`v2.3.2` total:** **`700 / 700 PASS`** (`0 fail`, `0 skipped`) on Node `>=20` (`655` retained + `45` new in `test/v232.test.js`), plus `npm run verify:truth` (`49 / 49 PASS`).
   - Single-source core parity (`node scripts/build-live-core.mjs --check`): `CHECK_CORE_OK`, byte-identical SHA-256 across `docs/live-core.js` and `extensions/solscope-chrome/lib/live-core.js`.
 - **Independent Wire Fuzzing (Executed in `v2.3.1` Audit & Preserved in `v2.3.2`):**
   - `16,000` randomized Legacy/v0 transaction wires → **`0` false `SAFE` with outflow**.
@@ -56,6 +57,8 @@ Inspired by `qready`'s harness-liveness discipline, SolScope's automated suite i
 | `pump` | `GOONM` | `39,024` | `9,756` | `1,172` | `293` | **97.00%** |
 | **Aggregate (5 fixtures)** | — | **`189,145`** | **`47,287`** | **`5,360`** | **`1,341`** | **97.17%** (`97.00%–97.35%`) |
 | `auditBundle` (compact vs full) | — | `16,022` | `4,006` | `1,717` | `430` | **89.28%** |
+
+> **Offline fixture vs. live mainnet brief size:** `BONK` measures `830 B` in the §3 deterministic offline fixture and `987 B` in the §6.3 live mainnet run (because live runs carry additional on-chain pool/quote telemetry). The `97.00%–97.35%` (`97.17%` aggregate) reduction applies to the 5 §3 offline fixtures.
 
 ---
 
@@ -121,6 +124,7 @@ Executed from a clean `git archive` snapshot with **no `.env` file and zero paid
 - **0 / 8 false `BLOCK`s** across regulated stablecoins, Backed RWA, blue-chip governance, LST, and WSOL.
 - **4 / 4 named trap tokens `BLOCK`ed** (`WHOOPZEE`, `BERN`, `KOLMAS`, `JUNE`) in `1.0s–3.6s` on zero-key public RPC.
 - **Null-Hypothesis Honesty Caveat:** *Shared funding collapses independent-actor upper bounds (`atMostEffectiveActors`); unresolved wallets (`unresolvedWallets[]`) never certify independence.*
+- **Run-Scoped Scores vs. Stable Verdicts (§4 vs. §6.3):** Numeric risk scores move slightly with live pool liquidity, holder snapshots, and whether live quotes are enabled (`§4` `2026-12-26T23:19Z` `--no-quotes` recorded `USDG 30`, `PYUSD 30`, `BERN 84`, whereas `§6.3` `2026-12-27T11:45Z` live head-to-head recorded `USDG 36`, `PYUSD 42`, `BERN 100`). **Execution verdicts (`LIMIT` / `BLOCK`) were 100% identical across both runs.**
 
 ---
 

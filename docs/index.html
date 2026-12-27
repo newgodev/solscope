@@ -418,18 +418,18 @@
           <div class="policy-head">
             <div>
               <strong class="policy-title">Agent Guardrail Policy Bar: Client-Side Signer Policy Gate (Advisory · Zero On-Chain SDK Claim)</strong>
-              <div class="policy-sub mono">advisoryOnly: true | enforcementMode: client-signer-gate | not on-chain | no session key signs anything</div>
+              <div class="policy-sub mono">advisoryOnly: true | enforcementMode: client-signer-gate — blocks inside any signer that calls it; does not stop a signer that skips it (no key custody, not on-chain)</div>
             </div>
             <button class="kill-switch" id="apKillSwitchBtn" type="button" aria-pressed="false">EMERGENCY KILL SWITCH: OFF</button>
           </div>
           <div class="policy-grid">
             <div class="sb-field"><label for="apMaxSol">Max SOL / Tx</label><input id="apMaxSol" type="text" inputmode="decimal" value="1" /></div>
-            <div class="sb-field"><label for="apDailyCap">Daily Cap (SOL)</label><input id="apDailyCap" type="text" inputmode="decimal" value="5" /></div>
+            <div class="sb-field"><label for="apDailyCap">Daily Native SOL Cap</label><input id="apDailyCap" type="text" inputmode="decimal" value="5" /></div>
             <div class="sb-field"><label for="apReserve">Reserve Floor (SOL)</label><input id="apReserve" type="text" inputmode="decimal" value="0.5" /></div>
             <div class="sb-field"><label for="apBalance">Configured Wallet Balance (SOL)</label><input id="apBalance" type="text" inputmode="decimal" value="10" /></div>
             <div class="sb-field"><label for="apMaxPrio">Max Priority Fee (lamports)</label><input id="apMaxPrio" type="text" inputmode="numeric" value="500000" /></div>
             <div class="sb-field"><label for="apMaxUsd">Max USD / Tx ($)</label><input id="apMaxUsd" type="text" inputmode="decimal" value="1000" /></div>
-            <div class="sb-field"><label for="apDailyUsdCap">Daily USD Cap ($)</label><input id="apDailyUsdCap" type="text" inputmode="decimal" value="5000" /></div>
+            <div class="sb-field"><label for="apDailyUsdCap">Daily Combined USD Cap (SOL + SPL/USDC, $)</label><input id="apDailyUsdCap" type="text" inputmode="decimal" value="5000" /></div>
             <div class="sb-field policy-wide"><label for="apAllowlist">Recipient Allowlist (comma-separated Base58; empty = DENY external transfers, default-deny)</label><input id="apAllowlist" type="text" value="" placeholder="e.g. 9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" /></div>
             <div class="sb-field policy-wide"><label for="apMintAllowlist">Token Mint Allowlist (comma-separated Base58; empty = any)</label><input id="apMintAllowlist" type="text" value="" placeholder="e.g. EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" /></div>
           </div>
