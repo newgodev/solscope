@@ -151,10 +151,10 @@ function readBorshString(u8, offset) {
   return { value, nextOffset: start + len, truncated: false };
 }
 
-const META_PROMPT_INJ_RE = /<\|[^|]{0,128}\|>|<\/?(?:system|assistant|user|developer|tool_call|tool_response|function_calls?|invoke|instructions?)\b[^>]*>|\[\/?INST\]|<<\/?SYS>>|<\||\|>/gi;
+const META_PROMPT_INJ_RE = /<\|[^|]{0,128}\|>|<\/?(?:system|assistant|user|developer|tool_call|tool_response|function_calls?|invoke|instructions?)\b[^>]{0,256}>|\[\/?INST\]|<<\/?SYS>>|<\||\|>/gi;
 
 function cleanMetaStr(raw, max) {
-  let s = String(raw ?? "")
+  let s = String(raw ?? "").slice(0, Math.max(256, max * 8))
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, " ")
     .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, " ")
     .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E007F}]+/gu, " ");

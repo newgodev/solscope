@@ -102,6 +102,7 @@ export function createGuardedLazorKitSigner({
       const effTokenMeta = tokenAccountMeta !== undefined ? tokenAccountMeta : undefined;
       const reservation = await mgr.evaluateAndReserve(txReport, policy, {
         rawTxBase64,
+        ttlMs: 86_400_000, // RT-02: in-flight reservation must outlive slow RPC/wallet signer calls
         ...(effResolvedAlts !== undefined ? { resolvedAltKeys: effResolvedAlts } : {}),
         ...(effTokenMeta !== undefined ? { tokenAccountMeta: effTokenMeta } : {})
       });
@@ -142,7 +143,9 @@ export function createGuardedLazorKitSigner({
           advisoryOnly: true
         };
       } catch (err) {
-        await mgr.releaseReservation(reservation.reservationId).catch(() => {});
+        // RT-02: Release budget ONLY when signer explicitly proves the tx was never broadcast; otherwise commit fail-closed
+        if (err?.notBroadcast === true) await mgr.releaseReservation(reservation.reservationId).catch(() => {});
+        else await mgr.commitReservation(reservation.reservationId).catch(() => {});
         throw err;
       }
     }

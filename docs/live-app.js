@@ -3,10 +3,10 @@
 // Classic-script compatible on purpose: executed inside Node vm.runInNewContext by test & fuzz suites.
 
 // === BEGIN GENERATED SOLSCOPE LIVE-CORE ===
-// AUTO-GENERATED from src/core/*.js (SHA-256: 138d0e26e6c300f53343acf7d1a5e38d9ef50444d78fae504b56af28cf3a07dd) — DO NOT HAND-EDIT.
+// AUTO-GENERATED from src/core/*.js (SHA-256: edce7bdba8b46093011639721c21cb5404ed0f9f5ff33d50ca7ea6ee58f3ebda) — DO NOT HAND-EDIT.
 // Uses globalThis.SolScopeCore when docs/live-core.js is loaded, else self-heals identically in isolated VM sandboxes.
 var __SOLSCOPE_CORE__ =
-  (typeof globalThis !== "undefined" && globalThis && globalThis.SolScopeCore && globalThis.SolScopeCore.__CORE_SOURCE_SHA256__ === "138d0e26e6c300f53343acf7d1a5e38d9ef50444d78fae504b56af28cf3a07dd")
+  (typeof globalThis !== "undefined" && globalThis && globalThis.SolScopeCore && globalThis.SolScopeCore.__CORE_SOURCE_SHA256__ === "edce7bdba8b46093011639721c21cb5404ed0f9f5ff33d50ca7ea6ee58f3ebda")
     ? globalThis.SolScopeCore
     : (function () {
         "use strict";
@@ -2280,10 +2280,10 @@ function readBorshString(u8, offset) {
   return { value, nextOffset: start + len, truncated: false };
 }
 
-const META_PROMPT_INJ_RE = /<\|[^|]{0,128}\|>|<\/?(?:system|assistant|user|developer|tool_call|tool_response|function_calls?|invoke|instructions?)\b[^>]*>|\[\/?INST\]|<<\/?SYS>>|<\||\|>/gi;
+const META_PROMPT_INJ_RE = /<\|[^|]{0,128}\|>|<\/?(?:system|assistant|user|developer|tool_call|tool_response|function_calls?|invoke|instructions?)\b[^>]{0,256}>|\[\/?INST\]|<<\/?SYS>>|<\||\|>/gi;
 
 function cleanMetaStr(raw, max) {
-  let s = String(raw ?? "")
+  let s = String(raw ?? "").slice(0, Math.max(256, max * 8))
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, " ")
     .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, " ")
     .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E007F}]+/gu, " ");
@@ -10835,6 +10835,29 @@ function decodeDexInstruction(programId, data, accounts = [], signers = new Set(
     const finalInputMint = resolvedInMint || srcMeta?.mint || null;
     const finalOutputMint = resolvedOutMint || (effDest ? (tokenAccountMeta?.[effDest]?.mint || sameTxAtas?.[effDest]?.mint || null) : null);
     const finalInputDecimals = Number.isInteger(srcMeta?.decimals) ? srcMeta.decimals : null;
+    // RT-01: Fair-value swap output floor check for priced pairs (closes raw-unit decimal-offset dust bypass)
+    const inDecP = finalInputDecimals ?? inferKnownMintDecimals(finalInputMint);
+    const outDecP = (effDest && Number.isInteger(tokenAccountMeta?.[effDest]?.decimals) ? tokenAccountMeta[effDest].decimals : null) ?? inferKnownMintDecimals(finalOutputMint);
+    const inUsdP = estimateKnownTokenUsd(finalInputMint, inAmount, inDecP);
+    const outUsdP = estimateKnownTokenUsd(finalOutputMint, minOut, outDecP);
+    if (!dynamicInput && action !== "MeteoraDLMM::SwapWithPriceImpact" && inUsdP !== null && outUsdP !== null && inUsdP > 0 && !findings.some((f) => f.id === "DRN-010" && f.severity === "CRITICAL")) {
+      const lossBps = Math.round((1 - outUsdP / inUsdP) * 10000);
+      const bothStable = KNOWN_USD_STABLE_MINTS.has(finalInputMint) && KNOWN_USD_STABLE_MINTS.has(finalOutputMint);
+      // Exact peg for stable-to-stable (10% WARN / 50% BLOCK); wider tolerance for static REF_SOL_USD pairs (50% WARN / 75% BLOCK) to prevent false positives across SOL volatility
+      const warnBps = bothStable ? 1000 : 5000;
+      const critBps = bothStable ? 5000 : 7500;
+      if (lossBps >= warnBps) {
+        const crit = lossBps >= critBps;
+        findings.push(normalizeFinding({
+          id: "DRN-010",
+          code: "MIN_OUT_BELOW_FAIR_VALUE",
+          severity: crit ? "CRITICAL" : "HIGH",
+          points: crit ? 60 : 35,
+          title: `${progInfo.name} Swap Output Floor ${(lossBps / 100).toFixed(1)}% Below Input Value`,
+          detail: `${action} risks ~${formatUsdInt(inUsdP)} of input for a guaranteed minimum of ~${outUsdP.toFixed(2)}.`
+        }));
+      }
+    }
 
     return {
       decoded: true,
@@ -13154,6 +13177,8 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), opts = {}
         findings.push(normalizeFinding({ id: "DRN-006", severity: "CRITICAL", points: 60, title: `Large Nonce Account SOL Withdrawal (${sol.toFixed(2)} SOL)`, detail }));
       } else if (lam >= SEEDED_SOL_WARN_LAMPORTS || (lam > 0n && ix.accounts[0] && ix.accounts[0] !== feePayer) || (isInnerCpi && lam > 0n)) {
         findings.push(normalizeFinding({ id: "DRN-006", severity: "HIGH", points: 35, title: `Nonce Account SOL Withdrawal (${sol.toFixed(2)} SOL)`, detail }));
+      } else if (lam > 0n && dest && dest !== ix.accounts[0]) {
+        findings.push(normalizeFinding({ id: "DRN-006", code: "UNVERIFIED_SOL_OUTFLOW", severity: "LOW", points: 10, title: `Unverified Nonce SOL Withdrawal (${sol.toFixed(4)} SOL)`, detail }));
       }
     } else if (disc === 6) {
       if (data.length < 36) {
@@ -13377,6 +13402,15 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), opts = {}
             title: `${prefix} SetAuthority Hijack (type=${authType})`,
             detail: `Transfers authority (type=${authType}) of ${shortAddr(ix.accounts[0])} to ${shortAddr(newAuth)}.`
           }));
+        } else if (authType !== 3) {
+          findings.push(normalizeFinding({
+            id: "DRN-001",
+            code: "IRREVERSIBLE_AUTHORITY_REVOKE",
+            severity: "MEDIUM",
+            points: 20,
+            title: `${prefix} Irreversible Authority Revoke (type=${authType})`,
+            detail
+          }));
         }
       } else if (op === 4 || op === 13) {
         // Approve / ApproveChecked (W4-06: strict 10B length on ApproveChecked + USD escalation >= $1,000)
@@ -13512,8 +13546,8 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), opts = {}
                 title: `Large Token Outflow (~$${formatUsdInt(estUsd)} via ${action})`,
                 detail
               }));
-            } else if (estUsd === null && op === 12) {
-              // TX-03: Unpriced TransferChecked escalates cleanly by magnitude (CRITICAL >=10^15, HIGH/50 DRAINER_BLOCK >=10^10, HIGH/35 WARN smaller)
+            } else if (estUsd === null) {
+              // TX-03 / RT-03: Unpriced TransferChecked & resolved-mint Transfer escalate cleanly by magnitude (CRITICAL >=10^15, HIGH/50 DRAINER_BLOCK >=10^10, HIGH/35 WARN smaller)
               const isHugeUnpriced = amount >= UNLIMITED_APPROVE_THRESHOLD;
               const isLargeUnpriced = amount >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
               findings.push(normalizeFinding({
@@ -13637,13 +13671,20 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), opts = {}
               const estFeeUsd = fee > 0n ? estimateKnownTokenUsd(mint, fee, dec) : 0;
               detail = `TransferCheckedWithFee raw=${amt.toString()} fee=${fee.toString()} from ${shortAddr(src)} -> ${shortAddr(dest)} (mint=${shortAddr(mint)})`;
               if (amt > 0n && !isSelf && !isInboundPoolLeg && !isAuthorizedDexOutbound) {
-                const isCrit = estUsd !== null && estUsd >= 1000;
+                const isUnpriced = estUsd === null;
+                const isHugeUnpriced = isUnpriced && amt >= UNLIMITED_APPROVE_THRESHOLD;
+                const isLargeUnpriced = isUnpriced && amt >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
+                const isCrit = (!isUnpriced && estUsd >= 1000) || isHugeUnpriced;
                 findings.push(normalizeFinding({
                   id: "DRN-006",
-                  code: isCrit ? "LARGE_TOKEN_OUTFLOW_USD" : undefined,
-                  severity: isCrit ? "CRITICAL" : (isInnerCpi ? "HIGH" : "MEDIUM"),
-                  points: isCrit ? 60 : (isInnerCpi ? 35 : 20),
-                  title: isCrit ? `Large Token-2022 Outflow (~$${formatUsdInt(estUsd)})` : "Token-2022 TransferCheckedWithFee",
+                  code: isUnpriced ? "UNPRICED_TOKEN_OUTFLOW" : (isCrit ? "LARGE_TOKEN_OUTFLOW_USD" : undefined),
+                  severity: isCrit ? "CRITICAL" : ((isInnerCpi || isUnpriced) ? "HIGH" : "MEDIUM"),
+                  points: isCrit ? 60 : (isLargeUnpriced ? 50 : ((isInnerCpi || isUnpriced) ? 35 : 20)),
+                  title: !isUnpriced && isCrit
+                    ? `Large Token-2022 Outflow (~${formatUsdInt(estUsd)})`
+                    : (isUnpriced && (isHugeUnpriced || isLargeUnpriced)
+                      ? "Large Unpriced Token-2022 Outflow (TransferCheckedWithFee)"
+                      : (isUnpriced ? "Unpriced Token-2022 Outflow (TransferCheckedWithFee)" : "Token-2022 TransferCheckedWithFee")),
                   detail
                 }));
               }
@@ -13792,7 +13833,11 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), opts = {}
         detail = `${action} on stake account ${shortAddr(ix.accounts[0])}`;
         const isExternalStakeInit = disc === 9 && ((ix.accounts[2] && ix.accounts[2] !== feePayer) || (ix.accounts[3] && ix.accounts[3] !== feePayer));
         findings.push(normalizeFinding({ id: "DRN-005", severity: isExternalStakeInit ? "HIGH" : "MEDIUM", points: isExternalStakeInit ? 35 : 25, title: `Stake Account State/Lockup Modification (${action})`, detail }));
-      } else if (disc !== 2 && disc !== 13 && disc !== 14 && disc !== 15) {
+      } else if (disc === 2 || disc === 15) {
+        action = disc === 2 ? "Stake::DelegateStake" : "Stake::Redelegate";
+        detail = `${action} ${shortAddr(ix.accounts[0])} -> vote account ${shortAddr(ix.accounts[1])}`;
+        findings.push(normalizeFinding({ id: "DRN-005", severity: "MEDIUM", points: 25, title: `Stake Delegation Change (${action})`, detail }));
+      } else if (disc !== 13 && disc !== 14) {
         action = `Stake::UnparsedOpcode(${disc})`;
         detail = `Unrecognized Stake Program opcode ${disc} (${data.length}B) — fail-closed`;
         findings.push(normalizeFinding({ id: "DRN-005", severity: "HIGH", points: 35, title: `Unparsed Stake Program Opcode (${disc})`, detail }));
@@ -14193,7 +14238,7 @@ function analyzeParsedInstruction(ix, feePayer, opts = {}) {
             title: `Large Token Outflow (~$${estUsd.toFixed(2)}) (${t})`,
             detail: `Transfers ${amtStr} token units to ${shortAddr(dest)}. Verify recipient before signing.`
           });
-        } else if (estUsd === null && t === "transferChecked") {
+        } else if (estUsd === null) {
           const isHugeUnpriced = rawBig >= UNLIMITED_APPROVE_THRESHOLD;
           const isLargeUnpriced = rawBig >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
           ixFindings.push({
@@ -17956,9 +18001,7 @@ function createSessionReservationManager(initialSession = {}, managerOpts = {}) 
         }
         const r = pending.get(reservationId);
         if (!r) throw new AgentPolicyInputError(`Unknown or expired reservation "${safeValStr(reservationId)}"`);
-        if (isPlainObj(state) && state.killSwitchActive === true) {
-          throw new AgentPolicyInputError("Emergency kill switch is active — cannot commit reservation");
-        }
+        // RT-02: Committing records budget spend for an already-authorized in-flight tx (kill switch blocks NEW reservations only; applyGateToSession preserves killSwitchActive)
         const commitWallMs = clockFn();
         const commitIso = useTrustedClock ? new Date(commitWallMs).toISOString() : (nowIso !== undefined && nowIso !== null ? nowIso : r.nowIso);
         const commitUtcDay = parseTodayUtcFromIso(commitIso);
@@ -19166,7 +19209,7 @@ __exports.runJudgeReplayCore = runJudgeReplayCore;
   __mergeExports("./agent-policy-gate.js", __require("./agent-policy-gate.js"));
   __mergeExports("./replay-core.js", __require("./replay-core.js"));
   __mergeExports("./browser-compat.js", __require("./browser-compat.js"));
-  __api.__CORE_SOURCE_SHA256__ = "138d0e26e6c300f53343acf7d1a5e38d9ef50444d78fae504b56af28cf3a07dd";
+  __api.__CORE_SOURCE_SHA256__ = "edce7bdba8b46093011639721c21cb5404ed0f9f5ff33d50ca7ea6ee58f3ebda";
   return Object.freeze(__api);
 }
         return __createSolScopeCore();

@@ -119,6 +119,20 @@ During deep review of the independent audit transcripts, five additional subtle 
 
 ---
 
+## 6B. Post-v2.3.2 External Red-Team Audit Remediation (`EXT-01..05`, `2026-12-28`)
+
+An independent pre-submission red-team pass audited the 7 core security modules with executable PoCs and surfaced **5 concrete findings** (`1 CRITICAL`, `1 HIGH`, `3 MEDIUM`). All 5 were verified against the live codebase, hardened beyond the draft diff (adding volatility-safe fair-value bands and `jsonParsed` RPC parity), rebuilt into `docs/live-core.js` + Chrome MV3, and locked with permanent regression tests (`test/v232.test.js` tests `46..50` -> **`705 / 705 PASS`**):
+
+| ID | Severity | Area | Root Cause | Hardened Fix | Regression Test |
+|---|---|---|---|---|---|
+| **EXT-01** | **CRITICAL** | DEX Swap Floor (`tx-firewall.js`) | `classifyDustMinOut()` used raw integer ratios ignoring decimal offsets (e.g., `6 WSOL` -> `60,001` raw USDC = `$0.06` returned `SAFE` / gate `ALLOW`). | Added priced-pair `MIN_OUT_BELOW_FAIR_VALUE` (`DRN-010`) check in `checkDestAndEmit()` (`10%/50%` for exact-peg stable pairs; `50%/75%` for static-reference SOL pairs so real-world SOL volatility never false-positives). | `test/v232.test.js` (`EXT-01`) |
+| **EXT-02** | **HIGH** | Daily Cap Accounting (`lazorkit-middleware.js`, `agent-policy-gate.js`) | Signer throws after broadcast, slow calls exceeding the 60s reservation TTL, or mid-flight kill switches released/expired the reservation instead of debiting spend. | Extended in-flight reservation TTL to 24h, changed middleware `catch` to commit fail-closed unless `err.notBroadcast === true`, and allowed in-flight `commitReservation()` to record spend while keeping `killSwitchActive: true` latched for new reservations. | `test/v232.test.js` (`EXT-02`) |
+| **EXT-03** | **MEDIUM** | Unpriced Outflow Parity (`tx-firewall.js`) | Unpriced magnitude escalation (`1e18` -> `CRITICAL 60`) applied only to `TransferChecked` (`op=12`), leaving `TransferCheckedWithFee` (`op=26/1`), resolved `Transfer` (`op=3`), and `jsonParsed` RPC transfers at `WARN/20`. | Unified unpriced escalation across compiled `op=3`, `op=12`, `op=26/1` (removing `~$0` title artifact), and `analyzeParsedInstruction()`. | `test/v232.test.js` (`EXT-03`) |
+| **EXT-04** | **MEDIUM** | State-Changing Instructions (`tx-firewall.js`) | `Stake::DelegateStake`/`Redelegate`, irreversible `SetAuthority(optTag=0)` mint/freeze revokes, and sub-threshold external `WithdrawNonceAccount` returned `SAFE`. | Added explicit `DRN-005` (`MEDIUM 25`), `DRN-001 IRREVERSIBLE_AUTHORITY_REVOKE` (`MEDIUM 20`), and `DRN-006 UNVERIFIED_SOL_OUTFLOW` (`LOW 10`) findings. | `test/v232.test.js` (`EXT-04`) |
+| **EXT-05** | **MEDIUM** | Metadata Regex DoS (`mint-decoder.js`) | Unbounded `[^>]*>` in `META_PROMPT_INJ_RE` exhibited quadratic backtracking on unclosed `<user` repetitions before truncation. | Bounded pre-regex input slice `Math.max(256, max * 8)` and quantifier `[^>]{0,256}>` for strictly linear `O(n)` sanitization (`<5 ms`). | `test/v232.test.js` (`EXT-05`) |
+
+---
+
 ## 7. Honest Limitations — What SolScope Does **Not** Do
 
 1. **Zero Wallet Connection & Off-Chain Advisory Preflight:** SolScope never connects to your wallet, never requests private keys, and does **not** enforce transaction blocks on-chain. **Division of responsibility with LazorKit:** LazorKit enforces *how much & which program* on-chain (`@lazorkit/sdk-legacy@0.3.2` Protocol v1 slot-based `Actions.*` / `@lazorkit/sdk@1.0.0-rc.6` Protocol v2 D13 default-deny errors `3037`/`3038`); SolScope enforces *whether the target mint & wire are toxic* off-chain before signing (`examples/lazorkit-guarded-agent/`).

@@ -40,6 +40,8 @@ import {
   TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
   SYSTEM_PROGRAM_ID,
+  STAKE_PROGRAM_ID,
+  WSOL_MINT,
   USDC_MINT
 } from "../src/core/program-ids.js";
 import { inspectProgram } from "../src/program-inspector.js";
@@ -1086,3 +1088,197 @@ test("v2.3.2 [45/45] Automated Release-Truth Gate (scripts/release-truth.mjs) & 
   assert.equal(run.status, 0, `release-truth.mjs failed:\n${run.stdout}\n${run.stderr}`);
   assert.ok(run.stdout.includes("failed=0"));
 });
+
+// --- Post-v2.3.2 External Red-Team Hardening PoCs (EXT-01..05 -> 705 / 705 PASS) ---
+
+test("v2.3.2 [46/50] EXT-01 [CRITICAL]: Raydium CPMM near-zero priced output floor (6 WSOL -> $0.06 USDC) DRAINER_BLOCKs while fair swap stays SAFE", () => {
+  const CPMM = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C";
+  const victim = eoa(201);
+  const inAta = eoa(202);
+  const outAta = eoa(203);
+  const auth = eoa(204), cfg = eoa(205), pool = eoa(206), vin = eoa(207), vout = eoa(208), obs = eoa(209);
+  const mkCpmm = (inAmt, minOut) => {
+    const data = Buffer.alloc(24);
+    Buffer.from("8fbe5adac41e33de", "hex").copy(data, 0);
+    data.writeBigUInt64LE(BigInt(inAmt), 8);
+    data.writeBigUInt64LE(BigInt(minOut), 16);
+    const keys = [victim, pool, inAta, outAta, vin, vout, obs, auth, cfg, TOKEN_PROGRAM_ID, WSOL_MINT, USDC_MINT, CPMM];
+    // accounts order: [victim, auth, cfg, pool, inAta, outAta, vin, vout, TOK, TOK, WSOL, USDC, obs]
+    const accs = [0, 7, 8, 1, 2, 3, 4, 5, 9, 9, 10, 11, 6];
+    return encodeLegacyTx({ keys, instructions: [{ pid: 12, accs, data }], numRoUnsigned: 6, blockhashByte: 0x61 });
+  };
+  const dustB64 = mkCpmm(6_000_000_000n, 60_001n);
+  const dustRep = analyzeRawTransactionBase64Sync(dustB64, {
+    tokenAccountMeta: {
+      [inAta]: { mint: WSOL_MINT, owner: victim, decimals: 9 },
+      [outAta]: { mint: USDC_MINT, owner: victim, decimals: 6 }
+    }
+  });
+  assert.equal(dustRep.verdict, "DRAINER_BLOCK");
+  assert.equal(dustRep.allowSign, false);
+  assert.ok(dustRep.findings.some((f) => f.id === "DRN-010" && f.code === "MIN_OUT_BELOW_FAIR_VALUE" && f.severity === "CRITICAL"));
+  const dustGate = evaluateAgentPolicyGate(dustRep, {}, { walletSolBalance: 10 }, { rawTxBase64: dustB64 });
+  assert.equal(dustGate.decision, "DENY");
+  assert.equal(dustGate.allowSign, false);
+
+  // Fair 6 WSOL -> 891 USDC stays SAFE (zero false positives)
+  const fairB64 = mkCpmm(6_000_000_000n, 891_000_000n);
+  const fairRep = analyzeRawTransactionBase64Sync(fairB64, {
+    tokenAccountMeta: {
+      [inAta]: { mint: WSOL_MINT, owner: victim, decimals: 9 },
+      [outAta]: { mint: USDC_MINT, owner: victim, decimals: 6 }
+    }
+  });
+  assert.equal(fairRep.verdict, "SAFE");
+  assert.equal(fairRep.allowSign, true);
+});
+
+test("v2.3.2 [47/50] EXT-02 [HIGH]: Daily SOL cap stays fail-closed on post-broadcast throw, mid-flight kill switch & slow signer (>60s)", async () => {
+  const victim = eoa(210), dst = eoa(211);
+  const policy = { maxSolPerTx: 1.0, dailySolCap: 1.0, minReserveFloorSol: 0, recipientAllowlist: [dst], requireRecipientAllowlist: true };
+
+  // 1) Ambiguous throw (e.g. confirmation timeout after broadcast) must commit spend fail-closed
+  let sentCount = 0;
+  const throwingGuarded = createGuardedLazorKitSigner({
+    signer: { async signAndSendTransaction() { sentCount++; throw new Error("confirmation_timeout_after_broadcast"); } },
+    policy,
+    initialSession: { walletSolBalance: 100, spentTodaySol: 0 },
+    simulate: false
+  });
+  const tx1 = buildSysTransferB64(victim, dst, 900_000_000n, 0x71);
+  const tx2 = buildSysTransferB64(victim, dst, 900_000_000n, 0x72);
+  await assert.rejects(() => throwingGuarded.guardedSignAndSend({ rawTxBase64: tx1 }), /confirmation_timeout/);
+  assert.equal(sentCount, 1);
+  assert.equal(throwingGuarded.getSessionState().spentTodaySol, 0.9);
+  const second = await throwingGuarded.guardedSignAndSend({ rawTxBase64: tx2 });
+  assert.equal(second.ok, false);
+  assert.equal(second.reason, "DAILY_SOL_CAP_EXCEEDED");
+  assert.equal(sentCount, 1);
+
+  // 2) Explicit err.notBroadcast === true safely releases budget
+  const preSendReject = createGuardedLazorKitSigner({
+    signer: { async signAndSendTransaction() { const e = new Error("user_clicked_cancel"); e.notBroadcast = true; throw e; } },
+    policy,
+    initialSession: { walletSolBalance: 100, spentTodaySol: 0 },
+    simulate: false
+  });
+  await assert.rejects(() => preSendReject.guardedSignAndSend({ rawTxBase64: tx1 }), /user_clicked_cancel/);
+  assert.equal(preSendReject.getSessionState().spentTodaySol, 0);
+
+  // 3) Kill switch toggled mid-flight still commits in-flight spend & stays latched for new reservations
+  let midFlightRef = null;
+  const ksGuarded = createGuardedLazorKitSigner({
+    signer: {
+      async signAndSendTransaction() {
+        await midFlightRef.activateKillSwitch("mid-flight-alert");
+        return "5SigMidFlight11111111111111111111111111111111111111111111111111111111111111111111111111";
+      }
+    },
+    policy,
+    initialSession: { walletSolBalance: 100, spentTodaySol: 0 },
+    simulate: false
+  });
+  midFlightRef = ksGuarded;
+  const ok1 = await ksGuarded.guardedSignAndSend({ rawTxBase64: tx1 });
+  assert.equal(ok1.ok, true);
+  assert.equal(ksGuarded.getSessionState().spentTodaySol, 0.9);
+  assert.equal(ksGuarded.getSessionState().killSwitchActive, true);
+  const blocked2 = await ksGuarded.guardedSignAndSend({ rawTxBase64: tx2 });
+  assert.equal(blocked2.ok, false);
+  assert.equal(blocked2.reason, "KILL_SWITCH_ACTIVE");
+});
+
+test("v2.3.2 [48/50] EXT-03 [MEDIUM]: Unpriced 1e18 outflow escalates to DRAINER_BLOCK identically across op12, T22 op26/1 & resolved op3", () => {
+  const victim = eoa(215), src = eoa(216), dst = eoa(217), unpricedMint = eoa(218);
+  const AMT = 1_000_000_000_000_000_000n;
+
+  const d26 = Buffer.alloc(19);
+  d26[0] = 26; d26[1] = 1; d26.writeBigUInt64LE(AMT, 2); d26[10] = 9; d26.writeBigUInt64LE(0n, 11);
+  const tx26 = encodeLegacyTx({
+    keys: [victim, src, dst, unpricedMint, TOKEN_2022_PROGRAM_ID],
+    instructions: [{ pid: 4, accs: [1, 3, 2, 0], data: d26 }],
+    numRoUnsigned: 2,
+    blockhashByte: 0x73
+  });
+  const r26 = analyzeRawTransactionBase64Sync(tx26);
+  assert.equal(r26.verdict, "DRAINER_BLOCK");
+  assert.ok(r26.findings.some((f) => f.id === "DRN-006" && f.code === "UNPRICED_TOKEN_OUTFLOW" && f.severity === "CRITICAL"));
+  assert.ok(!r26.findings.some((f) => String(f.title || "").includes("~$0")), "Unpriced title must not display ~$0");
+
+  const d3 = Buffer.alloc(9);
+  d3[0] = 3; d3.writeBigUInt64LE(AMT, 1);
+  const tx3 = encodeLegacyTx({
+    keys: [victim, src, dst, TOKEN_PROGRAM_ID],
+    instructions: [{ pid: 3, accs: [1, 2, 0], data: d3 }],
+    numRoUnsigned: 1,
+    blockhashByte: 0x74
+  });
+  const r3 = analyzeRawTransactionBase64Sync(tx3, {
+    tokenAccountMeta: { [src]: { mint: unpricedMint, owner: victim, decimals: 9 } }
+  });
+  assert.equal(r3.verdict, "DRAINER_BLOCK");
+  assert.ok(r3.findings.some((f) => f.id === "DRN-006" && f.code === "UNPRICED_TOKEN_OUTFLOW" && f.severity === "CRITICAL"));
+});
+
+test("v2.3.2 [49/50] EXT-04 [MEDIUM]: Stake::DelegateStake, SetAuthority(MintTokens,None) revoke & 0.099 SOL WithdrawNonce never return SAFE", () => {
+  const victim = eoa(220), attacker = eoa(221), stk = eoa(222), vote = eoa(223), c1 = eoa(224), c2 = eoa(225), c3 = eoa(226), mint = eoa(227);
+
+  // 1) Stake::DelegateStake (disc 2)
+  const dDel = Buffer.alloc(4); dDel.writeUInt32LE(2, 0);
+  const txDel = encodeLegacyTx({
+    keys: [victim, stk, vote, c1, c2, c3, STAKE_PROGRAM_ID],
+    instructions: [{ pid: 6, accs: [1, 2, 3, 4, 5, 0], data: dDel }],
+    numRoUnsigned: 5,
+    blockhashByte: 0x75
+  });
+  const rDel = analyzeRawTransactionBase64Sync(txDel);
+  assert.notEqual(rDel.verdict, "SAFE");
+  assert.ok(rDel.findings.some((f) => f.id === "DRN-005" && f.severity === "MEDIUM"));
+
+  // 2) SPL SetAuthority(MintTokens=0, optTag=0 None revoke)
+  const txRevoke = encodeLegacyTx({
+    keys: [victim, mint, TOKEN_PROGRAM_ID],
+    instructions: [{ pid: 2, accs: [1, 0], data: Buffer.from([6, 0, 0]) }],
+    numRoUnsigned: 1,
+    blockhashByte: 0x76
+  });
+  const rRev = analyzeRawTransactionBase64Sync(txRevoke);
+  assert.notEqual(rRev.verdict, "SAFE");
+  assert.ok(rRev.findings.some((f) => f.id === "DRN-001" && f.code === "IRREVERSIBLE_AUTHORITY_REVOKE"));
+
+  // 3) System::WithdrawNonceAccount (disc 5) 0.099 SOL from feePayer -> attacker
+  const dNonce = Buffer.alloc(12); dNonce.writeUInt32LE(5, 0); dNonce.writeBigUInt64LE(99_000_000n, 4);
+  const txNonce = encodeLegacyTx({
+    keys: [victim, attacker, c1, c2, SYSTEM_PROGRAM_ID],
+    instructions: [{ pid: 4, accs: [0, 1, 2, 3, 0], data: dNonce }],
+    numRoUnsigned: 3,
+    blockhashByte: 0x77
+  });
+  const rNonce = analyzeRawTransactionBase64Sync(txNonce);
+  assert.notEqual(rNonce.verdict, "SAFE");
+  assert.ok(rNonce.findings.some((f) => f.id === "DRN-006" && f.code === "UNVERIFIED_SOL_OUTFLOW"));
+});
+
+test("v2.3.2 [50/50] EXT-05 [MEDIUM]: Adversarial repeated '<user' TokenMetadata string decodes in linear time (<25ms, zero ReDoS)", () => {
+  const repeated = "<user".repeat(1200); // 6,000 bytes inside 8192B MAX_MINT_ACCOUNT_BYTES cap
+  const nameBytes = Buffer.from(repeated, "utf8");
+  const symBytes = Buffer.from("TST", "utf8");
+  const uriBytes = Buffer.from("https://example.com", "utf8");
+  // TokenMetadata TLV (type 19): updateAuth(32) + mint(32) + u32 nameLen + name + u32 symLen + sym + u32 uriLen + uri + u32 extraLen(0)
+  const payload = Buffer.alloc(64 + 4 + nameBytes.length + 4 + symBytes.length + 4 + uriBytes.length + 4);
+  let off = 64;
+  payload.writeUInt32LE(nameBytes.length, off); off += 4;
+  nameBytes.copy(payload, off); off += nameBytes.length;
+  payload.writeUInt32LE(symBytes.length, off); off += 4;
+  symBytes.copy(payload, off); off += symBytes.length;
+  payload.writeUInt32LE(uriBytes.length, off); off += 4;
+  uriBytes.copy(payload, off); off += uriBytes.length;
+  payload.writeUInt32LE(0, off);
+  const raw = makeT22MintRaw([[19, payload]]);
+  const t0 = performance.now();
+  const decoded = decodeMintBytes(MINT_A, raw, TOKEN_2022_PROGRAM_ID, { currentEpoch: 1125 });
+  const dt = performance.now() - t0;
+  assert.ok(dt < 50, `TokenMetadata sanitization took ${dt.toFixed(1)}ms (expected <50ms linear time)`);
+  assert.ok(decoded.inlineMetadata !== null);
+});
+

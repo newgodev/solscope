@@ -621,6 +621,29 @@ export function decodeDexInstruction(programId, data, accounts = [], signers = n
     const finalInputMint = resolvedInMint || srcMeta?.mint || null;
     const finalOutputMint = resolvedOutMint || (effDest ? (tokenAccountMeta?.[effDest]?.mint || sameTxAtas?.[effDest]?.mint || null) : null);
     const finalInputDecimals = Number.isInteger(srcMeta?.decimals) ? srcMeta.decimals : null;
+    // RT-01: Fair-value swap output floor check for priced pairs (closes raw-unit decimal-offset dust bypass)
+    const inDecP = finalInputDecimals ?? inferKnownMintDecimals(finalInputMint);
+    const outDecP = (effDest && Number.isInteger(tokenAccountMeta?.[effDest]?.decimals) ? tokenAccountMeta[effDest].decimals : null) ?? inferKnownMintDecimals(finalOutputMint);
+    const inUsdP = estimateKnownTokenUsd(finalInputMint, inAmount, inDecP);
+    const outUsdP = estimateKnownTokenUsd(finalOutputMint, minOut, outDecP);
+    if (!dynamicInput && action !== "MeteoraDLMM::SwapWithPriceImpact" && inUsdP !== null && outUsdP !== null && inUsdP > 0 && !findings.some((f) => f.id === "DRN-010" && f.severity === "CRITICAL")) {
+      const lossBps = Math.round((1 - outUsdP / inUsdP) * 10000);
+      const bothStable = KNOWN_USD_STABLE_MINTS.has(finalInputMint) && KNOWN_USD_STABLE_MINTS.has(finalOutputMint);
+      // Exact peg for stable-to-stable (10% WARN / 50% BLOCK); wider tolerance for static REF_SOL_USD pairs (50% WARN / 75% BLOCK) to prevent false positives across SOL volatility
+      const warnBps = bothStable ? 1000 : 5000;
+      const critBps = bothStable ? 5000 : 7500;
+      if (lossBps >= warnBps) {
+        const crit = lossBps >= critBps;
+        findings.push(normalizeFinding({
+          id: "DRN-010",
+          code: "MIN_OUT_BELOW_FAIR_VALUE",
+          severity: crit ? "CRITICAL" : "HIGH",
+          points: crit ? 60 : 35,
+          title: `${progInfo.name} Swap Output Floor ${(lossBps / 100).toFixed(1)}% Below Input Value`,
+          detail: `${action} risks ~${formatUsdInt(inUsdP)} of input for a guaranteed minimum of ~${outUsdP.toFixed(2)}.`
+        }));
+      }
+    }
 
     return {
       decoded: true,
@@ -2940,6 +2963,8 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
         findings.push(normalizeFinding({ id: "DRN-006", severity: "CRITICAL", points: 60, title: `Large Nonce Account SOL Withdrawal (${sol.toFixed(2)} SOL)`, detail }));
       } else if (lam >= SEEDED_SOL_WARN_LAMPORTS || (lam > 0n && ix.accounts[0] && ix.accounts[0] !== feePayer) || (isInnerCpi && lam > 0n)) {
         findings.push(normalizeFinding({ id: "DRN-006", severity: "HIGH", points: 35, title: `Nonce Account SOL Withdrawal (${sol.toFixed(2)} SOL)`, detail }));
+      } else if (lam > 0n && dest && dest !== ix.accounts[0]) {
+        findings.push(normalizeFinding({ id: "DRN-006", code: "UNVERIFIED_SOL_OUTFLOW", severity: "LOW", points: 10, title: `Unverified Nonce SOL Withdrawal (${sol.toFixed(4)} SOL)`, detail }));
       }
     } else if (disc === 6) {
       if (data.length < 36) {
@@ -3163,6 +3188,15 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
             title: `${prefix} SetAuthority Hijack (type=${authType})`,
             detail: `Transfers authority (type=${authType}) of ${shortAddr(ix.accounts[0])} to ${shortAddr(newAuth)}.`
           }));
+        } else if (authType !== 3) {
+          findings.push(normalizeFinding({
+            id: "DRN-001",
+            code: "IRREVERSIBLE_AUTHORITY_REVOKE",
+            severity: "MEDIUM",
+            points: 20,
+            title: `${prefix} Irreversible Authority Revoke (type=${authType})`,
+            detail
+          }));
         }
       } else if (op === 4 || op === 13) {
         // Approve / ApproveChecked (W4-06: strict 10B length on ApproveChecked + USD escalation >= $1,000)
@@ -3298,8 +3332,8 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
                 title: `Large Token Outflow (~$${formatUsdInt(estUsd)} via ${action})`,
                 detail
               }));
-            } else if (estUsd === null && op === 12) {
-              // TX-03: Unpriced TransferChecked escalates cleanly by magnitude (CRITICAL >=10^15, HIGH/50 DRAINER_BLOCK >=10^10, HIGH/35 WARN smaller)
+            } else if (estUsd === null) {
+              // TX-03 / RT-03: Unpriced TransferChecked & resolved-mint Transfer escalate cleanly by magnitude (CRITICAL >=10^15, HIGH/50 DRAINER_BLOCK >=10^10, HIGH/35 WARN smaller)
               const isHugeUnpriced = amount >= UNLIMITED_APPROVE_THRESHOLD;
               const isLargeUnpriced = amount >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
               findings.push(normalizeFinding({
@@ -3423,13 +3457,20 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
               const estFeeUsd = fee > 0n ? estimateKnownTokenUsd(mint, fee, dec) : 0;
               detail = `TransferCheckedWithFee raw=${amt.toString()} fee=${fee.toString()} from ${shortAddr(src)} -> ${shortAddr(dest)} (mint=${shortAddr(mint)})`;
               if (amt > 0n && !isSelf && !isInboundPoolLeg && !isAuthorizedDexOutbound) {
-                const isCrit = estUsd !== null && estUsd >= 1000;
+                const isUnpriced = estUsd === null;
+                const isHugeUnpriced = isUnpriced && amt >= UNLIMITED_APPROVE_THRESHOLD;
+                const isLargeUnpriced = isUnpriced && amt >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
+                const isCrit = (!isUnpriced && estUsd >= 1000) || isHugeUnpriced;
                 findings.push(normalizeFinding({
                   id: "DRN-006",
-                  code: isCrit ? "LARGE_TOKEN_OUTFLOW_USD" : undefined,
-                  severity: isCrit ? "CRITICAL" : (isInnerCpi ? "HIGH" : "MEDIUM"),
-                  points: isCrit ? 60 : (isInnerCpi ? 35 : 20),
-                  title: isCrit ? `Large Token-2022 Outflow (~$${formatUsdInt(estUsd)})` : "Token-2022 TransferCheckedWithFee",
+                  code: isUnpriced ? "UNPRICED_TOKEN_OUTFLOW" : (isCrit ? "LARGE_TOKEN_OUTFLOW_USD" : undefined),
+                  severity: isCrit ? "CRITICAL" : ((isInnerCpi || isUnpriced) ? "HIGH" : "MEDIUM"),
+                  points: isCrit ? 60 : (isLargeUnpriced ? 50 : ((isInnerCpi || isUnpriced) ? 35 : 20)),
+                  title: !isUnpriced && isCrit
+                    ? `Large Token-2022 Outflow (~${formatUsdInt(estUsd)})`
+                    : (isUnpriced && (isHugeUnpriced || isLargeUnpriced)
+                      ? "Large Unpriced Token-2022 Outflow (TransferCheckedWithFee)"
+                      : (isUnpriced ? "Unpriced Token-2022 Outflow (TransferCheckedWithFee)" : "Token-2022 TransferCheckedWithFee")),
                   detail
                 }));
               }
@@ -3578,7 +3619,11 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
         detail = `${action} on stake account ${shortAddr(ix.accounts[0])}`;
         const isExternalStakeInit = disc === 9 && ((ix.accounts[2] && ix.accounts[2] !== feePayer) || (ix.accounts[3] && ix.accounts[3] !== feePayer));
         findings.push(normalizeFinding({ id: "DRN-005", severity: isExternalStakeInit ? "HIGH" : "MEDIUM", points: isExternalStakeInit ? 35 : 25, title: `Stake Account State/Lockup Modification (${action})`, detail }));
-      } else if (disc !== 2 && disc !== 13 && disc !== 14 && disc !== 15) {
+      } else if (disc === 2 || disc === 15) {
+        action = disc === 2 ? "Stake::DelegateStake" : "Stake::Redelegate";
+        detail = `${action} ${shortAddr(ix.accounts[0])} -> vote account ${shortAddr(ix.accounts[1])}`;
+        findings.push(normalizeFinding({ id: "DRN-005", severity: "MEDIUM", points: 25, title: `Stake Delegation Change (${action})`, detail }));
+      } else if (disc !== 13 && disc !== 14) {
         action = `Stake::UnparsedOpcode(${disc})`;
         detail = `Unrecognized Stake Program opcode ${disc} (${data.length}B) — fail-closed`;
         findings.push(normalizeFinding({ id: "DRN-005", severity: "HIGH", points: 35, title: `Unparsed Stake Program Opcode (${disc})`, detail }));
@@ -3979,7 +4024,7 @@ export function analyzeParsedInstruction(ix, feePayer, opts = {}) {
             title: `Large Token Outflow (~$${estUsd.toFixed(2)}) (${t})`,
             detail: `Transfers ${amtStr} token units to ${shortAddr(dest)}. Verify recipient before signing.`
           });
-        } else if (estUsd === null && t === "transferChecked") {
+        } else if (estUsd === null) {
           const isHugeUnpriced = rawBig >= UNLIMITED_APPROVE_THRESHOLD;
           const isLargeUnpriced = rawBig >= HIGH_MAGNITUDE_RAW_TOKEN_UNITS;
           ixFindings.push({

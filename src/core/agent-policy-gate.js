@@ -2496,9 +2496,7 @@ export function createSessionReservationManager(initialSession = {}, managerOpts
         }
         const r = pending.get(reservationId);
         if (!r) throw new AgentPolicyInputError(`Unknown or expired reservation "${safeValStr(reservationId)}"`);
-        if (isPlainObj(state) && state.killSwitchActive === true) {
-          throw new AgentPolicyInputError("Emergency kill switch is active — cannot commit reservation");
-        }
+        // RT-02: Committing records budget spend for an already-authorized in-flight tx (kill switch blocks NEW reservations only; applyGateToSession preserves killSwitchActive)
         const commitWallMs = clockFn();
         const commitIso = useTrustedClock ? new Date(commitWallMs).toISOString() : (nowIso !== undefined && nowIso !== null ? nowIso : r.nowIso);
         const commitUtcDay = parseTodayUtcFromIso(commitIso);
