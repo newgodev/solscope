@@ -119,9 +119,9 @@ During deep review of the independent audit transcripts, five additional subtle 
 
 ---
 
-## 6B. Post-v2.3.2 External Red-Team Audit Remediation (`EXT-01..05`, `2026-12-28`)
+## 6B. Post-v2.3.2 External Red-Team Audit Remediation (`EXT-01..06`, `2026-12-28`)
 
-An independent pre-submission red-team pass audited the 7 core security modules with executable PoCs and surfaced **5 concrete findings** (`1 CRITICAL`, `1 HIGH`, `3 MEDIUM`). All 5 were verified against the live codebase, hardened beyond the draft diff (adding volatility-safe fair-value bands and `jsonParsed` RPC parity), rebuilt into `docs/live-core.js` + Chrome MV3, and locked with permanent regression tests (`test/v232.test.js` tests `46..50` -> **`705 / 705 PASS`**):
+An independent two-round pre-submission red-team pass audited the core security modules with executable PoCs and surfaced **6 concrete findings** (`1 CRITICAL`, `2 HIGH`, `3 MEDIUM`). All 6 were verified against the live codebase, hardened beyond the draft diff (adding volatility-safe fair-value bands, `jsonParsed` RPC parity, and fail-closed LP supply validation), rebuilt into `docs/live-core.js` + Chrome MV3, and locked with permanent regression tests (`test/v232.test.js` tests `46..51` -> **`706 / 706 PASS`**):
 
 | ID | Severity | Area | Root Cause | Hardened Fix | Regression Test |
 |---|---|---|---|---|---|
@@ -130,6 +130,7 @@ An independent pre-submission red-team pass audited the 7 core security modules 
 | **EXT-03** | **MEDIUM** | Unpriced Outflow Parity (`tx-firewall.js`) | Unpriced magnitude escalation (`1e18` -> `CRITICAL 60`) applied only to `TransferChecked` (`op=12`), leaving `TransferCheckedWithFee` (`op=26/1`), resolved `Transfer` (`op=3`), and `jsonParsed` RPC transfers at `WARN/20`. | Unified unpriced escalation across compiled `op=3`, `op=12`, `op=26/1` (removing `~$0` title artifact), and `analyzeParsedInstruction()`. | `test/v232.test.js` (`EXT-03`) |
 | **EXT-04** | **MEDIUM** | State-Changing Instructions (`tx-firewall.js`) | `Stake::DelegateStake`/`Redelegate`, irreversible `SetAuthority(optTag=0)` mint/freeze revokes, and sub-threshold external `WithdrawNonceAccount` returned `SAFE`. | Added explicit `DRN-005` (`MEDIUM 25`), `DRN-001 IRREVERSIBLE_AUTHORITY_REVOKE` (`MEDIUM 20`), and `DRN-006 UNVERIFIED_SOL_OUTFLOW` (`LOW 10`) findings. | `test/v232.test.js` (`EXT-04`) |
 | **EXT-05** | **MEDIUM** | Metadata Regex DoS (`mint-decoder.js`) | Unbounded `[^>]*>` in `META_PROMPT_INJ_RE` exhibited quadratic backtracking on unclosed `<user` repetitions before truncation. | Bounded pre-regex input slice `Math.max(256, max * 8)` and quantifier `[^>]{0,256}>` for strictly linear `O(n)` sanitization (`<5 ms`). | `test/v232.test.js` (`EXT-05`) |
+| **EXT-06** | **HIGH** | LP Supply Fail-Open (`lp-verifier.js`) | Negative/malformed (`"-100"`, `"not-a-num"`), missing (`null`), or low-TVL zero `lpSupplyRaw` paired with positive `lpMaxSupplyRaw` fell through to `burned = maxSupply` (`100% burned`, `riskDelta: 0`). | Fail-closed to `status: "unknown"` (`burnedPct: 0`, `securedPct: 0`) whenever `lpSupplyRaw` is malformed or `effectiveCurrent === 0n` outside the active-pool (`>= $1,000` TVL) SPL Token::Burn gate. | `test/v232.test.js` (`EXT-06`) |
 
 ---
 

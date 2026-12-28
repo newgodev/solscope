@@ -16,7 +16,7 @@
 - **Measured Baseline (`v2.3.1` -> `v2.3.2`):**
   - `v2.3.1` baseline suite: **655 / 655 PASS** (`0 fail`, `0 skipped`) measured at `25.3s–27.4s` on Windows 11 / Node `v22.20.0`.
   - `v2.3.2` adds `45` dedicated regression and planted-trap positive-control tests in `test/v232.test.js` covering every finding documented in [SECURITY_FIXES.md](SECURITY_FIXES.md).
-  - **`v2.3.2` total:** **`705 / 705 PASS`** (`0 fail`, `0 skipped`) on Node `>=20` (`655` retained + `50` new in `test/v232.test.js`, including 5 independent pre-submission red-team PoC regressions `EXT-01..05`), plus `npm run verify:truth` (`49 / 49 PASS`).
+  - **`v2.3.2` total:** **`706 / 706 PASS`** (`0 fail`, `0 skipped`) on Node `>=20` (`655` retained + `51` new in `test/v232.test.js`, including 6 independent pre-submission red-team PoC regressions `EXT-01..06`), plus `npm run verify:truth` (`49 / 49 PASS`).
   - Single-source core parity (`node scripts/build-live-core.mjs --check`): `CHECK_CORE_OK`, byte-identical SHA-256 across `docs/live-core.js` and `extensions/solscope-chrome/lib/live-core.js`.
 - **Independent Wire Fuzzing (Executed in `v2.3.1` Audit & Preserved in `v2.3.2`):**
   - `16,000` randomized Legacy/v0 transaction wires → **`0` false `SAFE` with outflow**.

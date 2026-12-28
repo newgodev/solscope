@@ -13,7 +13,7 @@ claude mcp add solscope -- npx -y solscope mcp   # 10-tool MCP server (npm: sols
 [![36s 3D Demo](https://img.shields.io/badge/3D_Demo-36s_1080p-111318?style=for-the-badge)](https://solanasolscope.com/demo.mp4)
 [![Live Walkthrough](https://img.shields.io/badge/Live_Walkthrough-60s_Real_Clicks-1D4ED8?style=for-the-badge)](https://solanasolscope.com/walkthrough.mp4)
 [![Pitch Deck](https://img.shields.io/badge/Pitch_Deck-6_Slides_PDF-334155?style=for-the-badge)](https://solanasolscope.com/deck.pdf)
-[![Tests](https://img.shields.io/badge/Tests-705%2F705_PASS-15803D?style=for-the-badge)](#verification--security-hardening)
+[![Tests](https://img.shields.io/badge/Tests-706%2F706_PASS-15803D?style=for-the-badge)](#verification--security-hardening)
 [![Dependencies](https://img.shields.io/badge/npm_deps-0-111318?style=for-the-badge)](#architecture)
 
 Built for **Superteam Vietnam Build Station: Winter Challenge** (`Dec 2026 – Jan 2027`).
@@ -32,7 +32,7 @@ Built for **Superteam Vietnam Build Station: Winter Challenge** (`Dec 2026 – J
 
 > **90-Second Judge Verification — see [JUDGE.md](JUDGE.md):**
 > 1. Open **[solanasolscope.com/?tour=judge](https://solanasolscope.com/?tour=judge)** (zero signup, zero wallet connect) to inspect live Mainnet Token-2022 mints, pre-sign wire firewall replay (`12/12`), CSV Sybil audit, and SHA-256 `auditBundle`.
-> 2. Or run immediately with zero `npm install`: `npx -y solscope WHOOPZEE` or `git clone https://github.com/newgodev/solscope && cd solscope && npm test` (**705 / 705 PASS** on Node >=20, plus `npm run verify:truth`).
+> 2. Or run immediately with zero `npm install`: `npx -y solscope WHOOPZEE` or `git clone https://github.com/newgodev/solscope && cd solscope && npm test` (**706 / 706 PASS** on Node >=20, plus `npm run verify:truth`).
 
 > **Self-Audit & v2.3.2 Hardening Disclosure:**
 > Before shipping `v2.3.2`, we ran an independent read-only adversarial audit against our own repository and published every finding openly in **[SECURITY_FIXES.md](SECURITY_FIXES.md)** (47 findings + 5 raw telemetry/decoder catches). That audit caught real defects we fixed and locked in `test/v232.test.js`: failed LP probes encoding `"unknown"` as zero (`LP-01`), live RPC scans overwritten by stale captures (`LP-02`), Streamflow cancelability (`LP-03`), 2-hop relay-master cabal clusters (`LP-05`), bare boolean custody bypasses (`LP-06`/`LP-07`), Birdeye wash-bot escalation (`LP-08`), `TokenMetadata.updateAuthority` & `MetadataPointer` blind spots (`TR-01`/`TR-02`), unpinned `jupSOL`/`INF` authorities (`TR-04`), dropped `verifyProgramDataPda` option (`TR-05`), `evaluateAndReserve` dropping `rawTxBase64` binding (`TX-01`), forward clock-jump daily-cap reset (`TX-02`), large plain drains exiting 0 (`TX-03`), Raydium AMM v4 V2 swap tags 16/17 (`TX-04`), split-SOL cumulative outflow (`TX-10`), and cross-tab Chrome MV3 races (`SF-02`). Reproducible 12-mint and MCP benchmarks are documented in **[BENCHMARKS.md](BENCHMARKS.md)**; engineering history is in **[docs/ENGINEERING_LOG.md](docs/ENGINEERING_LOG.md)**, **[About](https://solanasolscope.com/about.html)**, and **[Press & Registry](https://solanasolscope.com/press.html)**.
@@ -129,7 +129,7 @@ For **Manus, Cursor, Windsurf, Claude Desktop, or Codex** (`stdio`):
 git clone https://github.com/newgodev/solscope
 cd solscope
 
-# 1. Run all 705 automated unit, parity, security regression, MCP, firewall & release-truth tests
+# 1. Run all 706 automated unit, parity, security regression, MCP, firewall & release-truth tests
 npm test
 npm run verify:truth
 
@@ -207,10 +207,10 @@ Drop this into your MCP client config (zero `npm install` needed; replace `<ABSO
 
 ## Verification & Security Hardening
 
-- **Chrome Web Store Release Status (`idfmdafgdnbmnagbhghlmehmkilnifpp`):** Publicly live on Chrome Web Store. While Google completes review of the `v2.3.2` store package (which adds the enhanced unlisted-recipient native-SOL preflight detector and `EXT-01..05` hardening), the store serves `v2.2.0` and the exact `v2.3.2` extension build is available locally via `extensions/solscope-chrome/` or `solscope-chrome-v2.3.2.zip` on GitHub Releases.
+- **Chrome Web Store Release Status (`idfmdafgdnbmnagbhghlmehmkilnifpp`):** Publicly live on Chrome Web Store. While Google completes review of the `v2.3.2` store package (which adds the enhanced unlisted-recipient native-SOL preflight detector and `EXT-01..06` hardening), the store serves `v2.2.0` and the exact `v2.3.2` extension build is available locally via `extensions/solscope-chrome/` or `solscope-chrome-v2.3.2.zip` on GitHub Releases.
 
 - **Full `v2.3.2` Hardening Ledger ([SECURITY_FIXES.md](SECURITY_FIXES.md)):** Every finding from our independent red-team audit of `v2.3.1` (`LP-01..10`, `TR-01..09`, `TX-01..10`, `SF-01..09`, `REL-01..09`, plus 5 raw-telemetry/decoder hardening items) is fixed, verified against live PoCs, and locked by regression tests.
-- **705 / 705 automated deterministic tests passing** (`npm test`, covering `test/unit.test.js` through 155-test `test/v200.test.js`, 18-test `test/v230.test.js`, 35-test `test/v231.test.js`, and 50-test `test/v232.test.js` including `EXT-01..05` independent red-team PoC regressions, with built-in 3-way Node/Browser/MV3 parity and automated `scripts/release-truth.mjs` checks).
+- **706 / 706 automated deterministic tests passing** (`npm test`, covering `test/unit.test.js` through 155-test `test/v200.test.js`, 18-test `test/v230.test.js`, 35-test `test/v231.test.js`, and 51-test `test/v232.test.js` including `EXT-01..06` independent red-team PoC regressions, with built-in 3-way Node/Browser/MV3 parity and automated `scripts/release-truth.mjs` checks).
 - **Zero-Dependency Chrome / Brave Extension MV3 (`extensions/solscope-chrome/`):** Minimal `["sidePanel"]` permission, tab-scoped `(tabId, requestSeq)` isolation, toolbar verdict badge (`BLK`/`LIM`/`OK`), zero `innerHTML`/`eval` sinks, and single-URL decoy address filtering.
 - **Local HTTP server hardening (`src/server.js`):** Serves `/live/` (`docs/` `v2.3.2` static firewall via explicit filename allowlist including `/about.html`, `/press.html`, `/robots.txt`, `/sitemap.xml`, `/.well-known/security.txt`, and `/fonts/*.woff2`), `/api/audit-bundle`, and `/`, with strict CSP (`script-src 'self'`), `X-Frame-Options: DENY`, SSRF blocking (`400`), streaming JSON body caps (`413`), and zero unsafe DOM sinks.
 - **Advisory Policy Transparency:** `evaluateLazorKitGuard()` and `evaluateAgentPolicyGate()` emit `advisoryOnly: true`, `integrityMode`, and deterministic SHA-256 `policyDigest` values rather than claiming unexecuted on-chain wallet signing. `advisoryOnly: true` does not weaken detection (`allowSign: false` is a deterministic gate output and CLI exits `2`); it clarifies that SolScope cannot stop a rogue signer that skips calling the gate — on-chain enforcement is LazorKit's (v1 slot caps; v2 D13 `3037`/`3038`).

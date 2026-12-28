@@ -3,10 +3,10 @@
 // Classic-script compatible on purpose: executed inside Node vm.runInNewContext by test & fuzz suites.
 
 // === BEGIN GENERATED SOLSCOPE LIVE-CORE ===
-// AUTO-GENERATED from src/core/*.js (SHA-256: edce7bdba8b46093011639721c21cb5404ed0f9f5ff33d50ca7ea6ee58f3ebda) — DO NOT HAND-EDIT.
+// AUTO-GENERATED from src/core/*.js (SHA-256: 85d62ab2d9f9698e44737d9b281e2b425d603a1a41a20c96846ad1c4b6a9b7d9) — DO NOT HAND-EDIT.
 // Uses globalThis.SolScopeCore when docs/live-core.js is loaded, else self-heals identically in isolated VM sandboxes.
 var __SOLSCOPE_CORE__ =
-  (typeof globalThis !== "undefined" && globalThis && globalThis.SolScopeCore && globalThis.SolScopeCore.__CORE_SOURCE_SHA256__ === "edce7bdba8b46093011639721c21cb5404ed0f9f5ff33d50ca7ea6ee58f3ebda")
+  (typeof globalThis !== "undefined" && globalThis && globalThis.SolScopeCore && globalThis.SolScopeCore.__CORE_SOURCE_SHA256__ === "85d62ab2d9f9698e44737d9b281e2b425d603a1a41a20c96846ad1c4b6a9b7d9")
     ? globalThis.SolScopeCore
     : (function () {
         "use strict";
@@ -4195,7 +4195,8 @@ const evaluateLpSafety = ({
     unlockedByOwner.set(ownerKey, (unlockedByOwner.get(ownerKey) || 0n) + amt);
   }
 
-  if ((parsedCurrent === null || parsedCurrent === 0n) && (parsedMax === null || parsedMax === 0n)) {
+  // EXT-06: Missing, malformed/negative, or unverified zero lpSupplyRaw must NEVER fabricate 100% burned from lpMaxSupplyRaw (valid active-pool SPL burns already returned above).
+  if (parsedCurrent === null || parsedCurrent === 0n) {
     return {
       status: "unknown",
       poolArchitecture: "unknown",
@@ -4220,8 +4221,8 @@ const evaluateLpSafety = ({
 
   // v2.3.1 EX09: When live circulating LP > 0, never count historical peak (maxSupply - currentSupply) withdrawals as burned!
   const effectiveCurrent = currentSupply > observedSupply ? currentSupply : observedSupply;
-  const denomSupply = effectiveCurrent > 0n ? effectiveCurrent : maxSupply;
-  let burned = effectiveCurrent > 0n ? incineratorBurned : maxSupply;
+  const denomSupply = effectiveCurrent;
+  let burned = incineratorBurned;
   if (burned > denomSupply) burned = denomSupply;
   const securedRaw = burned + locked > denomSupply ? denomSupply : (burned + locked);
   const burnedPct = floorPct(burned, denomSupply);
@@ -19209,7 +19210,7 @@ __exports.runJudgeReplayCore = runJudgeReplayCore;
   __mergeExports("./agent-policy-gate.js", __require("./agent-policy-gate.js"));
   __mergeExports("./replay-core.js", __require("./replay-core.js"));
   __mergeExports("./browser-compat.js", __require("./browser-compat.js"));
-  __api.__CORE_SOURCE_SHA256__ = "edce7bdba8b46093011639721c21cb5404ed0f9f5ff33d50ca7ea6ee58f3ebda";
+  __api.__CORE_SOURCE_SHA256__ = "85d62ab2d9f9698e44737d9b281e2b425d603a1a41a20c96846ad1c4b6a9b7d9";
   return Object.freeze(__api);
 }
         return __createSolScopeCore();

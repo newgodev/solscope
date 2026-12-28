@@ -799,7 +799,8 @@ export const evaluateLpSafety = ({
     unlockedByOwner.set(ownerKey, (unlockedByOwner.get(ownerKey) || 0n) + amt);
   }
 
-  if ((parsedCurrent === null || parsedCurrent === 0n) && (parsedMax === null || parsedMax === 0n)) {
+  // EXT-06: Missing, malformed/negative, or unverified zero lpSupplyRaw must NEVER fabricate 100% burned from lpMaxSupplyRaw (valid active-pool SPL burns already returned above).
+  if (parsedCurrent === null || parsedCurrent === 0n) {
     return {
       status: "unknown",
       poolArchitecture: "unknown",
@@ -824,8 +825,8 @@ export const evaluateLpSafety = ({
 
   // v2.3.1 EX09: When live circulating LP > 0, never count historical peak (maxSupply - currentSupply) withdrawals as burned!
   const effectiveCurrent = currentSupply > observedSupply ? currentSupply : observedSupply;
-  const denomSupply = effectiveCurrent > 0n ? effectiveCurrent : maxSupply;
-  let burned = effectiveCurrent > 0n ? incineratorBurned : maxSupply;
+  const denomSupply = effectiveCurrent;
+  let burned = incineratorBurned;
   if (burned > denomSupply) burned = denomSupply;
   const securedRaw = burned + locked > denomSupply ? denomSupply : (burned + locked);
   const burnedPct = floorPct(burned, denomSupply);

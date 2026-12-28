@@ -1281,4 +1281,22 @@ test("v2.3.2 [50/50] EXT-05 [MEDIUM]: Adversarial repeated '<user' TokenMetadata
   assert.ok(dt < 50, `TokenMetadata sanitization took ${dt.toFixed(1)}ms (expected <50ms linear time)`);
   assert.ok(decoded.inlineMetadata !== null);
 });
-
+test("v2.3.2 [51/51] EXT-06: Malformed/negative/missing/low-TVL lpSupplyRaw NEVER fabricates 100% burned from lpMaxSupplyRaw", () => {
+  for (const badInput of [
+    { lpSupplyRaw: "-100", lpMaxSupplyRaw: "1000" },
+    { lpSupplyRaw: "not-a-num", lpMaxSupplyRaw: "1000" },
+    { lpSupplyRaw: null, lpMaxSupplyRaw: "1000" },
+    { lpSupplyRaw: "0", lpMaxSupplyRaw: "1000" },
+    { lpSupplyRaw: "0", lpMaxSupplyRaw: "1000", poolLiquidityUsd: 999 },
+    { lpSupplyRaw: "-100", lpMaxSupplyRaw: "1000", largestLpAccounts: [{ owner: "1nc1nerator11111111111111111111111111111111", amountRaw: "1000" }] }
+  ]) {
+    const res = evaluateLpSafety(badInput);
+    assert.equal(res.status, "unknown", `Expected unknown for ${JSON.stringify(badInput)}, got ${res.status}`);
+    assert.equal(res.burnedPct, 0);
+    assert.equal(res.securedPct, 0);
+  }
+  // Clean SPL Token::Burn control (zero supply + active pool >= $1,000 TVL) stays burned
+  const cleanBurn = evaluateLpSafety({ lpSupplyRaw: "0", lpMaxSupplyRaw: "1000", poolLiquidityUsd: 5000 });
+  assert.equal(cleanBurn.status, "burned");
+  assert.equal(cleanBurn.burnedPct, 100);
+});
