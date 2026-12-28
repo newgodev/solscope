@@ -1,6 +1,11 @@
 # SolScope v2.3.2 — Solana Token & Transaction Preflight
 
-SolScope decodes raw Solana Token-2022 account bytes, holder funding clusters, exit liquidity, and pre-sign Legacy/v0 transaction wires before you swap or sign. It runs locally with zero runtime npm dependencies, zero API keys required, and zero wallet connection across the web app, Chrome Side Panel, CLI, and 10-tool MCP server.
+**Cached token APIs miss live Token-2022 taxes and cannot inspect unsigned transactions.** SolScope reads raw Token-2022 TLV bytes and Legacy/v0 Solana transaction wires locally in `6–8ms` before you sign — with `0` runtime npm dependencies, `0` paid API keys, and `0` wallet connection.
+
+```bash
+npx -y solscope WHOOPZEE                         # Live mainnet Token-2022 300 bps check (zero clone)
+claude mcp add solscope -- npx -y solscope mcp   # 10-tool MCP server (npm: solscope@2.3.2 | Official MCP Registry)
+```
 
 [![Live App](https://img.shields.io/badge/Live_App-solanasolscope.com-111318?style=for-the-badge)](https://solanasolscope.com/)
 [![30s Judge Tour](https://img.shields.io/badge/30s_Judge_Tour-Interactive-1D4ED8?style=for-the-badge)](https://solanasolscope.com/?tour=judge)
@@ -25,10 +30,9 @@ Built for **Superteam Vietnam Build Station: Winter Challenge** (`Dec 2026 – J
 
 > **Honest latency trade-off:** RugCheck serves pre-indexed `/report/summary` in `206–243 ms`; SolScope runs fresh uncached public-RPC reads in `2,258–2,967 ms` (`<1s` on dedicated head-slot RPC) so active Token-2022 epoch changes are never read from a stale cache. Full method & UTC logs: **[BENCHMARKS.md](BENCHMARKS.md)** §6.
 
-> **Quick Judge Verification (30 seconds):**
+> **90-Second Judge Verification — see [JUDGE.md](JUDGE.md):**
 > 1. Open **[solanasolscope.com/?tour=judge](https://solanasolscope.com/?tour=judge)** (zero signup, zero wallet connect) to inspect live Mainnet Token-2022 mints, pre-sign wire firewall replay (`12/12`), CSV Sybil audit, and SHA-256 `auditBundle`.
-> 2. Or clone and verify locally with zero `npm install`: `git clone https://github.com/newgodev/solscope && cd solscope && npm test` (**705 / 705 PASS** on Node >=20, plus `npm run verify:truth`).
-> 3. **Chrome Web Store (`idfmdafgdnbmnagbhghlmehmkilnifpp`):** Publicly live on Chrome Web Store; the currently served store build is `v2.2.0` while `v2.3.2` is **submitted and pending Google review**. Because `v2.2.0` predates the `LIVE-01` (`0.9 SOL` arbitrary transfer) fix, test `v2.3.2` locally via the attached archive (`solscope-chrome-v2.3.2.zip` on GitHub Releases or `extensions/solscope-chrome/`) until the store update approves.
+> 2. Or run immediately with zero `npm install`: `npx -y solscope WHOOPZEE` or `git clone https://github.com/newgodev/solscope && cd solscope && npm test` (**705 / 705 PASS** on Node >=20, plus `npm run verify:truth`).
 
 > **Self-Audit & v2.3.2 Hardening Disclosure:**
 > Before shipping `v2.3.2`, we ran an independent read-only adversarial audit against our own repository and published every finding openly in **[SECURITY_FIXES.md](SECURITY_FIXES.md)** (47 findings + 5 raw telemetry/decoder catches). That audit caught real defects we fixed and locked in `test/v232.test.js`: failed LP probes encoding `"unknown"` as zero (`LP-01`), live RPC scans overwritten by stale captures (`LP-02`), Streamflow cancelability (`LP-03`), 2-hop relay-master cabal clusters (`LP-05`), bare boolean custody bypasses (`LP-06`/`LP-07`), Birdeye wash-bot escalation (`LP-08`), `TokenMetadata.updateAuthority` & `MetadataPointer` blind spots (`TR-01`/`TR-02`), unpinned `jupSOL`/`INF` authorities (`TR-04`), dropped `verifyProgramDataPda` option (`TR-05`), `evaluateAndReserve` dropping `rawTxBase64` binding (`TX-01`), forward clock-jump daily-cap reset (`TX-02`), large plain drains exiting 0 (`TX-03`), Raydium AMM v4 V2 swap tags 16/17 (`TX-04`), split-SOL cumulative outflow (`TX-10`), and cross-tab Chrome MV3 races (`SF-02`). Reproducible 12-mint and MCP benchmarks are documented in **[BENCHMARKS.md](BENCHMARKS.md)**; engineering history is in **[docs/ENGINEERING_LOG.md](docs/ENGINEERING_LOG.md)**, **[About](https://solanasolscope.com/about.html)**, and **[Press & Registry](https://solanasolscope.com/press.html)**.
@@ -202,6 +206,8 @@ Drop this into your MCP client config (zero `npm install` needed; replace `<ABSO
 ---
 
 ## Verification & Security Hardening
+
+- **Chrome Web Store Release Status (`idfmdafgdnbmnagbhghlmehmkilnifpp`):** Publicly live on Chrome Web Store. While Google completes review of the `v2.3.2` store package (which adds the enhanced unlisted-recipient native-SOL preflight detector and `EXT-01..05` hardening), the store serves `v2.2.0` and the exact `v2.3.2` extension build is available locally via `extensions/solscope-chrome/` or `solscope-chrome-v2.3.2.zip` on GitHub Releases.
 
 - **Full `v2.3.2` Hardening Ledger ([SECURITY_FIXES.md](SECURITY_FIXES.md)):** Every finding from our independent red-team audit of `v2.3.1` (`LP-01..10`, `TR-01..09`, `TX-01..10`, `SF-01..09`, `REL-01..09`, plus 5 raw-telemetry/decoder hardening items) is fixed, verified against live PoCs, and locked by regression tests.
 - **705 / 705 automated deterministic tests passing** (`npm test`, covering `test/unit.test.js` through 155-test `test/v200.test.js`, 18-test `test/v230.test.js`, 35-test `test/v231.test.js`, and 50-test `test/v232.test.js` including `EXT-01..05` independent red-team PoC regressions, with built-in 3-way Node/Browser/MV3 parity and automated `scripts/release-truth.mjs` checks).
