@@ -207,7 +207,7 @@ Drop this into your MCP client config (zero `npm install` needed; replace `<ABSO
 
 ## Verification & Security Hardening
 
-- **Chrome Web Store Release Status (`idfmdafgdnbmnagbhghlmehmkilnifpp`):** Publicly live on Chrome Web Store. While Google completes review of the `v2.3.2` store package (which adds the enhanced unlisted-recipient native-SOL preflight detector and `EXT-01..07` hardening), the store serves `v2.2.0` and the exact `v2.3.2` extension build is available locally via `extensions/solscope-chrome/` or `solscope-chrome-v2.3.2.zip` on GitHub Releases.
+- **Chrome Web Store (`idfmdafgdnbmnagbhghlmehmkilnifpp`):** **Approved and live at `v2.3.2`** (verified `2026-12-28`, `263 KiB`, native MV3 Side Panel with `LIVE-01` fixed; latest `EXT-01..07` red-team hardening is live on `main` and `solanasolscope.com` and packaged in `extensions/solscope-chrome/`).
 
 - **Full `v2.3.2` Hardening Ledger ([SECURITY_FIXES.md](SECURITY_FIXES.md)):** Every finding from our independent red-team audit of `v2.3.1` (`LP-01..10`, `TR-01..09`, `TX-01..10`, `SF-01..09`, `REL-01..09`, plus 5 raw-telemetry/decoder hardening items) is fixed, verified against live PoCs, and locked by regression tests.
 - **707 / 707 automated deterministic tests passing** (`npm test`, covering `test/unit.test.js` through 155-test `test/v200.test.js`, 18-test `test/v230.test.js`, 35-test `test/v231.test.js`, and 52-test `test/v232.test.js` including `EXT-01..07` independent red-team PoC regressions, with built-in 3-way Node/Browser/MV3 parity and automated `scripts/release-truth.mjs` checks).
