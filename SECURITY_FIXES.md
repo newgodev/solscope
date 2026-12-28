@@ -119,9 +119,9 @@ During deep review of the independent audit transcripts, five additional subtle 
 
 ---
 
-## 6B. Post-v2.3.2 External Red-Team Audit Remediation (`EXT-01..06`, `2026-12-28`)
+## 6B. Post-v2.3.2 External Red-Team Audit Remediation (`EXT-01..07`, `2026-12-28`)
 
-An independent two-round pre-submission red-team pass audited the core security modules with executable PoCs and surfaced **6 concrete findings** (`1 CRITICAL`, `2 HIGH`, `3 MEDIUM`). All 6 were verified against the live codebase, hardened beyond the draft diff (adding volatility-safe fair-value bands, `jsonParsed` RPC parity, and fail-closed LP supply validation), rebuilt into `docs/live-core.js` + Chrome MV3, and locked with permanent regression tests (`test/v232.test.js` tests `46..51` -> **`706 / 706 PASS`**):
+An independent two-round pre-submission red-team pass audited the core security modules with executable PoCs and surfaced **7 concrete findings** (`1 CRITICAL`, `2 HIGH`, `4 MEDIUM`). All 7 were verified against the live codebase, hardened beyond the draft diff (adding volatility-safe fair-value bands, offline canonical-ATA priced-mint resolution, `jsonParsed` RPC parity, and fail-closed LP supply validation), rebuilt into `docs/live-core.js` + Chrome MV3, and locked with permanent regression tests (`test/v232.test.js` tests `46..52` -> **`707 / 707 PASS`**):
 
 | ID | Severity | Area | Root Cause | Hardened Fix | Regression Test |
 |---|---|---|---|---|---|
@@ -131,6 +131,7 @@ An independent two-round pre-submission red-team pass audited the core security 
 | **EXT-04** | **MEDIUM** | State-Changing Instructions (`tx-firewall.js`) | `Stake::DelegateStake`/`Redelegate`, irreversible `SetAuthority(optTag=0)` mint/freeze revokes, and sub-threshold external `WithdrawNonceAccount` returned `SAFE`. | Added explicit `DRN-005` (`MEDIUM 25`), `DRN-001 IRREVERSIBLE_AUTHORITY_REVOKE` (`MEDIUM 20`), and `DRN-006 UNVERIFIED_SOL_OUTFLOW` (`LOW 10`) findings. | `test/v232.test.js` (`EXT-04`) |
 | **EXT-05** | **MEDIUM** | Metadata Regex DoS (`mint-decoder.js`) | Unbounded `[^>]*>` in `META_PROMPT_INJ_RE` exhibited quadratic backtracking on unclosed `<user` repetitions before truncation. | Bounded pre-regex input slice `Math.max(256, max * 8)` and quantifier `[^>]{0,256}>` for strictly linear `O(n)` sanitization (`<5 ms`). | `test/v232.test.js` (`EXT-05`) |
 | **EXT-06** | **HIGH** | LP Supply Fail-Open (`lp-verifier.js`) | Negative/malformed (`"-100"`, `"not-a-num"`), missing (`null`), or low-TVL zero `lpSupplyRaw` paired with positive `lpMaxSupplyRaw` fell through to `burned = maxSupply` (`100% burned`, `riskDelta: 0`). | Fail-closed to `status: "unknown"` (`burnedPct: 0`, `securedPct: 0`) whenever `lpSupplyRaw` is malformed or `effectiveCurrent === 0n` outside the active-pool (`>= $1,000` TVL) SPL Token::Burn gate. | `test/v232.test.js` (`EXT-06`) |
+| **EXT-07** | **MEDIUM** | DEX Fair-Value Coverage (`tx-firewall.js`) | Meteora DLMM swaps (bidirectional `token_x_mint`/`token_y_mint`) and Jupiter v6 plain `route` (omitting `source_mint` on wire) left `finalInputMint`/`finalOutputMint` unresolved offline, skipping `DRN-010` `MIN_OUT_BELOW_FAIR_VALUE`. | Added zero-RPC cryptographic canonical-ATA PDA resolution (`isCanonicalAtaOf`) across candidate mint pairs and the 7 known priced mints (`WSOL` + stables) inside `checkDestAndEmit()`. | `test/v232.test.js` (`EXT-07`) |
 
 ---
 

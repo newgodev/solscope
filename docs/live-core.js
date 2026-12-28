@@ -1,6 +1,6 @@
 // GENERATED FILE — DO NOT HAND-EDIT.
 // Source: src/core/*.js | Generator: scripts/build-live-core.mjs
-// CORE_SOURCE_SHA256: 85d62ab2d9f9698e44737d9b281e2b425d603a1a41a20c96846ad1c4b6a9b7d9
+// CORE_SOURCE_SHA256: 3bf671eaea171c2f470ee1d56315ed48c5831efdf9a30ca2bb17b9931778c0d0
 (function (root) {
   "use strict";
 function __createSolScopeCore() {
@@ -10824,19 +10824,57 @@ function decodeDexInstruction(programId, data, accounts = [], signers = new Set(
       }));
     }
 
-    // Resolve inputMint / inputDecimals from tokenAccountMeta or sameTxAtas if missing on wire
+    // Resolve inputMint / inputDecimals from tokenAccountMeta or sameTxAtas if missing on wire (strictly preserves fail-closed null for policy gate)
     const srcMeta = sourceAccount ? (tokenAccountMeta?.[sourceAccount] || sameTxAtas?.[sourceAccount] || null) : null;
     const finalInputMint = resolvedInMint || srcMeta?.mint || null;
     const finalOutputMint = resolvedOutMint || (effDest ? (tokenAccountMeta?.[effDest]?.mint || sameTxAtas?.[effDest]?.mint || null) : null);
     const finalInputDecimals = Number.isInteger(srcMeta?.decimals) ? srcMeta.decimals : null;
-    // RT-01: Fair-value swap output floor check for priced pairs (closes raw-unit decimal-offset dust bypass)
-    const inDecP = finalInputDecimals ?? inferKnownMintDecimals(finalInputMint);
-    const outDecP = (effDest && Number.isInteger(tokenAccountMeta?.[effDest]?.decimals) ? tokenAccountMeta[effDest].decimals : null) ?? inferKnownMintDecimals(finalOutputMint);
-    const inUsdP = estimateKnownTokenUsd(finalInputMint, inAmount, inDecP);
-    const outUsdP = estimateKnownTokenUsd(finalOutputMint, minOut, outDecP);
+
+    // EXT-07: For DRN-010 fair-value floor ONLY, also resolve missing mints via zero-RPC canonical ATA PDA match (never weakens policy-gate fail-closed checks)
+    let fvInputMint = finalInputMint;
+    let fvOutputMint = finalOutputMint;
+    const ataCheckOwners = [];
+    if (effAuth) ataCheckOwners.push(effAuth);
+    if (feePayer && feePayer !== effAuth) ataCheckOwners.push(feePayer);
+    if (ataCheckOwners.length > 0) {
+      if ((!fvInputMint || !fvOutputMint) && Array.isArray(candidateOutputMints) && candidateOutputMints.length === 2 && candidateOutputMints[0] && candidateOutputMints[1] && candidateOutputMints[0] !== candidateOutputMints[1]) {
+        const [m0, m1] = candidateOutputMints;
+        for (const own of ataCheckOwners) {
+          if (!fvInputMint && sourceAccount) {
+            if (isCanonicalAtaOf(sourceAccount, own, m0)) { fvInputMint = m0; if (!fvOutputMint) fvOutputMint = m1; break; }
+            if (isCanonicalAtaOf(sourceAccount, own, m1)) { fvInputMint = m1; if (!fvOutputMint) fvOutputMint = m0; break; }
+          }
+          if (!fvOutputMint && effDest) {
+            if (isCanonicalAtaOf(effDest, own, m0)) { fvOutputMint = m0; if (!fvInputMint) fvInputMint = m1; break; }
+            if (isCanonicalAtaOf(effDest, own, m1)) { fvOutputMint = m1; if (!fvInputMint) fvInputMint = m0; break; }
+          }
+        }
+      }
+      if ((!fvInputMint && sourceAccount) || (!fvOutputMint && effDest)) {
+        const pricedMints = [WSOL_MINT_ADDR, ...KNOWN_USD_STABLE_MINTS];
+        for (const own of ataCheckOwners) {
+          if (!fvInputMint && sourceAccount) {
+            for (const pm of pricedMints) {
+              if (isCanonicalAtaOf(sourceAccount, own, pm)) { fvInputMint = pm; break; }
+            }
+          }
+          if (!fvOutputMint && effDest) {
+            for (const pm of pricedMints) {
+              if (isCanonicalAtaOf(effDest, own, pm)) { fvOutputMint = pm; break; }
+            }
+          }
+          if (fvInputMint && fvOutputMint) break;
+        }
+      }
+    }
+    // RT-01 + EXT-07: Fair-value swap output floor check for priced pairs (closes raw-unit decimal-offset dust bypass across all DEXes)
+    const inDecP = finalInputDecimals ?? inferKnownMintDecimals(fvInputMint);
+    const outDecP = (effDest && Number.isInteger(tokenAccountMeta?.[effDest]?.decimals) ? tokenAccountMeta[effDest].decimals : null) ?? inferKnownMintDecimals(fvOutputMint);
+    const inUsdP = estimateKnownTokenUsd(fvInputMint, inAmount, inDecP);
+    const outUsdP = estimateKnownTokenUsd(fvOutputMint, minOut, outDecP);
     if (!dynamicInput && action !== "MeteoraDLMM::SwapWithPriceImpact" && inUsdP !== null && outUsdP !== null && inUsdP > 0 && !findings.some((f) => f.id === "DRN-010" && f.severity === "CRITICAL")) {
       const lossBps = Math.round((1 - outUsdP / inUsdP) * 10000);
-      const bothStable = KNOWN_USD_STABLE_MINTS.has(finalInputMint) && KNOWN_USD_STABLE_MINTS.has(finalOutputMint);
+      const bothStable = KNOWN_USD_STABLE_MINTS.has(fvInputMint) && KNOWN_USD_STABLE_MINTS.has(fvOutputMint);
       // Exact peg for stable-to-stable (10% WARN / 50% BLOCK); wider tolerance for static REF_SOL_USD pairs (50% WARN / 75% BLOCK) to prevent false positives across SOL volatility
       const warnBps = bothStable ? 1000 : 5000;
       const critBps = bothStable ? 5000 : 7500;
@@ -19203,7 +19241,7 @@ __exports.runJudgeReplayCore = runJudgeReplayCore;
   __mergeExports("./agent-policy-gate.js", __require("./agent-policy-gate.js"));
   __mergeExports("./replay-core.js", __require("./replay-core.js"));
   __mergeExports("./browser-compat.js", __require("./browser-compat.js"));
-  __api.__CORE_SOURCE_SHA256__ = "85d62ab2d9f9698e44737d9b281e2b425d603a1a41a20c96846ad1c4b6a9b7d9";
+  __api.__CORE_SOURCE_SHA256__ = "3bf671eaea171c2f470ee1d56315ed48c5831efdf9a30ca2bb17b9931778c0d0";
   return Object.freeze(__api);
 }
   var core = __createSolScopeCore();

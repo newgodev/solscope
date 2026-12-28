@@ -1300,3 +1300,49 @@ test("v2.3.2 [51/51] EXT-06: Malformed/negative/missing/low-TVL lpSupplyRaw NEVE
   assert.equal(cleanBurn.status, "burned");
   assert.equal(cleanBurn.burnedPct, 100);
 });
+test("v2.3.2 [52/52] EXT-07: Offline canonical-ATA resolution triggers DRN-010 fair-value floor on Meteora DLMM & Jupiter plain route", async () => {
+  const { deriveAssociatedTokenAddress } = await import("../src/core/ed25519-curve.js");
+  const { analyzeCompiledInstruction } = await import("../src/core/tx-firewall.js");
+  const { createHash } = await import("node:crypto");
+  const disc = (name) => createHash("sha256").update("global:" + name).digest().subarray(0, 8);
+  const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
+  const PAYER = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const WSOL = "So11111111111111111111111111111111111111112";
+  const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+  const DLMM = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo";
+  const JUP6 = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+  const ataUsdc = deriveAssociatedTokenAddress(PAYER, USDC, TOKEN).address;
+  const ataWsol = deriveAssociatedTokenAddress(PAYER, WSOL, TOKEN).address;
+
+  // 1) Meteora DLMM swap: 900 USDC -> min 0.01 WSOL (~$1.50 = 99.8% loss) MUST emit DRN-010 MIN_OUT_BELOW_FAIR_VALUE CRITICAL
+  const dlmmData = Buffer.concat([disc("swap"), u64(900_000_000n), u64(10_000_000n)]);
+  const dlmmAccts = [
+    "LbPair1111111111111111111111111111111111111", DLMM,
+    "ResX111111111111111111111111111111111111111", "ResY111111111111111111111111111111111111111",
+    ataUsdc, ataWsol, USDC, WSOL,
+    "Oracle1111111111111111111111111111111111111", DLMM, PAYER, TOKEN, TOKEN,
+    "Evt1111111111111111111111111111111111111111", DLMM
+  ];
+  const dlmmRes = analyzeCompiledInstruction({ programId: DLMM, accounts: dlmmAccts, data: new Uint8Array(dlmmData) }, PAYER, new Set([PAYER]));
+  const dlmmFv = dlmmRes.findings.find((f) => f.code === "MIN_OUT_BELOW_FAIR_VALUE");
+  assert.ok(dlmmFv && dlmmFv.severity === "CRITICAL", "Meteora DLMM skewed swap must fire CRITICAL MIN_OUT_BELOW_FAIR_VALUE");
+
+  // 2) Jupiter v6 plain route (no source_mint account on wire): 900 USDC -> min 0.01 WSOL MUST also resolve USDC ATA offline and fire DRN-010 CRITICAL
+  const jupData = Buffer.concat([
+    disc("route"),
+    Buffer.from([1, 0, 0, 0, 7, 100, 0, 1]), // 1-hop valid route_plan vec
+    u64(900_000_000n),         // in_amount
+    u64(10_000_000n),          // quoted_out_amount
+    Buffer.from([50, 0]),      // slippage_bps = 50
+    Buffer.from([0])           // platform_fee_bps = 0
+  ]);
+  const jupAccts = [TOKEN, PAYER, ataUsdc, ataWsol, JUP6, WSOL, JUP6, JUP6, JUP6];
+  const jupRes = analyzeCompiledInstruction({ programId: JUP6, accounts: jupAccts, data: new Uint8Array(jupData) }, PAYER, new Set([PAYER]));
+  const jupFv = jupRes.findings.find((f) => f.code === "MIN_OUT_BELOW_FAIR_VALUE");
+  assert.ok(jupFv && jupFv.severity === "CRITICAL", "Jupiter plain route skewed swap must fire CRITICAL MIN_OUT_BELOW_FAIR_VALUE");
+
+  // 3) Control: fair Meteora DLMM swap (900 USDC -> min 5.5 WSOL) stays clean (no DRN-010)
+  const dlmmFair = analyzeCompiledInstruction({ programId: DLMM, accounts: dlmmAccts, data: new Uint8Array(Buffer.concat([disc("swap"), u64(900_000_000n), u64(5_500_000_000n)])) }, PAYER, new Set([PAYER]));
+  assert.equal(dlmmFair.findings.some((f) => f.code === "MIN_OUT_BELOW_FAIR_VALUE"), false, "Fair Meteora DLMM swap must not false-positive DRN-010");
+});
