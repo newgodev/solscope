@@ -2911,9 +2911,9 @@ test("v2.0.0 [148/155] W7-F: Receipt Card canonical solanasolscope.com URL & pro
     symbol: "USDG", verdict: "constructor", riskScore: 30,
     cells: [{ label: "Tax", value: "0%", status: "toString", detail: "ok" }]
   });
-  const svgTokens = svg.split(/[\s"'<>()]+/);
-  assert.ok(svgTokens.includes("solanasolscope.com"), "Receipt SVG must display canonical solanasolscope.com");
-  assert.ok(!svgTokens.includes("newgodev.github.io"), "Receipt SVG must not leak old github.io URL");
+  const svgTokenSet = new Set(svg.split(/[\s"'<>()]+/));
+  assert.ok(svgTokenSet.has("solanasolscope.com"), "Receipt SVG must display canonical solanasolscope.com");
+  assert.ok(!svgTokenSet.has("newgodev.github.io"), "Receipt SVG must not leak old github.io URL");
   assert.ok(svg.includes('data-verdict="BLOCK"'), "Unknown/prototype verdict must fail closed to BLOCK");
 
   // 2) CSS enforces >=36px touch targets on coarse/mobile viewports without 30px shrink
@@ -2962,9 +2962,9 @@ test("v2.0.0 [151/155] W7-Collateral: Stale public/mainnet-showcase.json removed
   for (const rel of ["README.md", "docs/deck.html", "docs/receipt-card.js"]) {
     const txt = fs.readFileSync(path.resolve(rel), "utf8");
     const foundUrls = txt.match(/https?:\/\/[^\s"'<>()`]+/g) || [];
-    const foundHosts = foundUrls.map((u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ""; } });
-    assert.ok(!foundHosts.includes("newgodev.github.io"), `${rel} must not contain stale newgodev.github.io URLs`);
-    assert.ok(foundHosts.includes("solanasolscope.com"), `${rel} must reference canonical solanasolscope.com`);
+    const foundHostSet = new Set(foundUrls.map((u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ""; } }));
+    assert.ok(!foundHostSet.has("newgodev.github.io"), `${rel} must not contain stale newgodev.github.io URLs`);
+    assert.ok(foundHostSet.has("solanasolscope.com"), `${rel} must reference canonical solanasolscope.com`);
   }
 });
 

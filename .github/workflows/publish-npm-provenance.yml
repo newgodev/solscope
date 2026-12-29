@@ -33,11 +33,5 @@ jobs:
           node-version: "22"
       - name: Upgrade npm for OIDC Trusted Publishing & provenance
         run: npm install -g npm@latest
-      - name: Publish to npm with Sigstore OIDC provenance
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -n "$NPM_TOKEN" ]; then
-            npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
-          fi
-          npm publish --provenance --access public
+      - name: Publish to npm with Sigstore OIDC provenance (secretless Trusted Publishing only)
+        run: npm publish --provenance --access public

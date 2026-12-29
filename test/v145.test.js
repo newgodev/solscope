@@ -540,8 +540,8 @@ test("v1.4.5.3 [25/30] /live/ serves EVERY <script src> in docs/index.html (200)
   try {
     const idx = await fetch(`http://127.0.0.1:${port}/live/`);
     assert.equal(idx.status, 200);
-    const cspTokens = String(idx.headers.get("content-security-policy") || "").split(/[\s;]+/);
-    assert.ok(cspTokens.includes("https://pro-api.solscan.io"));
+    const cspTokenSet = new Set(String(idx.headers.get("content-security-policy") || "").split(/[\s;]+/));
+    assert.ok(cspTokenSet.has("https://pro-api.solscan.io"));
     for (const s of scripts) {
       const res = await fetch(`http://127.0.0.1:${port}/live/${s}`);
       assert.equal(res.status, 200, `Expected 200 for /live/${s}`);
