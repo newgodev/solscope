@@ -2,7 +2,7 @@
 
 **Purpose:** Track real external developer trials, honest disagreements, and changes shipped directly from outside feedback ahead of **Superteam Vietnam Build Station Demo Day (Jan 16, 2027)**. Every row below is dated, public, and unedited — zero synthetic testimonials.
 
-> **Open 15-Second Pilot Call (Dec 28 – Jan 13):** Building a Solana AI agent, wallet, or launchpad? Run `npx -y solscope WHOOPZEE` (or any mint you actually hold / trade) or reply on X ([@Solana_SolScope](https://x.com/Solana_SolScope)) / GitHub Issues with a mint or unsigned tx. We publish the exact SolScope vs. RugCheck output here — **including cases where SolScope is wrong or noisy**.
+> **Open 15-Second Pilot Call (Dec 28 – Jan 13):** Building a Solana AI agent, wallet, or launchpad? Run `npx -y solscope@2.3.2 WHOOPZEE` (or any mint you actually hold / trade) or reply on X ([@Solana_SolScope](https://x.com/Solana_SolScope)) / GitHub Issues with a mint or unsigned tx. We publish the exact SolScope vs. RugCheck output here — **including cases where SolScope is wrong or noisy**.
 
 ---
 
@@ -22,7 +22,8 @@ These are real two-way technical exchanges with other Solana builders — listed
 |---|---|---|---|
 | `2026-12-27` | **Nikita Zhou** (`nicky-ru/carapace`, STVN Cohort) | Cross-checked Backed RWA `SPYx` (`XsoCS1Tf...DF2W`) through SolScope's Token-2022 Offset-166 decoder (`29/100 LIMIT`, pinned Backed issuer authority, `0 bps` fee) against Carapace's `BLOCK_RISK 100/100`; reported 2 live QA bugs on `carapace-one.vercel.app`. Agreed to run mutual cross-checks once Carapace's next build lands. | [nicky-ru/carapace#64](https://github.com/nicky-ru/carapace/issues/64#issuecomment-8121151807) |
 | `2026-12-28` | **ShanX** (`GhostAI / Elf 1`, STVN Cohort) | Discussed placing SolScope's deterministic `6–8ms`, `0-LLM-token` pre-sign wire & Token-2022 check inside Elf 1's human confirmation gate rather than consuming a 1.7B model's context window. Pending Elf 1's internal eval harness share for live benchmarking. | STVN Cohort Group + DM |
-| `2026-12-28` | **Selassie GH** (`CredLayer`, STVN Cohort) | Exchanged Solana Sybil-clustering false-positive defenses (2-hop CEX/bridge exclusion, Streamflow vesting escrow PDAs, explicit unresolved coverage). Invited honest feedback on `npx -y solscope WHOOPZEE`. | STVN Cohort Group |
+| `2026-12-28` | **Selassie GH** (`CredLayer`, STVN Cohort) | Exchanged Solana Sybil-clustering false-positive defenses (2-hop CEX/bridge exclusion, Streamflow vesting escrow PDAs, explicit unresolved coverage). Invited honest feedback on `npx -y solscope@2.3.2 WHOOPZEE`. | STVN Cohort Group |
+| `2026-12-29` | **Dennis Yao** (`@DennisYao0306`, External Solana/EVM Security & Latency Trader) | Public two-thread technical exchange on X: (1) validated tail-latency advantage of `6–8ms` local decoding over `200ms–1.7s` cloud APIs during volatility spikes, then audited our `npx -y` supply-chain posture (asked for pinned version, npm↔commit hash, env/network scope, MCP permission boundary, and npm OIDC `--provenance` before running locally); (2) refined Token-2022 `PermanentDelegate` revocation mechanics (`SetAuthority` by current delegate only) and independently confirmed our core grading split (regulated stablecoin/RWA issuer controls vs anonymous memecoin delegates). **Action shipped same day:** pinned `solscope@2.3.2` + published exact `gitHead`/`sha512` integrity & runtime boundary matrix in `README.md`, and added `.github/workflows/publish-npm-provenance.yml`. | Public X Thread (`@DennisYao0306`) |
 
 ---
 
@@ -49,4 +50,5 @@ Every external outreach item below is grounded in live source-code verification 
 ## 4. What Changed Directly From External & Red-Team Reviews (`2026-12-27` – `2026-12-28`)
 
 - **7 independent red-team findings closed (`EXT-01..07`):** Priced-pair DEX swap fair-value floor (`DRN-010`, extended via zero-RPC canonical-ATA resolution to Meteora DLMM & Jupiter plain `route`), 24h fail-closed reservation/commit accounting under signer throws & mid-flight kill switch, unified unpriced `1e18` outflow parity, non-SAFE state-changing instruction floors, bounded `O(n)` metadata sanitization, and fail-closed LP supply validation (`700 -> 707 / 707 PASS`).
+- **External developer supply-chain hardening (`@DennisYao0306`, `2026-12-29`):** Pinned all `npx` / MCP install commands to `solscope@2.3.2`, documented exact npm `gitHead` + `sha512` tarball integrity, `SOLSCOPE_DISABLE_DOTENV=1` env/network scope, and read-only MCP boundary in `README.md`, and wired `.github/workflows/publish-npm-provenance.yml` (`npm publish --provenance`) for all subsequent releases.
 - **Judge Demo Day polish (`11eb7fc`, `8d5508a`, `0cd8932`):** Added root `JUDGE.md` 90-second verification table, stripped secondary clutter in `?tour=judge` projector mode, lifted 1-line `npx`/`claude mcp add` above the fold, and verified Chrome Web Store `v2.3.2` live approval.
