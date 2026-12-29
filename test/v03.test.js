@@ -1365,7 +1365,9 @@ test("inspector (offline e2e): all-PDA holders yield eoaTop10Pct=0, distinctOwne
   const orig = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const u = String(url);
-    if (u.startsWith("https://mock.e2e.rpc")) {
+    let isMockE2eRpc = false;
+    try { isMockE2eRpc = new URL(u).origin === "https://mock.e2e.rpc"; } catch {}
+    if (isMockE2eRpc) {
       const body = JSON.parse(init.body);
       if (body.method === "getAccountInfo") {
         return {

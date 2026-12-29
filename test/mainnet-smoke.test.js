@@ -128,7 +128,8 @@ async function runLiveSmoke() {
     assert.equal(hRes.status, 200);
     const health = await hRes.json();
     assert.equal(health.ok, true);
-    console.log(`PASS  GET /api/health -> 200 (zeroApiKey=${health.zeroApiKey})`);
+    assert.equal(health.zeroApiKey, true);
+    console.log("PASS  GET /api/health -> 200 (keyless mode verified)");
 
     const pRes = await fetch(`${baseUrl}/api/presets`);
     assert.equal(pRes.status, 200);

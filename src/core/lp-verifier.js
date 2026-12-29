@@ -1135,12 +1135,17 @@ export function evaluateLpSafetyFromMarkets({
       return { int: (digits + "0".repeat(shift)).replace(/^0+(?=\d)/, ""), frac: "" };
     }
     const split = digits.length + shift;
+    const trimTrailingZeros = (str) => {
+      let end = str.length;
+      while (end > 0 && str.charCodeAt(end - 1) === 48) end--;
+      return str.slice(0, end);
+    };
     if (split <= 0) {
-      const frac = ("0".repeat(-split) + digits).replace(/0+$/, "");
+      const frac = trimTrailingZeros("0".repeat(-split) + digits);
       return { int: "0", frac };
     }
     const intPart = digits.slice(0, split).replace(/^0+(?=\d)/, "") || "0";
-    const fracPart = digits.slice(split).replace(/0+$/, "");
+    const fracPart = trimTrailingZeros(digits.slice(split));
     return { int: intPart, frac: fracPart };
   };
   const scaleDecToRawStr = (dec, scaleDecimals) => {

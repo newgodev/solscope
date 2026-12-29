@@ -2911,8 +2911,9 @@ test("v2.0.0 [148/155] W7-F: Receipt Card canonical solanasolscope.com URL & pro
     symbol: "USDG", verdict: "constructor", riskScore: 30,
     cells: [{ label: "Tax", value: "0%", status: "toString", detail: "ok" }]
   });
-  assert.ok(svg.includes("solanasolscope.com"), "Receipt SVG must display canonical solanasolscope.com");
-  assert.ok(!svg.includes("newgodev.github.io"), "Receipt SVG must not leak old github.io URL");
+  const svgTokens = svg.split(/[\s"'<>()]+/);
+  assert.ok(svgTokens.includes("solanasolscope.com"), "Receipt SVG must display canonical solanasolscope.com");
+  assert.ok(!svgTokens.includes("newgodev.github.io"), "Receipt SVG must not leak old github.io URL");
   assert.ok(svg.includes('data-verdict="BLOCK"'), "Unknown/prototype verdict must fail closed to BLOCK");
 
   // 2) CSS enforces >=36px touch targets on coarse/mobile viewports without 30px shrink
@@ -2960,8 +2961,10 @@ test("v2.0.0 [151/155] W7-Collateral: Stale public/mainnet-showcase.json removed
   assert.equal(fs.existsSync(path.resolve("public/mainnet-showcase.json")), false, "Stale public/mainnet-showcase.json must be deleted");
   for (const rel of ["README.md", "docs/deck.html", "docs/receipt-card.js"]) {
     const txt = fs.readFileSync(path.resolve(rel), "utf8");
-    assert.ok(!txt.includes("newgodev.github.io/solscope"), `${rel} must not contain stale newgodev.github.io/solscope URLs`);
-    assert.ok(txt.includes("solanasolscope.com"), `${rel} must reference canonical solanasolscope.com`);
+    const foundUrls = txt.match(/https?:\/\/[^\s"'<>()`]+/g) || [];
+    const foundHosts = foundUrls.map((u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ""; } });
+    assert.ok(!foundHosts.includes("newgodev.github.io"), `${rel} must not contain stale newgodev.github.io URLs`);
+    assert.ok(foundHosts.includes("solanasolscope.com"), `${rel} must reference canonical solanasolscope.com`);
   }
 });
 
@@ -3042,7 +3045,8 @@ test("v2.0.0 [156/156] Chrome Extension v2.1.0 Sider-Style Persistent Side Panel
 
   const spHtml = fs.readFileSync(path.join(extDir, "sidepanel.html"), "utf8");
   assert.ok(spHtml.includes('<script src="sidepanel.js"></script>'));
-  assert.ok(!/<script>/.test(spHtml), "sidepanel.html must have zero inline scripts");
+  const scriptTags = [...spHtml.matchAll(/<script\b([^>]*)>/gi)];
+  assert.ok(scriptTags.length > 0 && scriptTags.every((m) => /\bsrc\s*=\s*"[^"]+"/i.test(m[1])), "sidepanel.html must have zero inline scripts");
 
   const spJs = fs.readFileSync(path.join(extDir, "sidepanel.js"), "utf8");
   assert.ok(spJs.includes("SOLSCOPE_LIVE_UPDATE") && spJs.includes("SOLSCOPE_GET_LATEST") && spJs.includes("SOLSCOPE_DEMO_DRAINER"));

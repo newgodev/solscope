@@ -1,6 +1,6 @@
 // GENERATED FILE — DO NOT HAND-EDIT.
 // Source: src/core/*.js | Generator: scripts/build-live-core.mjs
-// CORE_SOURCE_SHA256: 5d1797d5c99bf90da68db7b04d496c84bfbdcc16cbc913651e00b0a1160434be
+// CORE_SOURCE_SHA256: c82888f0e4c85869efb1e2d5768a8372648146c752779a51fa9660db0ff68ae9
 (function (root) {
   "use strict";
 function __createSolScopeCore() {
@@ -607,7 +607,9 @@ function formatTokenAmount(rawAmount, decimals, maxFractionDigits) {
   if (typeof maxFractionDigits === "number" && maxFractionDigits >= 0 && maxFractionDigits < fracStr.length) {
     fracStr = fracStr.slice(0, maxFractionDigits);
   }
-  fracStr = fracStr.replace(/0+$/, "");
+  let fracEnd = fracStr.length;
+  while (fracEnd > 0 && fracStr.charCodeAt(fracEnd - 1) === 48) fracEnd--;
+  fracStr = fracStr.slice(0, fracEnd);
 
   const prefix = negative ? "-" : "";
   return fracStr.length > 0 ? `${prefix}${wholeStr}.${fracStr}` : `${prefix}${wholeStr}`;
@@ -4524,12 +4526,17 @@ function evaluateLpSafetyFromMarkets({
       return { int: (digits + "0".repeat(shift)).replace(/^0+(?=\d)/, ""), frac: "" };
     }
     const split = digits.length + shift;
+    const trimTrailingZeros = (str) => {
+      let end = str.length;
+      while (end > 0 && str.charCodeAt(end - 1) === 48) end--;
+      return str.slice(0, end);
+    };
     if (split <= 0) {
-      const frac = ("0".repeat(-split) + digits).replace(/0+$/, "");
+      const frac = trimTrailingZeros("0".repeat(-split) + digits);
       return { int: "0", frac };
     }
     const intPart = digits.slice(0, split).replace(/^0+(?=\d)/, "") || "0";
-    const fracPart = digits.slice(split).replace(/0+$/, "");
+    const fracPart = trimTrailingZeros(digits.slice(split));
     return { int: intPart, frac: fracPart };
   };
   const scaleDecToRawStr = (dec, scaleDecimals) => {
@@ -19643,7 +19650,7 @@ __exports.runJudgeReplayCore = runJudgeReplayCore;
   __mergeExports("./agent-policy-gate.js", __require("./agent-policy-gate.js"));
   __mergeExports("./replay-core.js", __require("./replay-core.js"));
   __mergeExports("./browser-compat.js", __require("./browser-compat.js"));
-  __api.__CORE_SOURCE_SHA256__ = "5d1797d5c99bf90da68db7b04d496c84bfbdcc16cbc913651e00b0a1160434be";
+  __api.__CORE_SOURCE_SHA256__ = "c82888f0e4c85869efb1e2d5768a8372648146c752779a51fa9660db0ff68ae9";
   return Object.freeze(__api);
 }
   var core = __createSolScopeCore();

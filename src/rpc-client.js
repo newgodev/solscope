@@ -2,6 +2,7 @@
 // endpoint failover, and custom SOLANA_RPC_URL support (zero API keys required).
 
 import dns from "node:dns/promises";
+import { encodeBase58 } from "./base58.js";
 
 const NATIVE_FETCH = globalThis.fetch;
 
@@ -282,10 +283,13 @@ export async function rpcCall(method, params, opts = {}) {
     if (abortFailoverOnPrimary && epIdx > 0) break;
     const endpoint = endpoints[epIdx];
     // PublicNode explicitly blocks getTokenLargestAccounts with -32602; skip to avoid wasted round-trip
+    let epHostname = "";
+    try { epHostname = new URL(endpoint).hostname.toLowerCase(); } catch {}
+    const isPublicNodeHost = epHostname === "publicnode.com" || epHostname.endsWith(".publicnode.com");
     if (
       opts.skipBlockedMethods !== false &&
       method === "getTokenLargestAccounts" &&
-      endpoint.includes("publicnode.com")
+      isPublicNodeHost
     ) {
       attempts.push({
         endpoint: redactRpcUrl(endpoint),
@@ -795,7 +799,6 @@ export async function fetchAddressLookupTableRpc(tableAddress, { rpcUrl, timeout
   if (entryCount > 256) {
     return { ok: false, addresses: [], error: `ALT account entry count ${entryCount} exceeds Solana 256-entry cap` };
   }
-  const { encodeBase58 } = await import("./base58.js");
   const addresses = [];
   for (let off = 56; off + 32 <= buf.length; off += 32) {
     addresses.push(encodeBase58(buf.subarray(off, off + 32)));

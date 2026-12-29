@@ -56,7 +56,9 @@ export function formatTokenAmount(rawAmount, decimals, maxFractionDigits) {
   if (typeof maxFractionDigits === "number" && maxFractionDigits >= 0 && maxFractionDigits < fracStr.length) {
     fracStr = fracStr.slice(0, maxFractionDigits);
   }
-  fracStr = fracStr.replace(/0+$/, "");
+  let fracEnd = fracStr.length;
+  while (fracEnd > 0 && fracStr.charCodeAt(fracEnd - 1) === 48) fracEnd--;
+  fracStr = fracStr.slice(0, fracEnd);
 
   const prefix = negative ? "-" : "";
   return fracStr.length > 0 ? `${prefix}${wholeStr}.${fracStr}` : `${prefix}${wholeStr}`;
