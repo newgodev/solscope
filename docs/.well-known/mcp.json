@@ -1,0 +1,43 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.newgodev/solscope",
+  "displayName": "SolScope",
+  "title": "SolScope ??Solana Token-2022 Inspector & Pre-Execution Security Firewall",
+  "description": "Zero-dependency, zero-API-key Solana security firewall and 10-tool MCP server. Sub-millisecond pre-sign transaction drainer blocking, raw Token-2022 TLV inspection, regulated RWA issuer recognition, and deterministic audit bundles.",
+  "version": "2.3.3",
+  "homepage": "https://solanasolscope.com",
+  "repository": {
+    "url": "https://github.com/newgodev/solscope",
+    "source": "github"
+  },
+  "license": "MIT",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "solscope",
+      "version": "2.3.3",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeHint": "npx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    "solscope_check_token",
+    "solscope_lazorkit_guard",
+    "solscope_check_program",
+    "solscope_batch_guard",
+    "solscope_scan_tokens",
+    "solscope_wallet_clusters",
+    "solscope_inspect_tx",
+    "solscope_research_brief",
+    "solscope_audit_bundle",
+    "solscope_radar"
+  ]
+}

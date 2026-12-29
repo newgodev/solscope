@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ards-project/ard-spec/main/spec/schemas/ai-catalog.schema.json",
+  "specVersion": "1.0",
+  "host": {
+    "url": "https://solanasolscope.com",
+    "displayName": "SolScope",
+    "description": "Zero-dependency, zero-API-key Solana Token-2022 inspector, pre-execution transaction firewall, and 10-tool MCP server for autonomous AI agents.",
+    "documentationUrl": "https://solanasolscope.com/about.html",
+    "repositoryUrl": "https://github.com/newgodev/solscope"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:solanasolscope.com:mcp:solscope",
+      "displayName": "SolScope MCP Server",
+      "type": "application/vnd.mcp+json",
+      "url": "https://solanasolscope.com/.well-known/mcp.json",
+      "description": "10-tool Model Context Protocol server for Solana Token-2022 TLV inspection, sub-millisecond pre-sign transaction drainer firewall, regulated-issuer false-positive suppression, and deterministic SHA-256 audit bundles. Zero runtime dependencies, zero required API keys, MIT licensed.",
+      "representativeQueries": [
+        "check Solana token rug risk and Token-2022 extensions before swapping",
+        "inspect Solana unsigned transaction for drainer SetAuthority or CloseAccount before signing",
+        "verify Solana Token-2022 permanent delegate, transfer fee timebomb, or transfer hook",
+        "compare Solana tokens and audit wallet clusters or wash trading"
+      ]
+    },
+    {
+      "identifier": "urn:air:solanasolscope.com:web:inspector",
+      "displayName": "SolScope Live Solana Inspector",
+      "type": "text/html",
+      "url": "https://solanasolscope.com/",
+      "description": "Client-side Solana Token-2022 and transaction security inspector powered by live mainnet RPC.",
+      "representativeQueries": [
+        "scan Solana mint address for rug pull or Token-2022 transfer fee",
+        "verify regulated Solana RWA token like USDG NVDAx AAPLx SPYx"
+      ]
+    }
+  ]
+}
