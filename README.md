@@ -104,9 +104,9 @@ For **Manus, Cursor, Windsurf, Claude Desktop, or Codex** (`stdio`):
 #### Supply-Chain & Runtime Boundary (Verify Before Running)
 
 - **Exact npm ↔ Git Integrity (`solscope@2.3.2`):** `gitHead` `cc35aa5ac984aeb2dbe37fd422b1031b929e73ba` · `shasum` `3df8e96d49b1208547acb3fb8f6555af8c407742` · tarball integrity `sha512-6WzMiSWfT2+x2PydRNxndJjpw4P+J3r4gPJVyEGzcj9L34DbN5X8GlZVeI7LRMEKAss6t2MjPsKCWUlV1jsz7g==` (verify locally via `npm view solscope@2.3.2 gitHead dist.integrity`).
-- **OIDC Provenance Status (Honest Disclosure):** `2.3.2` was published locally (no Sigstore OIDC attestation yet); `.github/workflows/publish-npm-provenance.yml` (`id-token: write` + `npm publish --provenance`) is now wired for all subsequent npm releases.
+- **OIDC Provenance Status (Honest Disclosure):** `2.3.2` was published locally (no Sigstore OIDC attestation yet); `.github/workflows/publish-npm-provenance.yml` now isolates `id-token: write` strictly to the `publish` job (after a read-only `verify` job) so all subsequent releases publish with `npm publish --provenance` and verify end-to-end via `npm audit signatures`.
 - **Dependencies, Env Vars & Network Scope:** `0` runtime npm dependencies and `0` `preinstall`/`install`/`postinstall` scripts (`package.json`). Reads only optional `SOLANA_RPC_URL`, `SOLSCAN_API_KEY`, and `BIRDEYE_API_KEY` — set `SOLSCOPE_DISABLE_DOTENV=1` to prevent loading any local `.env` file. Raw Base64 pre-sign wire decoding (`solscope tx`) makes **`0` outbound network calls**; mint lookups query public Solana RPC / DexScreener / Jupiter only when invoked.
-- **MCP Tool Permissions:** Strictly read-only `stdio` JSON-RPC (`advisoryOnly: true`) — never accesses private keys, never signs transactions, and never writes to disk unless explicitly passed an export flag.
+- **MCP Tool Permissions & Host-Log Hygiene:** Strictly read-only `stdio` JSON-RPC (`advisoryOnly: true`) — never accesses private keys, never signs transactions, and never writes to disk unless explicitly passed an export flag. API keys are **never** accepted as MCP tool arguments (so MCP hosts logging tool calls cannot leak keys); run zero-key with `SOLSCOPE_DISABLE_DOTENV=1` if your host also logs process env.
 
 ## Visual Captures (`v2.3.2`)
 

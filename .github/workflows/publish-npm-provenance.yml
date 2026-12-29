@@ -3,23 +3,35 @@ name: Publish npm Package with OIDC Provenance
 on:
   workflow_dispatch:
 
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run full test suite & release-truth gate
+        run: |
+          npm test
+          npm run verify:truth
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
-      - name: Run full test suite & release-truth gate
-        run: |
-          npm test
-          npm run verify:truth
       - name: Publish to npm with Sigstore OIDC provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
