@@ -422,7 +422,7 @@ test("risk: missing extensions / extensionSummary never throw and every emitted 
   }
   const v01Ids = "concentration-elevated, concentration-extreme, concentration-healthy, concentration-moderate, freeze-authority-active, freeze-authority-regulated, freeze-authority-revoked, liquidity-deep, liquidity-mid, liquidity-none, liquidity-shallow, liquidity-thin, mint-authority-active, mint-authority-regulated, mint-authority-revoked, slippage-high, slippage-moderate, slippage-severe, slippage-tight, t22-close-authority, t22-default-frozen, t22-non-transferable, t22-paused, t22-permanent-delegate, t22-transfer-fee, t22-transfer-hook, unverified-token".split(", ");
   for (const id of v01Ids) assert.ok(Object.hasOwn(RISK_FACTOR_CATALOG, id), `v0.1.0 factor ${id} must remain`);
-  assert.equal(RISK_FACTOR_IDS.length, v01Ids.length + 25);
+  assert.equal(RISK_FACTOR_IDS.length, v01Ids.length + 27);
   assert.ok(RISK_FACTOR_IDS.every((id) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)), "IDs are kebab-case");
 });
 
@@ -1213,7 +1213,7 @@ test("package: v0.2.0, zero dependencies, starter policy is valid, web UI never 
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   assert.deepEqual([pkg.version, VERSION, pkg.type, pkg.engines.node], [VERSION, VERSION, "module", ">=20.0.0"]);
   assert.equal(Object.keys(pkg.dependencies || {}).length + Object.keys(pkg.devDependencies || {}).length, 0);
-  assert.equal(pkg.scripts.test, "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js test/v06.test.js test/v07.test.js test/v10.test.js test/v11.test.js test/v12.test.js test/v13.test.js test/v14.test.js test/v145.test.js test/v146.test.js test/v147.test.js test/v1471.test.js test/v148.test.js test/v150.test.js test/v160.test.js test/v200.test.js test/v230.test.js test/v231.test.js test/v232.test.js");
+  assert.equal(pkg.scripts.test, "node --test test/unit.test.js test/v02.test.js test/v03.test.js test/v04.test.js test/v05.test.js test/v06.test.js test/v07.test.js test/v10.test.js test/v11.test.js test/v12.test.js test/v13.test.js test/v14.test.js test/v145.test.js test/v146.test.js test/v147.test.js test/v1471.test.js test/v148.test.js test/v150.test.js test/v160.test.js test/v200.test.js test/v230.test.js test/v231.test.js test/v232.test.js test/v233.test.js");
 
   const starter = JSON.parse(readFileSync(join(ROOT, "solscope.policy.json"), "utf8"));
   assert.deepEqual(listRejectedPolicyKeys(starter), []);

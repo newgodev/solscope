@@ -994,7 +994,7 @@ test("v1.4.7.1 [19/20] Judge visual/CSS/copy fixes: Tab 3 SVG spacing, Mobile ba
   assert.ok(css.includes("body.results-active #tokenSearchCard .chip-bar") && css.includes("flex-wrap: wrap"), "Mobile chip-bar must remain accessible with zero clipping via clean wrap");
   assert.ok(css.includes(".card-head .badge { white-space: normal; max-width: 100%;"), "Mobile card-head badge must wrap cleanly without clipping");
   assert.ok(!pkg.description.includes("Enforceable Agent Policy Gate"), "package.json must label policy gate as Client-Side/Advisory");
-  assert.ok(rm.includes("97.00%") && rm.includes("97.35%") && skill.includes("97.00%") && skill.includes("97.35%"), "Token savings benchmark must cite exact live measured 97.00%-97.35% range");
+  assert.ok(rm.includes("97.02%") && rm.includes("97.39%") && skill.includes("97.02%") && skill.includes("97.39%"), "Token savings benchmark must cite exact live measured 97.02%-97.39% range");
   assert.ok(/9w.*3a/.test(cb) && cb.includes("7 top EOA holders"), "MAINNET_CASEBOOK.md must include full KolMas row");
 });
 

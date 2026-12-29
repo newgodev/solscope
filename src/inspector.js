@@ -24,6 +24,7 @@ import {
 import { decodeMintAccount, evaluateTransferFeeSchedule } from "./mint-decoder.js";
 import { resolveMintInput, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, WSOL_MINT } from "./presets.js";
 import { inspectProgram } from "./program-inspector.js";
+import { extractMintAuthorities } from "./core/authority-custody.js";
 import { computeExecutionRisk,
   KNOWN_CANONICAL_VERIFIED
 } from "./risk-engine.js";
@@ -1430,9 +1431,30 @@ export async function inspectToken(mintOrSymbol, opts = {}) {
     }
   }
 
+  // v2.3.3 EXT-08: Lightweight single-batch authority account owner lookup (Squads/Governance multisig vs PDA vs single-key EOA)
+  let authorityAccounts = null;
+  try {
+    const authMap = extractMintAuthorities(mintInfo);
+    const uniqueAuths = [...new Set(Object.values(authMap).filter(Boolean))];
+    if (uniqueAuths.length > 0) {
+      const authRes = await fetchMultipleAccountsRaw(uniqueAuths, { rpcUrl, timeoutMs: 3500 });
+      if (authRes?.ok && Array.isArray(authRes.accounts)) {
+        authorityAccounts = {};
+        for (let i = 0; i < uniqueAuths.length; i++) {
+          const a = authRes.accounts[i];
+          if (a) authorityAccounts[uniqueAuths[i]] = { owner: a.owner || null, executable: Boolean(a.executable), lamports: a.lamports ?? null };
+        }
+        endpointsCalled.push("rpc:getMultipleAccounts(authorities)");
+      }
+    }
+  } catch {
+    authorityAccounts = null;
+  }
+
   const risk = computeExecutionRisk({
     transferHookProgram,
     mintInfo,
+    authorityAccounts,
     holders,
     pools: poolsSummary,
     slippage,

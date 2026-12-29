@@ -284,7 +284,7 @@
           <path d="M12 2V6.5M12 17.5V22M2 12H6.5M17.5 12H22" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/>
         </svg>
         <span>SolScope</span>
-        <span class="ver">v2.3.2</span>
+        <span class="ver">v2.3.3</span>
       </a>
       <nav class="nav-links" aria-label="Primary navigation">
         <a href="./">Scanner</a>
@@ -302,8 +302,8 @@
     <div class="meta-strip">
       <span><strong>Maintainer:</strong> Ben (@newgodev)</span>
       <span><strong>License:</strong> MIT Open Source</span>
-      <span><strong>Release:</strong> <span class="mono">v2.3.2</span></span>
-      <span><strong>Suite:</strong> <span class="mono">707 / 707 PASS</span></span>
+      <span><strong>Release:</strong> <span class="mono">v2.3.3</span></span>
+      <span><strong>Suite:</strong> <span class="mono">721 / 721 PASS</span></span>
       <span><strong>Updates:</strong> <a href="https://x.com/Solana_SolScope" target="_blank" rel="noopener noreferrer">@Solana_SolScope</a></span>
     </div>
 
@@ -342,7 +342,7 @@
               <td>Published minimal-permission (<span class="mono">sidePanel</span> only) Chrome Side Panel with 3-way core parity (Node CLI, web app, extension) and multi-address decoy protection.</td>
             </tr>
             <tr>
-              <td class="mono nowrap-col"><strong>v2.3.2</strong></td>
+              <td class="mono nowrap-col"><strong>v2.3.3</strong></td>
               <td class="nowrap-col">Red-Team Hardening</td>
               <td>Closed deep-link boot order bug, enforced <span class="mono">(tabId, requestSeq)</span> cross-tab isolation, tightened single-URL decoy extraction, separated live RPC failures from offline snapshots, and sanitized untrusted DEX metadata in MCP output.</td>
             </tr>
@@ -367,27 +367,27 @@
             <tr>
               <td><strong>Deep-link boot crash on <span class="mono">?mint=SOLC</span></strong></td>
               <td>Hoisted tour state initialization and moved URL parameter boot strictly after DOM handler wiring.</td>
-              <td><span class="tag tag-ok">v2.3.2</span></td>
+              <td><span class="tag tag-ok">v2.3.3</span></td>
             </tr>
             <tr>
               <td><strong>Chrome Sidebar cross-tab race</strong></td>
               <td>Tagged every tab scan with <span class="mono">(tabId, requestSeq)</span> so slow responses from background tabs cannot overwrite the active tab or linger on unsupported hosts.</td>
-              <td><span class="tag tag-ok">v2.3.2</span></td>
+              <td><span class="tag tag-ok">v2.3.3</span></td>
             </tr>
             <tr>
               <td><strong>Trailing quote-mint URL decoy bypass</strong></td>
               <td>Prioritized non-quote target mints over trailing USDC/WSOL addresses and opened an explicit candidate picker whenever multiple target mints appear.</td>
-              <td><span class="tag tag-ok">v2.3.2</span></td>
+              <td><span class="tag tag-ok">v2.3.3</span></td>
             </tr>
             <tr>
               <td><strong>Live RPC outage vs. cached snapshot</strong></td>
               <td>Stopped silent fallback to cached offline captures during live RPC errors; unavailable scans stay explicitly marked unavailable.</td>
-              <td><span class="tag tag-ok">v2.3.2</span></td>
+              <td><span class="tag tag-ok">v2.3.3</span></td>
             </tr>
             <tr>
               <td><strong>MCP metadata prompt-injection hygiene</strong></td>
               <td>Sanitized untrusted DEX pool names and symbols inside agent-facing full reports and tightened JSON-RPC parameter validation.</td>
-              <td><span class="tag tag-ok">v2.3.2</span></td>
+              <td><span class="tag tag-ok">v2.3.3</span></td>
             </tr>
           </tbody>
         </table>
@@ -485,7 +485,7 @@
     </section>
 
     <footer class="foot">
-      <span>SolScope v2.3.2 (MIT License). Maintained by Ben (@newgodev).</span>
+      <span>SolScope v2.3.3 (MIT License). Maintained by Ben (@newgodev).</span>
       <div class="foot-links">
         <a href="./">Scanner</a>
         <a href="./press.html">Press &amp; Registry</a>

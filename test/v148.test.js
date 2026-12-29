@@ -244,7 +244,7 @@ test("v1.4.8 [14/15] P2-7/P2-8 Casebook parity, SKILL 97.3%, .env.example v1.4.8
   const lrn = fs.readFileSync(path.resolve("LEARNINGS.md"), "utf8");
   assert.ok(appSrc.includes("KolMas") && appSrc.includes("GTR") && appSrc.includes("Coinbase HW2"), "Tab 4 populateCasebook must match MAINNET_CASEBOOK");
   assert.ok(cb.includes("Binance 2, Coinbase Hot Wallet 2") && cb.includes("07:09 UTC"), "MAINNET_CASEBOOK must stamp capture time and both WHOOPZEE CEX exclusions");
-  assert.ok(skill.includes("97.00%–97.35%") && !skill.includes("96.4"), "SKILL.md must cite exact live measured 97.00%–97.35% range");
+  assert.ok(skill.includes("97.02%–97.39%") && !skill.includes("96.4"), "SKILL.md must cite exact live measured 97.02%–97.39% range");
   assert.ok(envEx.includes(`v${VERSION}`), `.env.example must be stamped v${VERSION}`);
   assert.ok(lrn.includes("269 bps") && !lrn.includes("of **`420 bps` (4.20%)**."), "LEARNINGS.md must reflect epoch-aware 269 bps active on BERN");
 });

@@ -1,6 +1,6 @@
 // GENERATED FILE — DO NOT HAND-EDIT.
 // Source: src/core/*.js | Generator: scripts/build-live-core.mjs
-// CORE_SOURCE_SHA256: 3bf671eaea171c2f470ee1d56315ed48c5831efdf9a30ca2bb17b9931778c0d0
+// CORE_SOURCE_SHA256: 5d1797d5c99bf90da68db7b04d496c84bfbdcc16cbc913651e00b0a1160434be
 (function (root) {
   "use strict";
 function __createSolScopeCore() {
@@ -18,7 +18,7 @@ function __createSolScopeCore() {
   __mods["./version.js"] = function(__require, __exports) {
 // Single source of truth for SolScope package version and metadata.
 
-const VERSION = "2.3.2";
+const VERSION = "2.3.3";
 const INFORMATION_URI = "https://github.com/newgodev/solscope";
 
 __exports.VERSION = VERSION;
@@ -6441,7 +6441,377 @@ __exports.summarizeReport = summarizeReport;
 __exports.TRUST_BOUNDARY_NOTICE = TRUST_BOUNDARY_NOTICE;
 
   };
+  __mods["./authority-custody.js"] = function(__require, __exports) {
+// Pure isomorphic Authority Custody Classification & Rotation/Downgrade Detection (v2.3.3 EXT-08).
+// Classifies every live SPL Token / Token-2022 control authority into custody tiers
+// (multisig-governance, pinned-issuer, program-pda, single-eoa, revoked) and flags
+// trust-basis invalidations when an authority rotates or downgrades from multisig/PDA to single-key EOA.
+
+const { SYSTEM_PROGRAM_ID } = __require("./program-ids.js");
+const { isOnEd25519CurveSolana } = __require("./ed25519-curve.js");
+const { classifyRegulatedIssuer } = __require("./risk-constants.js");
+
+const KNOWN_MULTISIG_GOVERNANCE_PROGRAMS = Object.freeze({
+  SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf: "Squads v4 Multisig",
+  SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu: "Squads v3 Multisig",
+  GovER5Lthms3bLBqWub97yVrMmEogzX7xNjdXpPPCVZw: "SPL Governance",
+  GovHgfDPyQ1GwazJTDY2avSVY8GGcpmCapmmCsymRaGe: "Realms Governance",
+  GokivDYuQXPZCWRkwMhdH2h91LPuetXNh7M1H513V5tY: "Goki Smart Wallet",
+  SPoo1Ku8WFXoNDMHPsrGSTSG1Y47rzgn41SLUNakuHy: "SPL Stake Pool"
+});
+
+const AUTHORITY_ROLES = Object.freeze([
+  "mintAuthority",
+  "freezeAuthority",
+  "permanentDelegate",
+  "transferFeeConfigAuthority",
+  "withdrawWithheldAuthority",
+  "pausableAuthority",
+  "transferHookAuthority",
+  "mintCloseAuthority",
+  "permissionedBurnAuthority"
+]);
+
+// Lower rank = stronger custody control.
+// 0 = revoked, 1 = multisig-governance / pinned-issuer, 2 = program-pda (off-curve or non-system program owner), 3 = single-eoa
+const CUSTODY_RANK = Object.freeze({
+  "revoked": 0,
+  "multisig-governance": 1,
+  "pinned-issuer": 1,
+  "program-pda": 2,
+  "single-eoa": 3
+});
+
+function nonEmptyAuthorityStr(...vals) {
+  for (const v of vals) {
+    if (typeof v === "string" && v.trim().length >= 32) return v.trim();
+  }
+  return null;
+}
+
+/**
+ * Extract all live SPL Token + Token-2022 control authority pubkeys from a decoded mintInfo object.
+ */
+function extractMintAuthorities(mintInfo) {
+  const ext = mintInfo?.extensionSummary || {};
+  const exts = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
+  const findAll = (name, tid) => exts.filter((e) => e && (e.name === name || e.typeId === tid));
+
+  const feeExts = findAll("TransferFeeConfig", 1);
+  const permExts = findAll("PermanentDelegate", 12);
+  const hookExts = findAll("TransferHook", 14);
+  const closeExts = findAll("MintCloseAuthority", 3);
+  const pauseExts = findAll("Pausable", 26);
+  const burnExts = findAll("PermissionedBurn", 28);
+
+  return {
+    mintAuthority: nonEmptyAuthorityStr(mintInfo?.mintAuthority),
+    freezeAuthority: nonEmptyAuthorityStr(mintInfo?.freezeAuthority),
+    permanentDelegate: nonEmptyAuthorityStr(ext.permanentDelegate, ...permExts.map((e) => e?.data?.delegate)),
+    transferFeeConfigAuthority: nonEmptyAuthorityStr(ext.transferFeeConfigAuthority, ...feeExts.map((e) => e?.data?.transferFeeConfigAuthority)),
+    withdrawWithheldAuthority: nonEmptyAuthorityStr(ext.withdrawWithheldAuthority, ...feeExts.map((e) => e?.data?.withdrawWithheldAuthority)),
+    pausableAuthority: nonEmptyAuthorityStr(ext.pausableAuthority, ...pauseExts.map((e) => e?.data?.authority)),
+    transferHookAuthority: nonEmptyAuthorityStr(ext.transferHookAuthority, ...hookExts.map((e) => e?.data?.authority)),
+    mintCloseAuthority: nonEmptyAuthorityStr(ext.mintCloseAuthority, ...closeExts.map((e) => e?.data?.closeAuthority)),
+    permissionedBurnAuthority: nonEmptyAuthorityStr(ext.permissionedBurnAuthority, ...burnExts.map((e) => e?.data?.authority))
+  };
+}
+
+/**
+ * Classify a single Solana authority pubkey using pure Ed25519 curve math plus optional RPC account metadata.
+ */
+function classifyAuthorityAccount(pubkey, accountInfo = null, { isPinnedIssuer = false } = {}) {
+  const addr = nonEmptyAuthorityStr(pubkey);
+  if (!addr) {
+    return {
+      pubkey: null,
+      custody: "revoked",
+      custodyRank: 0,
+      onCurve: null,
+      ownerProgram: null,
+      programLabel: null
+    };
+  }
+
+  let onCurve = null;
+  try {
+    onCurve = Boolean(isOnEd25519CurveSolana(addr));
+  } catch {
+    onCurve = null;
+  }
+
+  const owner = nonEmptyAuthorityStr(accountInfo?.owner);
+  const multisigLabel = owner && Object.hasOwn(KNOWN_MULTISIG_GOVERNANCE_PROGRAMS, owner)
+    ? KNOWN_MULTISIG_GOVERNANCE_PROGRAMS[owner]
+    : null;
+
+  if (multisigLabel) {
+    return {
+      pubkey: addr,
+      custody: "multisig-governance",
+      custodyRank: CUSTODY_RANK["multisig-governance"],
+      onCurve,
+      ownerProgram: owner,
+      programLabel: multisigLabel
+    };
+  }
+
+  if (owner && owner !== SYSTEM_PROGRAM_ID) {
+    return {
+      pubkey: addr,
+      custody: "program-pda",
+      custodyRank: CUSTODY_RANK["program-pda"],
+      onCurve,
+      ownerProgram: owner,
+      programLabel: "Program-Owned Account"
+    };
+  }
+
+  if (onCurve === false) {
+    return {
+      pubkey: addr,
+      custody: "program-pda",
+      custodyRank: CUSTODY_RANK["program-pda"],
+      onCurve: false,
+      ownerProgram: owner || null,
+      programLabel: "Off-Curve PDA / Vault"
+    };
+  }
+
+  if (isPinnedIssuer) {
+    return {
+      pubkey: addr,
+      custody: "pinned-issuer",
+      custodyRank: CUSTODY_RANK["pinned-issuer"],
+      onCurve,
+      ownerProgram: owner || null,
+      programLabel: "Pinned Regulated Issuer"
+    };
+  }
+
+  return {
+    pubkey: addr,
+    custody: "single-eoa",
+    custodyRank: CUSTODY_RANK["single-eoa"],
+    onCurve,
+    ownerProgram: owner || null,
+    programLabel: "Single-Key EOA"
+  };
+}
+
+function normalizePreviousRoleEntry(raw) {
+  if (!raw) return null;
+  if (typeof raw === "string") {
+    return classifyAuthorityAccount(raw, null);
+  }
+  if (typeof raw === "object") {
+    const pubkey = nonEmptyAuthorityStr(raw.pubkey, raw.address);
+    if (!pubkey) {
+      return { pubkey: null, custody: "revoked", custodyRank: 0, onCurve: null, ownerProgram: null, programLabel: null };
+    }
+    const custody = typeof raw.custody === "string" && Object.hasOwn(CUSTODY_RANK, raw.custody)
+      ? raw.custody
+      : classifyAuthorityAccount(pubkey, raw.ownerProgram ? { owner: raw.ownerProgram } : null).custody;
+    return {
+      pubkey,
+      custody,
+      custodyRank: CUSTODY_RANK[custody],
+      onCurve: typeof raw.onCurve === "boolean" ? raw.onCurve : null,
+      ownerProgram: nonEmptyAuthorityStr(raw.ownerProgram),
+      programLabel: typeof raw.programLabel === "string" ? raw.programLabel : null
+    };
+  }
+  return null;
+}
+
+function extractSnapshotRoles(prev) {
+  if (!prev || typeof prev !== "object") return null;
+  const src = prev.authorities || prev.roles || prev.snapshot?.roles || prev;
+  if (!src || typeof src !== "object") return null;
+  const out = {};
+  let anyRoleKey = false;
+  for (const role of AUTHORITY_ROLES) {
+    if (Object.hasOwn(src, role)) {
+      anyRoleKey = true;
+      out[role] = normalizePreviousRoleEntry(src[role]);
+    }
+  }
+  if (anyRoleKey) return out;
+  if (prev.authorities || prev.roles || prev.snapshot?.roles) return out;
+  return null;
+}
+
+/**
+ * Diff two authority custody states (before vs after) and detect rotations, custody downgrades
+ * (e.g. multisig/PDA/pinned-issuer -> single-key EOA), and unexpected re-arming.
+ */
+function diffAuthorityCustody(beforeState, afterState) {
+  const prevRoles = extractSnapshotRoles(beforeState);
+  const currRoles = extractSnapshotRoles(afterState);
+  const alerts = [];
+  if (!prevRoles || !currRoles) {
+    return {
+      compared: false,
+      custodyDowngraded: false,
+      authorityRotated: false,
+      rotatedToSingleEoa: false,
+      authorityRearmed: false,
+      alerts
+    };
+  }
+
+  let custodyDowngraded = false;
+  let authorityRotated = false;
+  let rotatedToSingleEoa = false;
+  let authorityRearmed = false;
+
+  for (const role of AUTHORITY_ROLES) {
+    const prev = prevRoles[role] || { pubkey: null, custody: "revoked", custodyRank: 0 };
+    const curr = currRoles[role] || { pubkey: null, custody: "revoked", custodyRank: 0 };
+
+    if (!prev.pubkey && curr.pubkey) {
+      authorityRearmed = true;
+      alerts.push({
+        code: "authority-rearmed",
+        role,
+        severity: "critical",
+        fromPubkey: null,
+        toPubkey: curr.pubkey,
+        fromCustody: "revoked",
+        toCustody: curr.custody,
+        detail: `${role} became active (${curr.pubkey}, ${curr.custody}) after previously being revoked.`
+      });
+      continue;
+    }
+
+    if (prev.pubkey && !curr.pubkey) {
+      continue; // Authority revoked — security improvement, not a downgrade.
+    }
+
+    if (prev.pubkey && curr.pubkey) {
+      const pubkeyChanged = prev.pubkey !== curr.pubkey;
+      const downgradedToSingleEoa =
+        (prev.custody === "multisig-governance" || prev.custody === "pinned-issuer" || prev.custody === "program-pda") &&
+        curr.custody === "single-eoa";
+      const downgradedFromMultisig =
+        prev.custody === "multisig-governance" &&
+        curr.custody !== "multisig-governance" &&
+        curr.custody !== "revoked";
+
+      if (downgradedToSingleEoa || downgradedFromMultisig) {
+        custodyDowngraded = true;
+        if (pubkeyChanged) authorityRotated = true;
+        if (curr.custody === "single-eoa") rotatedToSingleEoa = true;
+        alerts.push({
+          code: "authority-custody-downgrade",
+          role,
+          severity: "critical",
+          fromPubkey: prev.pubkey,
+          toPubkey: curr.pubkey,
+          fromCustody: prev.custody,
+          toCustody: curr.custody,
+          detail: `${role} downgraded from ${prev.custody} (${prev.pubkey}) to ${curr.custody} (${curr.pubkey}) — prior trust rating invalidated.`
+        });
+      } else if (pubkeyChanged) {
+        authorityRotated = true;
+        if (curr.custody === "single-eoa") rotatedToSingleEoa = true;
+        alerts.push({
+          code: "authority-rotated",
+          role,
+          severity: curr.custody === "single-eoa" ? "critical" : "high",
+          fromPubkey: prev.pubkey,
+          toPubkey: curr.pubkey,
+          fromCustody: prev.custody,
+          toCustody: curr.custody,
+          detail: `${role} rotated from ${prev.pubkey} (${prev.custody}) to ${curr.pubkey} (${curr.custody}) — prior trust rating invalidated.`
+        });
+      }
+    }
+  }
+
+  return {
+    compared: true,
+    custodyDowngraded,
+    authorityRotated,
+    rotatedToSingleEoa,
+    authorityRearmed,
+    alerts
+  };
+}
+
+/**
+ * Evaluate full authority custody posture for a mint and optionally compare against a previous snapshot.
+ */
+function evaluateAuthorityCustody({
+  mintInfo,
+  authorityAccounts = null,
+  previousSnapshot = null,
+  jupiterMeta = null
+} = {}) {
+  const issuer = classifyRegulatedIssuer(mintInfo, { jupiterMeta });
+  const rawRoles = extractMintAuthorities(mintInfo);
+  const acctMap = authorityAccounts && typeof authorityAccounts === "object" ? authorityAccounts : {};
+
+  const authorities = {};
+  let activeCount = 0;
+  let singleEoaCount = 0;
+  let multisigCount = 0;
+  let pdaCount = 0;
+  let pinnedIssuerCount = 0;
+
+  for (const role of AUTHORITY_ROLES) {
+    const pubkey = rawRoles[role];
+    if (!pubkey) continue;
+    const acct = Object.hasOwn(acctMap, pubkey) ? acctMap[pubkey] : null;
+    const classified = classifyAuthorityAccount(pubkey, acct, {
+      isPinnedIssuer: Boolean(issuer.isRegulatedIssuer)
+    });
+    authorities[role] = classified;
+    activeCount += 1;
+    if (classified.custody === "single-eoa") singleEoaCount += 1;
+    else if (classified.custody === "multisig-governance") multisigCount += 1;
+    else if (classified.custody === "program-pda") pdaCount += 1;
+    else if (classified.custody === "pinned-issuer") pinnedIssuerCount += 1;
+  }
+
+  const diff = previousSnapshot
+    ? diffAuthorityCustody(previousSnapshot, { authorities })
+    : {
+        compared: false,
+        custodyDowngraded: false,
+        authorityRotated: false,
+        rotatedToSingleEoa: false,
+        authorityRearmed: false,
+        alerts: []
+      };
+
+  return {
+    authorities,
+    activeCount,
+    singleEoaCount,
+    multisigCount,
+    pdaCount,
+    pinnedIssuerCount,
+    comparedToBaseline: diff.compared,
+    custodyDowngraded: diff.custodyDowngraded,
+    authorityRotated: diff.authorityRotated,
+    rotatedToSingleEoa: diff.rotatedToSingleEoa,
+    authorityRearmed: diff.authorityRearmed,
+    alerts: diff.alerts
+  };
+}
+
+__exports.extractMintAuthorities = extractMintAuthorities;
+__exports.classifyAuthorityAccount = classifyAuthorityAccount;
+__exports.diffAuthorityCustody = diffAuthorityCustody;
+__exports.evaluateAuthorityCustody = evaluateAuthorityCustody;
+__exports.KNOWN_MULTISIG_GOVERNANCE_PROGRAMS = KNOWN_MULTISIG_GOVERNANCE_PROGRAMS;
+__exports.AUTHORITY_ROLES = AUTHORITY_ROLES;
+__exports.CUSTODY_RANK = CUSTODY_RANK;
+
+  };
   __mods["./risk-engine.js"] = function(__require, __exports) {
+const { evaluateAuthorityCustody } = __require("./authority-custody.js");
 // Transparent, deterministic 0-100 Execution Risk Score & Verdict Engine (shared Node === Browser).
 // Closes EV-02, EV-03, EV-06, EV-08, EV-13, EV-17, EV-18, EV-19, EV-20, EV-25, EV-27, GUARD-1.
 
@@ -6515,6 +6885,8 @@ const RISK_FACTOR_CATALOG = Object.freeze({
   "t22-transfer-hook-untrusted": { severity: "critical", description: "Active Token-2022 transfer hook is non-executable, upgradeable, unallowlisted, has mutable hook authority, or failed ExtraAccountMetaList verification" },
   "t22-transfer-hook-upgradeable": { severity: "high", description: "Token-2022 transfer hook program has a live upgrade authority" },
   "t22-unknown-extension": { severity: "medium", description: "Token-2022 mint carries an unrecognized TLV extension type" },
+  "authority-custody-downgrade": { severity: "critical", description: "Control authority downgraded from multisig/PDA/pinned issuer to a single-key EOA — prior trust rating invalidated" },
+  "authority-rotated": { severity: "high", description: "Live mint/freeze/Token-2022 control authority rotated to a new address — prior trust rating invalidated" },
   "unverified-token": { severity: "medium", description: "Token is not on Jupiter's verified token list" },
   "volume-unproven": { severity: "medium", description: "DEX pools report zero or negligible 24h trading volume (organic liquidity unproven)" }
 });
@@ -7329,7 +7701,9 @@ function computeExecutionRisk({
   birdeye = null,
   washMetrics = null,
   trustedHookPrograms = null,
-  nowUnixSec = null
+  nowUnixSec = null,
+  authorityAccounts = null,
+  previousAuthoritySnapshot = null
 }) {
   // E-6 parity: identical fail-closed TypeError on null/missing mintInfo or pools in both Node and Browser
   if (!mintInfo || typeof mintInfo !== "object") {
@@ -8098,6 +8472,21 @@ function computeExecutionRisk({
     missingTelemetry.push("lp-safety");
   }
 
+  // v2.3.3 EXT-08: Authority custody classification + multisig/PDA -> single-EOA downgrade & rotation alert
+  const authorityCustody = evaluateAuthorityCustody({
+    mintInfo,
+    authorityAccounts,
+    previousSnapshot: previousAuthoritySnapshot,
+    jupiterMeta
+  });
+  if (authorityCustody.custodyDowngraded || authorityCustody.authorityRearmed) {
+    const summaryDetail = authorityCustody.alerts.map((a) => a.detail).join(" | ");
+    addFactor("authority-custody-downgrade", "critical", 45, "Authority Custody Downgraded (Prior Rating Invalidated)", summaryDetail);
+  } else if (authorityCustody.authorityRotated) {
+    const summaryDetail = authorityCustody.alerts.map((a) => a.detail).join(" | ");
+    addFactor("authority-rotated", "high", authorityCustody.rotatedToSingleEoa ? 35 : 25, "Control Authority Rotated (Prior Rating Invalidated)", summaryDetail);
+  }
+
   const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
   const tier = tierFromScore(clampedScore);
 
@@ -8126,6 +8515,7 @@ function computeExecutionRisk({
     hasMalformedExtension,
     unknownExtensionCount: isT22Core ? Math.max(Number(ext.unknownExtensionCount || 0) || 0, countUnknownExtensions(extensions)) : 0,
     latentControl: latent,
+    authorityCustody,
     hookTrust,
     hookUntrusted: hookTrust.untrusted,
     feeCeiling: feeCeilingBps(mintInfo),
@@ -8465,6 +8855,14 @@ function deriveExecutionVerdict({
       countUnknownExtensions(mintInfo?.extensions)
     );
     if (unkExt > 0) limitReasons.push("t22-unknown-extension");
+  }
+
+  // v2.3.3 EXT-08: Authority custody downgrade / rotation invalidates prior trust rating
+  const ac = risk?.authorityCustody || null;
+  if (ac?.custodyDowngraded || ac?.authorityRearmed || ac?.rotatedToSingleEoa) {
+    hardBlocks.push("authority-custody-downgrade");
+  } else if (ac?.authorityRotated) {
+    limitReasons.push("authority-rotated");
   }
 
   const roundedScore = Math.max(0, Math.min(100, Math.round(score)));
@@ -13427,12 +13825,15 @@ function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), opts = {}
           findings.push(normalizeFinding({ id: "DRN-001", severity: isBadCoption ? "HIGH" : "CRITICAL", points: isBadCoption ? 35 : 60, title: `Malformed ${prefix}::SetAuthority Payload`, detail }));
         } else if (optTag === 1) {
           const isCritType = authType === 2 || authType === 3 || authType === 8 || (isT22 && authType >= 4);
+          let newAuthOnCurve = null;
+          try { newAuthOnCurve = Boolean(isOnEd25519CurveSolana(newAuth)); } catch { newAuthOnCurve = null; }
+          const targetCustodyTag = newAuthOnCurve === true ? "single-key EOA (on-curve)" : (newAuthOnCurve === false ? "off-curve PDA/multisig" : "unknown");
           findings.push(normalizeFinding({
             id: "DRN-001",
             severity: isCritType ? "CRITICAL" : "HIGH",
             points: isCritType ? 60 : 35,
             title: `${prefix} SetAuthority Hijack (type=${authType})`,
-            detail: `Transfers authority (type=${authType}) of ${shortAddr(ix.accounts[0])} to ${shortAddr(newAuth)}.`
+            detail: `Transfers authority (type=${authType}) of ${shortAddr(ix.accounts[0])} to ${shortAddr(newAuth)} [target=${targetCustodyTag}].`
           }));
         } else if (authType !== 3) {
           findings.push(normalizeFinding({
@@ -19234,6 +19635,7 @@ __exports.runJudgeReplayCore = runJudgeReplayCore;
   __mergeExports("./slippage-core.js", __require("./slippage-core.js"));
   __mergeExports("./program-inspector-core.js", __require("./program-inspector-core.js"));
   __mergeExports("./report-utils.js", __require("./report-utils.js"));
+  __mergeExports("./authority-custody.js", __require("./authority-custody.js"));
   __mergeExports("./risk-engine.js", __require("./risk-engine.js"));
   __mergeExports("./trade-ticket.js", __require("./trade-ticket.js"));
   __mergeExports("./csv-audit.js", __require("./csv-audit.js"));
@@ -19241,7 +19643,7 @@ __exports.runJudgeReplayCore = runJudgeReplayCore;
   __mergeExports("./agent-policy-gate.js", __require("./agent-policy-gate.js"));
   __mergeExports("./replay-core.js", __require("./replay-core.js"));
   __mergeExports("./browser-compat.js", __require("./browser-compat.js"));
-  __api.__CORE_SOURCE_SHA256__ = "3bf671eaea171c2f470ee1d56315ed48c5831efdf9a30ca2bb17b9931778c0d0";
+  __api.__CORE_SOURCE_SHA256__ = "5d1797d5c99bf90da68db7b04d496c84bfbdcc16cbc913651e00b0a1160434be";
   return Object.freeze(__api);
 }
   var core = __createSolScopeCore();

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SolScope \u2014 Solana Pre-Execution Firewall & Token-2022 X-Ray",
   "short_name": "SolScope",
-  "version": "2.3.2",
+  "version": "2.3.3",
   "homepage_url": "https://solanasolscope.com/",
   "minimum_chrome_version": "116",
   "description": "Solana Token-2022 TLV X-Ray sidebar, LP & PDA risk check, and pre-sign transaction drainer firewall (DRN-001..014). Zero keys.",

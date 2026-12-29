@@ -533,7 +533,7 @@ test("v2.3.2 [09/45] LP-09 [Low]: Solana-Dalek curve check parity across all cor
 });
 
 test("v2.3.2 [10/45] LP-10 [Low] + T#084: 34-wallet 64% Sybil split triggers detection & 52 risk factors preserved", () => {
-  assert.equal(RISK_FACTOR_IDS.length, 52);
+  assert.equal(RISK_FACTOR_IDS.length, 54);
   const mintInfo = decodeMintBytes(MINT_A, makeSplMintRaw(), TOKEN_PROGRAM_ID, { currentEpoch: 1125 });
   const sybilHolders = {
     topHolders: Array.from({ length: 34 }, (_, i) => ({ pct: 64 / 34, owner: eoa(200 + i), ownerOnCurve: true })),
@@ -1044,7 +1044,7 @@ test("v2.3.2 [41/45] Public Trust Artifacts: SECURITY_FIXES.md, BENCHMARKS.md, E
   const about = fs.readFileSync(path.resolve("docs/about.html"), "utf8");
   const press = fs.readFileSync(path.resolve("docs/press.html"), "utf8");
   assert.ok(sf.includes("LP-01") && sf.includes("TX-01") && sf.includes("TR-01") && sf.includes("SF-01"));
-  assert.ok(bm.includes("97.17%") && bm.includes("97.00%") && bm.includes("97.35%"));
+  assert.ok(bm.includes("97.20%") && bm.includes("97.02%") && bm.includes("97.39%"));
   const emailAddrRe = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
   assert.ok(about.includes("newgodev") && !emailAddrRe.test(about));
   assert.ok(press.includes("idfmdafgdnbmnagbhghlmehmkilnifpp") && !emailAddrRe.test(press));
@@ -1080,9 +1080,9 @@ test("v2.3.2 [44/45] Zero Banned Stale Overclaims & Zero Stray ASCII Control Cha
 });
 
 test("v2.3.2 [45/45] Automated Release-Truth Gate (scripts/release-truth.mjs) & Uniform v2.3.2 Freeze", () => {
-  assert.equal(VERSION, "2.3.2");
+  assert.equal(VERSION, "2.3.3");
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "2.3.2");
+  assert.equal(pkg.version, "2.3.3");
   assert.equal(Object.keys(pkg.dependencies || {}).length, 0);
   const run = spawnSync(process.execPath, [path.resolve("scripts/release-truth.mjs")], { encoding: "utf8", timeout: 45000 });
   assert.equal(run.status, 0, `release-truth.mjs failed:\n${run.stdout}\n${run.stderr}`);

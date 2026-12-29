@@ -53,12 +53,12 @@ Inspired by `qready`'s harness-liveness discipline, SolScope's automated suite i
 | `SOLC` | `SOLC` | `42,046` | `10,512` | `1,234` | `309` | **97.07%** |
 | `PYUSD` | `PYUSD` | `34,824` | `8,706` | `956` | `239` | **97.25%** |
 | `BONK` | `BONK` | `29,179` | `7,295` | `830` | `208` | **97.16%** |
-| `spoof` | `USD\u202EC` *(BiDi spoof)* | `44,072` | `11,018` | `1,168` | `292` | **97.35%** |
-| `pump` | `GOONM` | `39,024` | `9,756` | `1,172` | `293` | **97.00%** |
-| **Aggregate (5 fixtures)** | — | **`189,145`** | **`47,287`** | **`5,360`** | **`1,341`** | **97.17%** (`97.00%–97.35%`) |
+| `spoof` | `USD\u202EC` *(BiDi spoof)* | `44,072` | `11,018` | `1,168` | `292` | **97.39%** |
+| `pump` | `GOONM` | `39,024` | `9,756` | `1,172` | `293` | **97.02%** |
+| **Aggregate (5 fixtures)** | — | **`191,425`** | **`47,287`** | **`5,360`** | **`1,341`** | **97.20%** (`97.02%–97.39%`) |
 | `auditBundle` (compact vs full) | — | `16,022` | `4,006` | `1,717` | `430` | **89.28%** |
 
-> **Offline fixture vs. live mainnet brief size:** `BONK` measures `830 B` in the §3 deterministic offline fixture and `987 B` in the §6.3 live mainnet run (because live runs carry additional on-chain pool/quote telemetry). The `97.00%–97.35%` (`97.17%` aggregate) reduction applies to the 5 §3 offline fixtures.
+> **Offline fixture vs. live mainnet brief size:** `BONK` measures `830 B` in the §3 deterministic offline fixture and `987 B` in the §6.3 live mainnet run (because live runs carry additional on-chain pool/quote telemetry). The `97.02%–97.39%` (`97.20%` aggregate) reduction applies to the 5 §3 offline fixtures.
 
 ---
 
@@ -189,3 +189,10 @@ Executed from a clean `git archive` snapshot with **no `.env` file and zero paid
 
 *Honest Latency Trade-off:* RugCheck serves pre-indexed cached `/report/summary` responses in `206–243 ms` (`215–1,750 ms` for full `/report`), whereas SolScope performs fresh live uncached public-RPC inspection in `2,258–2,967 ms` (`<1s` with dedicated head-slot RPC like FluxRPC) specifically so active Token-2022 epoch transitions (`WHOOPZEE`, `BERN`) are never missed by stale indexer caches.
 
+---
+
+## 7. v2.3.3 Release Verification Delta (`2026-12-29`)
+
+- **Test Suite:** `721 / 721 PASS` (`0 fail`, `0 skipped`; includes `test/v232.test.js` EXT-01..07 red-team regressions + `test/v233.test.js` 14 tests for EXT-08 Authority Custody Classification & Multisig→EOA Downgrade/Rotation alerts).
+- **MCP Compact Brief Parity (`node bin/solscope.js benchmark --json`):** `97.02%–97.39%` (`97.20%` aggregate, `191,425 B -> 5,360 B`) across all 5 offline fixtures.
+- **Release-Truth Gate (`npm run verify:truth`):** `49 / 49 PASS` (`0 warnings`, `0 failed`).

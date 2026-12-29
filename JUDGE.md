@@ -1,4 +1,4 @@
-# SolScope v2.3.2 — 90-Second Judge Verification Guide
+# SolScope v2.3.3 — 90-Second Judge Verification Guide
 
 Zero signup. Zero wallet connection. Zero paid API keys. Every check below is reproducible live against Solana Mainnet or offline in Node.js `>=20`.
 
@@ -8,7 +8,7 @@ Zero signup. Zero wallet connection. Zero paid API keys. Every check below is re
 | **2. Verify Zero False BLOCK on Regulated Assets** | 15s | Open [solanasolscope.com/?mint=USDG](https://solanasolscope.com/?mint=USDG) (or `NVDAX`) | `LIMIT 30` · Paxos `PermanentDelegate` surfaced clearly as issuer-custody risk with `0 bps` fee (vs RugCheck `81/100 DANGER` false positive) |
 | **3. Test Pre-Sign Transaction Firewall** | 20s | Open [solanasolscope.com/?tab=tx](https://solanasolscope.com/?tab=tx) and click `1. SetAuthority + Assign (BLOCK)` or `10. Daily Cap Exceeded (POLICY_DENY)` | `allowSign: false` locally in `6–8ms` (`0` network calls for raw Base64) + `12/12` SHA-256 tamper-evident replay |
 | **4. 1-Line AI Agent MCP Setup** | 20s | Run `claude mcp add solscope -- npx -y solscope mcp` or inspect [Glama](https://glama.ai/mcp/servers/newgodev/solscope) / [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=solscope) | 10 read-only MCP tools live (`4.8/5` Glama TDQS); `BONK` compact brief is `987 B` vs RugCheck `2,558,779 B` (`-99.96%` context footprint) |
-| **5. Verify Local Tests & Self-Audit** | 20s | `git clone https://github.com/newgodev/solscope && cd solscope && npm test && npm run verify:truth` | **`707 / 707 PASS`** (`0` fail, `0` runtime npm deps), **`49 / 49 PASS`** release truth (Node === Browser === Chrome MV3 byte-identical SHA-256) |
+| **5. Verify Local Tests & Self-Audit** | 20s | `git clone https://github.com/newgodev/solscope && cd solscope && npm test && npm run verify:truth` | **`721 / 721 PASS`** (`0` fail, `0` runtime npm deps), **`49 / 49 PASS`** release truth (Node === Browser === Chrome MV3 byte-identical SHA-256) |
 
 ## Honest Scope & Enforcement Boundary
 - **Advisory vs. Enforcement:** SolScope's decoder and MCP server return `advisoryOnly: true` verdicts. Enforcement happens when an agent or wallet wraps its signing path in `createGuardedLazorKitSigner` (or checks CLI exit code `2`) with exclusive key access, complemented by on-chain LazorKit session caps (`examples/lazorkit-guarded-agent/`).

@@ -1,3 +1,4 @@
+import { evaluateAuthorityCustody } from "./authority-custody.js";
 // Transparent, deterministic 0-100 Execution Risk Score & Verdict Engine (shared Node === Browser).
 // Closes EV-02, EV-03, EV-06, EV-08, EV-13, EV-17, EV-18, EV-19, EV-20, EV-25, EV-27, GUARD-1.
 
@@ -94,6 +95,8 @@ export const RISK_FACTOR_CATALOG = Object.freeze({
   "t22-transfer-hook-untrusted": { severity: "critical", description: "Active Token-2022 transfer hook is non-executable, upgradeable, unallowlisted, has mutable hook authority, or failed ExtraAccountMetaList verification" },
   "t22-transfer-hook-upgradeable": { severity: "high", description: "Token-2022 transfer hook program has a live upgrade authority" },
   "t22-unknown-extension": { severity: "medium", description: "Token-2022 mint carries an unrecognized TLV extension type" },
+  "authority-custody-downgrade": { severity: "critical", description: "Control authority downgraded from multisig/PDA/pinned issuer to a single-key EOA — prior trust rating invalidated" },
+  "authority-rotated": { severity: "high", description: "Live mint/freeze/Token-2022 control authority rotated to a new address — prior trust rating invalidated" },
   "unverified-token": { severity: "medium", description: "Token is not on Jupiter's verified token list" },
   "volume-unproven": { severity: "medium", description: "DEX pools report zero or negligible 24h trading volume (organic liquidity unproven)" }
 });
@@ -908,7 +911,9 @@ export function computeExecutionRisk({
   birdeye = null,
   washMetrics = null,
   trustedHookPrograms = null,
-  nowUnixSec = null
+  nowUnixSec = null,
+  authorityAccounts = null,
+  previousAuthoritySnapshot = null
 }) {
   // E-6 parity: identical fail-closed TypeError on null/missing mintInfo or pools in both Node and Browser
   if (!mintInfo || typeof mintInfo !== "object") {
@@ -1677,6 +1682,21 @@ export function computeExecutionRisk({
     missingTelemetry.push("lp-safety");
   }
 
+  // v2.3.3 EXT-08: Authority custody classification + multisig/PDA -> single-EOA downgrade & rotation alert
+  const authorityCustody = evaluateAuthorityCustody({
+    mintInfo,
+    authorityAccounts,
+    previousSnapshot: previousAuthoritySnapshot,
+    jupiterMeta
+  });
+  if (authorityCustody.custodyDowngraded || authorityCustody.authorityRearmed) {
+    const summaryDetail = authorityCustody.alerts.map((a) => a.detail).join(" | ");
+    addFactor("authority-custody-downgrade", "critical", 45, "Authority Custody Downgraded (Prior Rating Invalidated)", summaryDetail);
+  } else if (authorityCustody.authorityRotated) {
+    const summaryDetail = authorityCustody.alerts.map((a) => a.detail).join(" | ");
+    addFactor("authority-rotated", "high", authorityCustody.rotatedToSingleEoa ? 35 : 25, "Control Authority Rotated (Prior Rating Invalidated)", summaryDetail);
+  }
+
   const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
   const tier = tierFromScore(clampedScore);
 
@@ -1705,6 +1725,7 @@ export function computeExecutionRisk({
     hasMalformedExtension,
     unknownExtensionCount: isT22Core ? Math.max(Number(ext.unknownExtensionCount || 0) || 0, countUnknownExtensions(extensions)) : 0,
     latentControl: latent,
+    authorityCustody,
     hookTrust,
     hookUntrusted: hookTrust.untrusted,
     feeCeiling: feeCeilingBps(mintInfo),
@@ -2044,6 +2065,14 @@ export function deriveExecutionVerdict({
       countUnknownExtensions(mintInfo?.extensions)
     );
     if (unkExt > 0) limitReasons.push("t22-unknown-extension");
+  }
+
+  // v2.3.3 EXT-08: Authority custody downgrade / rotation invalidates prior trust rating
+  const ac = risk?.authorityCustody || null;
+  if (ac?.custodyDowngraded || ac?.authorityRearmed || ac?.rotatedToSingleEoa) {
+    hardBlocks.push("authority-custody-downgrade");
+  } else if (ac?.authorityRotated) {
+    limitReasons.push("authority-rotated");
   }
 
   const roundedScore = Math.max(0, Math.min(100, Math.round(score)));

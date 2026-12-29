@@ -7,6 +7,7 @@ export * from "./bigint-math.js";
 export * from "./canonical.js";
 export * from "./ed25519-curve.js";
 export * from "./risk-constants.js";
+export * from "./authority-custody.js";
 export * from "./mint-decoder.js";
 export * from "./lp-verifier.js";
 export * from "./slippage-core.js";

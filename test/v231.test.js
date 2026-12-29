@@ -269,7 +269,7 @@ test("v2.3.1 [09/35] EX09 LP Locker Hardening: untrusted lockerMeta, Streamflow 
 
 // 10-13: Risk engine & constants
 test("v2.3.1 [10/35] Risk Engine: 52 catalog factors & pinned LST profile enforcement", () => {
-  assert.equal(RISK_FACTOR_IDS.length, 52);
+  assert.equal(RISK_FACTOR_IDS.length, 54);
   assert.ok(PINNED_LST_MINT_PROFILES[JITOSOL_MINT], "JitoSOL pinned LST profile must exist");
   assert.ok(MAJOR_QUOTE_MINTS.has("USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA"), "USDS must be in MAJOR_QUOTE_MINTS");
 });
@@ -689,15 +689,15 @@ test("v2.3.1 [34/35] Docs & Benchmark Truth Parity: README, SKILL, CASEBOOK, pub
     assert.ok(!txt.includes("v2.3.0"), `${rel} must not retain stale v2.3.0`);
   }
   const readme = fs.readFileSync(path.resolve("README.md"), "utf8");
-  assert.ok(readme.includes("97.00%–97.35%") && /[67][0-9]{2} \/ [67][0-9]{2}/.test(readme) && readme.includes("SARIF 2.1.0") && readme.includes("FluxRPC"));
+  assert.ok(readme.includes("97.02%–97.39%") && /[67][0-9]{2} \/ [67][0-9]{2}/.test(readme) && readme.includes("SARIF 2.1.0") && readme.includes("FluxRPC"));
   const skill = fs.readFileSync(path.resolve("SKILL.md"), "utf8");
-  assert.ok(skill.includes("97.00%–97.35%"));
+  assert.ok(skill.includes("97.02%–97.39%"));
 });
 
 test("v2.3.1 [35/35] Final Release Freeze: VERSION===package.json, zero unsafe DOM sinks & pack-chrome-ext.mjs present", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
   assert.equal(VERSION, pkg.version);
-  assert.match(VERSION, /^2\.3\.[12]$/);
+  assert.match(VERSION, /^2\.3\.[1-9]$/);
   assert.ok(pkg.scripts["pack:ext"]);
   assert.ok(fs.existsSync(path.resolve("scripts/pack-chrome-ext.mjs")));
   for (const rel of ["docs/live-app.js", "docs/receipt-card.js", "extensions/solscope-chrome/background.js", "extensions/solscope-chrome/sidepanel.js", "extensions/solscope-chrome/content.js"]) {

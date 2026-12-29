@@ -38,6 +38,7 @@ const MODULE_ORDER = [
   "slippage-core.js",
   "program-inspector-core.js",
   "report-utils.js",
+  "authority-custody.js",
   "risk-engine.js",
   "trade-ticket.js",
   "csv-audit.js",

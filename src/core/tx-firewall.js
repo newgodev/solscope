@@ -3219,12 +3219,15 @@ export function analyzeCompiledInstruction(ix, feePayer, signers = new Set(), op
           findings.push(normalizeFinding({ id: "DRN-001", severity: isBadCoption ? "HIGH" : "CRITICAL", points: isBadCoption ? 35 : 60, title: `Malformed ${prefix}::SetAuthority Payload`, detail }));
         } else if (optTag === 1) {
           const isCritType = authType === 2 || authType === 3 || authType === 8 || (isT22 && authType >= 4);
+          let newAuthOnCurve = null;
+          try { newAuthOnCurve = Boolean(isOnEd25519CurveSolana(newAuth)); } catch { newAuthOnCurve = null; }
+          const targetCustodyTag = newAuthOnCurve === true ? "single-key EOA (on-curve)" : (newAuthOnCurve === false ? "off-curve PDA/multisig" : "unknown");
           findings.push(normalizeFinding({
             id: "DRN-001",
             severity: isCritType ? "CRITICAL" : "HIGH",
             points: isCritType ? 60 : 35,
             title: `${prefix} SetAuthority Hijack (type=${authType})`,
-            detail: `Transfers authority (type=${authType}) of ${shortAddr(ix.accounts[0])} to ${shortAddr(newAuth)}.`
+            detail: `Transfers authority (type=${authType}) of ${shortAddr(ix.accounts[0])} to ${shortAddr(newAuth)} [target=${targetCustodyTag}].`
           }));
         } else if (authType !== 3) {
           findings.push(normalizeFinding({

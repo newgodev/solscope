@@ -660,7 +660,7 @@ test("decodeExtraAccountMetaList: decodes static, dynamic PDA, pubkey-data, exte
 // =============================================================================================
 
 test("risk-engine: all 6 new v0.3 risk factors + ScaledUiAmount future vs past + PermissionedBurn ID 28", () => {
-  assert.equal(RISK_FACTOR_IDS.length, 52);
+  assert.equal(RISK_FACTOR_IDS.length, 54);
 
   // Decode PermissionedBurn (28) + InterestBearingConfig (10) + ConfidentialTransferFeeConfig (16)
   const permBurn = Buffer.from(decodeBase58(USDC_MINT));

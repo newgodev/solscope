@@ -16,6 +16,7 @@ import {
   mdEscape,
   num
 } from "./report-utils.js";
+import { diffAuthorityCustody, evaluateAuthorityCustody } from "./core/authority-custody.js";
 
 export const DIFF_THRESHOLDS = Object.freeze({
   liquidityDropPct: 20,
@@ -102,6 +103,20 @@ export function diffReports(beforeReport, afterReport) {
       addRegression("authority-enabled", "critical", `${change.field} was newly enabled (${change.after}).`, change.before, change.after);
     } else if (change.change === "rotated") {
       addRegression("authority-rotated", "medium", `${change.field} changed from ${change.before} to ${change.after}.`, change.before, change.after);
+    }
+  }
+
+  // v2.3.3 EXT-08: Authority custody downgrade (multisig/PDA/pinned -> single-key EOA) & T22 control rotations
+  const custodyBefore = beforeReport?.risk?.authorityCustody || (beforeReport?.mint ? evaluateAuthorityCustody({ mintInfo: beforeReport.mint }) : null);
+  const custodyAfter = afterReport?.risk?.authorityCustody || (afterReport?.mint ? evaluateAuthorityCustody({ mintInfo: afterReport.mint }) : null);
+  const authorityCustodyDiff = diffAuthorityCustody(custodyBefore, custodyAfter);
+  for (const alert of authorityCustodyDiff.alerts) {
+    if (alert.code === "authority-custody-downgrade") {
+      addRegression("authority-custody-downgrade", "critical", alert.detail, { pubkey: alert.fromPubkey, custody: alert.fromCustody }, { pubkey: alert.toPubkey, custody: alert.toCustody });
+    } else if (alert.code === "authority-rearmed" && !["mintAuthority", "freezeAuthority", "permanentDelegate"].includes(alert.role)) {
+      addRegression("authority-enabled", "critical", alert.detail, alert.fromPubkey, alert.toPubkey);
+    } else if (alert.code === "authority-rotated" && !["mintAuthority", "freezeAuthority", "permanentDelegate"].includes(alert.role)) {
+      addRegression("authority-rotated", alert.severity === "critical" ? "critical" : "high", alert.detail, alert.fromPubkey, alert.toPubkey);
     }
   }
 
@@ -243,6 +258,7 @@ export function diffReports(beforeReport, afterReport) {
     tierBefore,
     tierAfter,
     authorityChanges,
+    authorityCustodyDiff,
     extensionChanges: { added, removed, transferFee, scaledUiAmount, pausable },
     liquidityBefore,
     liquidityAfter,

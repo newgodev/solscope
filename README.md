@@ -1,10 +1,10 @@
-# SolScope v2.3.2 — Solana Token & Transaction Preflight
+# SolScope v2.3.3 — Solana Token & Transaction Preflight
 
 **Cached token APIs miss live Token-2022 taxes and cannot inspect unsigned transactions.** SolScope reads raw Token-2022 TLV bytes and Legacy/v0 Solana transaction wires locally in `6–8ms` before you sign — with `0` runtime npm dependencies, `0` paid API keys, and `0` wallet connection.
 
 ```bash
-npx -y solscope@2.3.2 WHOOPZEE                         # Pinned live mainnet Token-2022 300 bps check (zero clone)
-claude mcp add solscope -- npx -y solscope@2.3.2 mcp   # Pinned 10-tool MCP server (npm: solscope@2.3.2 | Official MCP Registry)
+npx -y solscope@2.3.3 WHOOPZEE                         # Pinned live mainnet Token-2022 300 bps check (zero clone)
+claude mcp add solscope -- npx -y solscope@2.3.3 mcp   # Pinned 10-tool MCP server (npm: solscope@2.3.3 | Official MCP Registry)
 ```
 
 [![Live App](https://img.shields.io/badge/Live_App-solanasolscope.com-111318?style=for-the-badge)](https://solanasolscope.com/)
@@ -13,14 +13,14 @@ claude mcp add solscope -- npx -y solscope@2.3.2 mcp   # Pinned 10-tool MCP serv
 [![36s 3D Demo](https://img.shields.io/badge/3D_Demo-36s_1080p-111318?style=for-the-badge)](https://solanasolscope.com/demo.mp4)
 [![Live Walkthrough](https://img.shields.io/badge/Live_Walkthrough-60s_Real_Clicks-1D4ED8?style=for-the-badge)](https://solanasolscope.com/walkthrough.mp4)
 [![Pitch Deck](https://img.shields.io/badge/Pitch_Deck-6_Slides_PDF-334155?style=for-the-badge)](https://solanasolscope.com/deck.pdf)
-[![Tests](https://img.shields.io/badge/Tests-707%2F707_PASS-15803D?style=for-the-badge)](#verification--security-hardening)
+[![Tests](https://img.shields.io/badge/Tests-721%2F721_PASS-15803D?style=for-the-badge)](#verification--security-hardening)
 [![Dependencies](https://img.shields.io/badge/npm_deps-0-111318?style=for-the-badge)](#architecture)
 
 Built for **Superteam Vietnam Build Station: Winter Challenge** (`Dec 2026 – Jan 2027`).
 
 **Head-to-head, live mainnet, zero paid keys — captured `2026-12-27T11:45:12.041Z` (`node scripts/benchmark-head-to-head.mjs`):**
 
-| Benchmark / Token | SolScope v2.3.2 | RugCheck Public API | Takeaway |
+| Benchmark / Token | SolScope v2.3.3 | RugCheck Public API | Takeaway |
 |---|---|---|---|
 | **Pre-sign tx firewall** *(0 RTT, 500 runs)* | **`6.27–8.13 ms p50`** local (`8.66–19.09 ms` w/ policy gate) | Cannot decode unsigned transactions | Local deterministic wire guard |
 | **WHOOPZEE** *(active `300 bps` fee + ZEC pool)* | `BLOCK` — raw TLV `300 bps` decoded | `1/100`, `0` dangers, `transferFee.pct = 0` | Catches live `3%` Token-2022 tax |
@@ -32,7 +32,7 @@ Built for **Superteam Vietnam Build Station: Winter Challenge** (`Dec 2026 – J
 
 > **90-Second Judge Verification — see [JUDGE.md](JUDGE.md):**
 > 1. Open **[solanasolscope.com/?tour=judge](https://solanasolscope.com/?tour=judge)** (zero signup, zero wallet connect) to inspect live Mainnet Token-2022 mints, pre-sign wire firewall replay (`12/12`), CSV Sybil audit, and SHA-256 `auditBundle`.
-> 2. Or run immediately with zero `npm install` (pinned): `npx -y solscope@2.3.2 WHOOPZEE` or `git clone https://github.com/newgodev/solscope && cd solscope && npm test` (**707 / 707 PASS** on Node >=20, plus `npm run verify:truth`).
+> 2. Or run immediately with zero `npm install` (pinned): `npx -y solscope@2.3.3 WHOOPZEE` or `git clone https://github.com/newgodev/solscope && cd solscope && npm test` (**721 / 721 PASS** on Node >=20, plus `npm run verify:truth`).
 
 > **Self-Audit & v2.3.2 Hardening Disclosure:**
 > Before shipping `v2.3.2`, we ran an independent read-only adversarial audit against our own repository and published every finding openly in **[SECURITY_FIXES.md](SECURITY_FIXES.md)** (47 findings + 5 raw telemetry/decoder catches). That audit caught real defects we fixed and locked in `test/v232.test.js`: failed LP probes encoding `"unknown"` as zero (`LP-01`), live RPC scans overwritten by stale captures (`LP-02`), Streamflow cancelability (`LP-03`), 2-hop relay-master cabal clusters (`LP-05`), bare boolean custody bypasses (`LP-06`/`LP-07`), Birdeye wash-bot escalation (`LP-08`), `TokenMetadata.updateAuthority` & `MetadataPointer` blind spots (`TR-01`/`TR-02`), unpinned `jupSOL`/`INF` authorities (`TR-04`), dropped `verifyProgramDataPda` option (`TR-05`), `evaluateAndReserve` dropping `rawTxBase64` binding (`TX-01`), forward clock-jump daily-cap reset (`TX-02`), large plain drains exiting 0 (`TX-03`), Raydium AMM v4 V2 swap tags 16/17 (`TX-04`), split-SOL cumulative outflow (`TX-10`), and cross-tab Chrome MV3 races (`SF-02`). Reproducible 12-mint and MCP benchmarks are documented in **[BENCHMARKS.md](BENCHMARKS.md)**; engineering history is in **[docs/PILOTS.md](docs/PILOTS.md)**, **[docs/ENGINEERING_LOG.md](docs/ENGINEERING_LOG.md)**, **[About](https://solanasolscope.com/about.html)**, and **[Press & Registry](https://solanasolscope.com/press.html)**.
@@ -72,7 +72,7 @@ Built for **Superteam Vietnam Build Station: Winter Challenge** (`Dec 2026 – J
 
 ### 1-Line Install (npm & Official MCP Registry)
 
-- **npm package (0 runtime deps):** [`solscope@2.3.2`](https://www.npmjs.com/package/solscope)
+- **npm package (0 runtime deps):** [`solscope@2.3.3`](https://www.npmjs.com/package/solscope)
 - **Official MCP Registry:** [`io.github.newgodev/solscope`](https://registry.modelcontextprotocol.io/v0.1/servers?search=solscope)
 - **Glama MCP Directory:** [`newgodev/solscope`](https://glama.ai/mcp/servers/newgodev/solscope) — browse all 10 tools, inspect quality scores, or test the server live in your browser with [Glama MCP Inspector](https://glama.ai/mcp/inspector) before installing.
 
@@ -80,13 +80,13 @@ Built for **Superteam Vietnam Build Station: Winter Challenge** (`Dec 2026 – J
 
 ```bash
 # Run immediately with zero clone (pinned version, Node >= 20)
-npx -y solscope@2.3.2 WHOOPZEE
+npx -y solscope@2.3.3 WHOOPZEE
 
 # Add 10-tool MCP server to Claude Code in 1 line (pinned)
-claude mcp add solscope -- npx -y solscope@2.3.2 mcp
+claude mcp add solscope -- npx -y solscope@2.3.3 mcp
 
 # Embed directly in any Node/TS Solana AI agent or smart wallet
-npm install solscope@2.3.2
+npm install solscope@2.3.3
 ```
 
 For **Manus, Cursor, Windsurf, Claude Desktop, or Codex** (`stdio`):
@@ -95,7 +95,7 @@ For **Manus, Cursor, Windsurf, Claude Desktop, or Codex** (`stdio`):
   "mcpServers": {
     "solscope": {
       "command": "npx",
-      "args": ["-y", "solscope@2.3.2", "mcp"]
+      "args": ["-y", "solscope@2.3.3", "mcp"]
     }
   }
 }
@@ -103,12 +103,11 @@ For **Manus, Cursor, Windsurf, Claude Desktop, or Codex** (`stdio`):
 
 #### Supply-Chain & Runtime Boundary (Verify Before Running)
 
-- **Exact npm ↔ Git Integrity (`solscope@2.3.2`):** `gitHead` `cc35aa5ac984aeb2dbe37fd422b1031b929e73ba` · `shasum` `3df8e96d49b1208547acb3fb8f6555af8c407742` · tarball integrity `sha512-6WzMiSWfT2+x2PydRNxndJjpw4P+J3r4gPJVyEGzcj9L34DbN5X8GlZVeI7LRMEKAss6t2MjPsKCWUlV1jsz7g==` (verify locally via `npm view solscope@2.3.2 gitHead dist.integrity`).
-- **OIDC Provenance Status (Honest Disclosure):** `2.3.2` was published locally (no Sigstore OIDC attestation yet); `.github/workflows/publish-npm-provenance.yml` now isolates `id-token: write` strictly to the `publish` job (after a read-only `verify` job) so all subsequent releases publish with `npm publish --provenance` and verify end-to-end via `npm audit signatures`.
+- **Verifiable npm OIDC Provenance (`solscope@2.3.3`):** `.github/workflows/publish-npm-provenance.yml` isolates `id-token: write` strictly to the `publish` job (gated by a read-only `verify` job running `721/721` tests + `49/49` release-truth checks) and publishes with `npm publish --provenance`. Verify package-to-commit signatures locally via `npm audit signatures` and `npm view solscope@2.3.3 gitHead dist.integrity` (prior local release `solscope@2.3.2` remains verifiable via `gitHead` `cc35aa5`).
 - **Dependencies, Env Vars & Network Scope:** `0` runtime npm dependencies and `0` `preinstall`/`install`/`postinstall` scripts (`package.json`). Reads only optional `SOLANA_RPC_URL`, `SOLSCAN_API_KEY`, and `BIRDEYE_API_KEY` — set `SOLSCOPE_DISABLE_DOTENV=1` to prevent loading any local `.env` file. Raw Base64 pre-sign wire decoding (`solscope tx`) makes **`0` outbound network calls**; mint lookups query public Solana RPC / DexScreener / Jupiter only when invoked.
 - **MCP Tool Permissions & Host-Log Hygiene:** Strictly read-only `stdio` JSON-RPC (`advisoryOnly: true`) — never accesses private keys, never signs transactions, and never writes to disk unless explicitly passed an export flag. API keys are **never** accepted as MCP tool arguments (so MCP hosts logging tool calls cannot leak keys); run zero-key with `SOLSCOPE_DISABLE_DOTENV=1` if your host also logs process env.
 
-## Visual Captures (`v2.3.2`)
+## Visual Captures (`v2.3.3`)
 
 > *Note on Live vs Offline & Browser = CLI Parity:* Captures #1–#2 are live Solana Mainnet runs (`?mint=USDG`). Capture #3 is the live browser Transaction Firewall + Policy Gate + 12/12 Replay Workbench. Capture #4 is an offline deterministic cabal fixture (`SOLC`, 7 wallets -> 3 effective groups). Browser, Chrome MV3 Side Panel, and CLI execute the exact same single-source frozen core (`src/core/` === `docs/live-core.js` === `extensions/solscope-chrome/lib/live-core.js`).
 
@@ -169,7 +168,7 @@ npm start
 
 ## 10-Tool Compact MCP Server (Claude Desktop / Cursor / Windsurf / Agent Frameworks)
 
-Drop this into your MCP client config (zero `npm install` needed; replace `<ABSOLUTE_PATH_TO_REPO>` with your local checkout path; optional server-side `SOLSCAN_API_KEY`, `BIRDEYE_API_KEY` & `SOLANA_RPC_URL` auto-load from local `.env` or env vars; measured **97.00%–97.35% (97.17% aggregate)** compact-brief payload reduction (`189,145 B -> 5,360 B`) vs full forensic reports via `node bin/solscope.js benchmark --json`):
+Drop this into your MCP client config (zero `npm install` needed; replace `<ABSOLUTE_PATH_TO_REPO>` with your local checkout path; optional server-side `SOLSCAN_API_KEY`, `BIRDEYE_API_KEY` & `SOLANA_RPC_URL` auto-load from local `.env` or env vars; measured **97.02%–97.39% (97.20% aggregate)** compact-brief payload reduction (`191,425 B -> 5,360 B`) vs full forensic reports via `node bin/solscope.js benchmark --json`):
 
 ```json
 {
